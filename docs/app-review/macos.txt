@@ -1,0 +1,14 @@
+Byoky is a Safari extension with a small companion app. No account or sign-in is needed.
+
+HOW TO TRY IT
+1. Open Byoky. Its window shows whether the Safari extension is on, and its button opens Safari's extension settings.
+2. In Safari > Settings > Extensions, turn Byoky on.
+3. Open https://byoky.com/demo and click the Byoky button in Safari's toolbar. Allow it on this website when Safari asks.
+4. The toolbar button opens the wallet. Set a password, then add a credential with the + button: choose a provider and paste an API key. The key is stored encrypted on this Mac and is only ever sent to that provider. The wallet does not check the key when it is saved, so any text shows the screens.
+5. On the demo page click "Connect wallet". Byoky opens a window asking you to approve the connection. After approving, the page's chat sends its requests through the wallet (this last step needs a working API key from an AI provider). The wallet's second tab lists connected apps and the request history.
+
+WHAT CHANGED SINCE THE REJECTION OF 1.1.0 (submission 56572924-afaf-4b77-8329-ae30ba9d9207)
+- Guideline 2.1(a), no window on launch: fixed. The app's Info.plist lacked its main storyboard and principal class, so no window was created. The app now opens its window on launch and shows its page.
+- Guideline 5.2.5, "macOS" in the app name: fixed. The bundle was named "Byoky (macOS)"; the app is now named "Byoky" everywhere.
+- Guideline 2.3.3, screenshots: all replaced. The new screenshots are unedited captures of the app in use in Safari on macOS: the wallet open over a page that is using it, the window that asks to approve a connection, the list of connected apps, the request history, and the companion app's own window.
+- We also fixed two faults in the extension that the missing window had hidden: in current Safari the wallet stayed on "Loading…", and each request was sent twice.

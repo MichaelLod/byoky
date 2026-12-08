@@ -26,6 +26,7 @@
 import { createSign, createHash } from 'node:crypto'
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const EXIT = { SUBMITTED: 0, FAILED: 1, PROCESSING: 2, NO_BUILD: 3, BLOCKED: 4 }
 
@@ -59,6 +60,41 @@ function storeKeywords() {
   const match = readFileSync(doc, 'utf8').match(/\*\*Keywords\*\*[^\n]*\n+```\n([^\n]+)\n```/)
   return match?.[1].trim().slice(0, 100)
 }
+// What App Review should know about this platform's app: how to try it, and
+// after a rejection what changed. docs/app-review/ios.txt or macos.txt
+// (APP_REVIEW_NOTES_DIR names another directory); the notes in App Store
+// Connect are left alone when there is no file. App Store Connect takes
+// 4000 characters.
+function reviewNotes() {
+  const dir = process.env.APP_REVIEW_NOTES_DIR ?? fileURLToPath(new URL('../docs/app-review', import.meta.url))
+  const file = join(dir, platform === 'IOS' ? 'ios.txt' : 'macos.txt')
+  if (!existsSync(file)) return undefined
+  const text = readFileSync(file, 'utf8').trim()
+  if (text.length > 4000) throw new Error(`${file} is ${text.length} characters; App Review's notes take 4000`)
+  return text || undefined
+}
+
+async function setReviewNotes(versionId, notes) {
+  const detail = (await api(`/appStoreVersions/${versionId}/appStoreReviewDetail`)).data
+  if (detail) {
+    await api(`/appStoreReviewDetails/${detail.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ data: { type: 'appStoreReviewDetails', id: detail.id, attributes: { notes } } }),
+    })
+  } else {
+    await api('/appStoreReviewDetails', {
+      method: 'POST',
+      body: JSON.stringify({
+        data: {
+          type: 'appStoreReviewDetails',
+          attributes: { notes },
+          relationships: { appStoreVersion: { data: { type: 'appStoreVersions', id: versionId } } },
+        },
+      }),
+    })
+  }
+}
+
 if (!version || !platform) {
   console.error('Usage: submit-appstore.mjs <version> <platform> [release-notes-file]')
   process.exit(1)
@@ -297,6 +333,9 @@ async function main() {
   const label = platform === 'IOS' ? 'iOS' : 'macOS'
   console.log(`Submitting ${label} v${version} for App Store review...`)
 
+  // Read before anything is changed: notes that are too long stop here.
+  const notesForReview = reviewNotes()
+
   // 1. Find app
   const appData = await api(`/apps?filter[bundleId]=${BUNDLE_ID}&fields[apps]=bundleId,name`)
   const appId = appData.data?.[0]?.id
@@ -418,6 +457,12 @@ async function main() {
     body: JSON.stringify({ data: { type: 'builds', id: build.id } }),
   })
   console.log(`  Build selected`)
+
+  // 8b. The notes for App Review
+  if (notesForReview) {
+    await setReviewNotes(ver.id, notesForReview)
+    console.log(`  Review notes set (${notesForReview.length} chars)`)
+  }
 
   // 9. Submit for review: the v1 endpoint first, then (it's deprecated) the
   // review submissions API. Both refusing is a failure, not a warning.

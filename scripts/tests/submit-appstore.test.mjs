@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { runWithFetchStub, writes, FAKE_ASC_ENV } from './helpers.mjs'
 
 const V = '1.1.2'
@@ -33,10 +35,13 @@ function asc({ versions = [], macVersions, builds = [[]], v1Submit = 201, review
   ]
 }
 
-function submit(routes, env = {}, platform = 'IOS') {
+// No notes for App Review unless a test brings its own (docs/app-review/ is
+// the repository's, and would make these tests depend on it).
+function submit(routes, env = {}, platform = 'IOS', opts = {}) {
   return runWithFetchStub('submit-appstore.mjs', [V, platform], {
     routes,
-    env: { ...FAKE_ASC_ENV, ASC_BUILD_POLL_SEC: '0', ASC_BUILD_WAIT_MIN: '0', ...env },
+    env: { ...FAKE_ASC_ENV, ASC_BUILD_POLL_SEC: '0', ASC_BUILD_WAIT_MIN: '0', APP_REVIEW_NOTES_DIR: '/nonexistent/app-review', ...env },
+    ...opts,
   })
 }
 
@@ -202,4 +207,68 @@ test('iOS is submitted as usual while macOS 1.1.0 is in review, and nothing it w
       assert.match(decodeURIComponent(r.calls.find((c) => c.url.includes('/reviewSubmissions?')).url), /filter\[platform\]=IOS/)
     }
   }
+})
+
+// --- notes for App Review ---
+
+// A rejected macOS 1.1.0 (the only editable version) with a processed build.
+const rejectedMac = (extra = []) => [
+  ...extra,
+  ...asc({ macVersions: [version('VMAC', '1.1.0', 'REJECTED')], builds: [[build('VALID')]] }),
+]
+const REVIEW_NOTES = 'Open Byoky, then turn its extension on in Safari.\n\nSince the rejection: the app opens its window.'
+// Runs the submission with docs for App Review in a directory of its own.
+function submitWithNotes(routes, files, platform = 'MAC_OS') {
+  let dir
+  return submit(routes, {}, platform, {
+    setup: (home) => {
+      dir = join(home, 'app-review')
+      mkdirSync(dir)
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
+    },
+    envFor: (home) => ({ APP_REVIEW_NOTES_DIR: join(home, 'app-review') }),
+  })
+}
+
+test("macOS: the notes for App Review are written to the version's review detail before it is submitted", () => {
+  const r = submitWithNotes(rejectedMac([
+    { url: `${ASC}/appStoreVersions/VOLD/appStoreReviewDetail`, body: { data: { id: 'RD1', attributes: { notes: null } } } },
+    { method: 'PATCH', url: `${ASC}/appStoreReviewDetails/RD1$`, body: { data: {} } },
+  ]), { 'macos.txt': `${REVIEW_NOTES}\n`, 'ios.txt': 'for the iPhone app' })
+  assert.equal(r.code, 0, r.out)
+  const w = writes(r.calls)
+  const notes = w.findIndex((c) => c.method === 'PATCH' && c.url.endsWith('/appStoreReviewDetails/RD1'))
+  const submitted = w.findIndex((c) => c.url.endsWith('/appStoreVersionSubmissions'))
+  assert.ok(notes >= 0 && submitted > notes, JSON.stringify(w, null, 1))
+  assert.deepEqual(JSON.parse(w[notes].body).data, { type: 'appStoreReviewDetails', id: 'RD1', attributes: { notes: REVIEW_NOTES } })
+  assert.match(r.out, /Review notes set \(\d+ chars\)/)
+})
+
+test('macOS: a version without a review detail gets one with the notes', () => {
+  const r = submitWithNotes(rejectedMac([
+    { url: `${ASC}/appStoreVersions/VOLD/appStoreReviewDetail`, body: { data: null } },
+    { method: 'POST', url: `${ASC}/appStoreReviewDetails$`, status: 201, body: { data: { id: 'RDNEW' } } },
+  ]), { 'macos.txt': REVIEW_NOTES })
+  assert.equal(r.code, 0, r.out)
+  const created = writes(r.calls).find((c) => c.method === 'POST' && c.url.endsWith('/appStoreReviewDetails'))
+  assert.deepEqual(JSON.parse(created.body).data, {
+    type: 'appStoreReviewDetails',
+    attributes: { notes: REVIEW_NOTES },
+    relationships: { appStoreVersion: { data: { type: 'appStoreVersions', id: 'VOLD' } } },
+  })
+})
+
+test("without a notes file for the platform, App Review's notes are not read or written", () => {
+  for (const files of [{}, { 'ios.txt': 'for the iPhone app' }, { 'macos.txt': '  \n' }]) {
+    const r = submitWithNotes(rejectedMac(), files)
+    assert.equal(r.code, 0, r.out)
+    assert.ok(!r.calls.some((c) => /appStoreReviewDetail/.test(c.url)), JSON.stringify(files))
+  }
+})
+
+test('notes longer than App Store Connect takes stop the submission before anything is written', () => {
+  const r = submitWithNotes(rejectedMac(), { 'macos.txt': 'x'.repeat(4001) })
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, /macos\.txt is 4001 characters; App Review's notes take 4000/)
+  assert.deepEqual(r.calls, [])
 })

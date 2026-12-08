@@ -19,9 +19,10 @@ export const FAKE_ASC_ENV = { ASC_KEY_ID: 'TESTKEY', ASC_ISSUER_ID: 'test-issuer
 // Runs a script (node, or bash whose node calls get the stub through
 // NODE_OPTIONS) with fetch stubbed (see fetch-stub.mjs) and only the given
 // environment, so real credentials in the shell never reach it. HOME is a
-// fresh directory; setup(home) can fill it, inspect(home) look at it after.
+// fresh directory; setup(home) can fill it, inspect(home) look at it after,
+// and envFor(home) adds variables that name paths in it.
 // Returns the exit code, the output and every request the script made.
-export function runWithFetchStub(script, args, { routes, env = {}, setup, inspect }) {
+export function runWithFetchStub(script, args, { routes, env = {}, setup, inspect, envFor }) {
   const dir = mkdtempSync(join(tmpdir(), 'byoky-script-test-'))
   try {
     const home = join(dir, 'home')
@@ -43,6 +44,7 @@ export function runWithFetchStub(script, args, { routes, env = {}, setup, inspec
         FETCH_STUB_LOG: log,
         ...(script.endsWith('.sh') ? { NODE_OPTIONS: `--import=${STUB}` } : {}),
         ...env,
+        ...envFor?.(home),
       },
       encoding: 'utf8',
       timeout: 30_000,
