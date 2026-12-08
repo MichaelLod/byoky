@@ -1500,6 +1500,11 @@ html.popup .app {
   border-bottom: none;
 }
 
+/* The provider's name stays on one line; a long tag beside it wraps. */
+.approval-provider-row > span:first-child {
+  flex-shrink: 0;
+}
+
 /* Result tags: [ KEY READY ], [ NO KEY · REQUIRED ] */
 .result-tag {
   font-family: var(--font-mono);
@@ -1508,12 +1513,13 @@ html.popup .app {
   white-space: nowrap;
 }
 
+/* No-break spaces: a wrapping tag never leaves a bracket alone on a line. */
 .result-tag::before {
-  content: '[ ';
+  content: '[\00a0';
 }
 
 .result-tag::after {
-  content: ' ]';
+  content: '\00a0]';
 }
 
 .result-tag.ready { color: var(--signal); }
