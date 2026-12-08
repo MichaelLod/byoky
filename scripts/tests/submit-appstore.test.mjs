@@ -14,7 +14,7 @@ const build = (state) => ({ id: 'B1', attributes: { version: '31', processingSta
 // answers to the builds query (polling takes the next one each time).
 // `macVersions`, when given, answers the macOS versions query (`versions`
 // then answers iOS only).
-function asc({ versions = [], macVersions, builds = [[]], v1Submit = 201, reviewSubmissions = [] }) {
+function asc({ versions = [], macVersions, builds = [[]], v1Submit = 201, reviewSubmissions = [], submissionItems = [] }) {
   return [
     { url: `${ASC}/apps\\?filter`, body: { data: [{ id: 'APP1' }] } },
     ...(macVersions ? [{ url: `${ASC}/apps/APP1/appStoreVersions\\?filter\\[platform\\]=MAC_OS`, body: { data: macVersions } }] : []),
@@ -29,6 +29,8 @@ function asc({ versions = [], macVersions, builds = [[]], v1Submit = 201, review
       ? { method: 'POST', url: `${ASC}/appStoreVersionSubmissions`, status: 201, body: { data: {} } }
       : { method: 'POST', url: `${ASC}/appStoreVersionSubmissions`, status: v1Submit, body: { errors: [{ detail: 'v1 refused' }] } },
     { url: `${ASC}/reviewSubmissions\\?`, body: { data: reviewSubmissions } },
+    { url: `${ASC}/reviewSubmissions/[^/]+/items`, body: { data: submissionItems } },
+    { method: 'PATCH', url: `${ASC}/reviewSubmissionItems/[^/]+$`, body: { data: {} } },
     { method: 'POST', url: `${ASC}/reviewSubmissions$`, body: { data: { id: 'RSNEW', attributes: { state: 'READY_FOR_REVIEW' } } } },
     { method: 'POST', url: `${ASC}/reviewSubmissionItems`, status: 201, body: { data: {} } },
     { method: 'PATCH', url: `${ASC}/reviewSubmissions/[^/]+$`, body: { data: {} } },
@@ -73,7 +75,14 @@ test('waits for the build to process, then creates the version and submits it', 
   assert.ok(w.includes('POST /v1/appStoreVersionSubmissions'), w.join('\n'))
 })
 
-test('a rejected version is reused and its open submission resubmitted', () => {
+// A review submission's item for a version, as App Store Connect lists it.
+const item = (id, state, versionId) => ({
+  id,
+  attributes: { state },
+  relationships: { appStoreVersion: { data: versionId ? { type: 'appStoreVersions', id: versionId } : null } },
+})
+
+test('a rejected version is reused: its item is marked resolved, then its open submission resubmitted', () => {
   const r = submit(asc({
     versions: [version('VREJ', V, 'REJECTED'), version('V111', '1.1.1', 'READY_FOR_DISTRIBUTION')],
     builds: [[build('VALID')]],
@@ -83,15 +92,60 @@ test('a rejected version is reused and its open submission resubmitted', () => {
       attributes: { platform: 'IOS', state: 'UNRESOLVED_ISSUES' },
       relationships: { appStoreVersionForReview: { data: { type: 'appStoreVersions', id: 'VREJ' } } },
     }],
+    submissionItems: [item('ITEM1', 'REJECTED', 'VREJ')],
+  }))
+  assert.equal(r.code, 0, r.out)
+  const all = writes(r.calls)
+  const w = all.map((c) => `${c.method} ${new URL(c.url).pathname}`)
+  assert.ok(!w.includes('POST /v1/appStoreVersions'), `created a second version:\n${w.join('\n')}`)
+  assert.ok(w.includes('PATCH /v1/appStoreVersions/VREJ/relationships/build'), w.join('\n'))
+  // A rejected submission takes no new items.
+  assert.ok(!w.includes('POST /v1/reviewSubmissionItems'), w.join('\n'))
+  const resolved = w.indexOf('PATCH /v1/reviewSubmissionItems/ITEM1')
+  const resubmitted = w.indexOf('PATCH /v1/reviewSubmissions/RS1')
+  assert.ok(resolved >= 0 && resubmitted > resolved, w.join('\n'))
+  assert.deepEqual(JSON.parse(all[resolved].body).data, { type: 'reviewSubmissionItems', id: 'ITEM1', attributes: { resolved: true } })
+  assert.deepEqual(JSON.parse(all[resubmitted].body).data.attributes, { submitted: true })
+  const query = r.calls.find((c) => c.url.includes('/reviewSubmissions?')).url
+  assert.match(decodeURIComponent(query), /filter\[state\]=READY_FOR_REVIEW,UNRESOLVED_ISSUES/)
+})
+
+test("only this version's rejected item is marked resolved", () => {
+  const r = submit(asc({
+    versions: [version('VREJ', V, 'REJECTED')],
+    builds: [[build('VALID')]],
+    v1Submit: 409,
+    reviewSubmissions: [{
+      id: 'RS1',
+      attributes: { platform: 'IOS', state: 'UNRESOLVED_ISSUES' },
+      relationships: { appStoreVersionForReview: { data: { type: 'appStoreVersions', id: 'VREJ' } } },
+    }],
+    submissionItems: [
+      item('OTHER_VERSION', 'REJECTED', 'VELSE'),
+      item('NOT_A_VERSION', 'REJECTED', null),
+      item('ACCEPTED', 'ACCEPTED', 'VREJ'),
+      item('MINE', 'REJECTED', 'VREJ'),
+    ],
   }))
   assert.equal(r.code, 0, r.out)
   const w = writes(r.calls).map((c) => `${c.method} ${new URL(c.url).pathname}`)
-  assert.ok(!w.includes('POST /v1/appStoreVersions'), `created a second version:\n${w.join('\n')}`)
-  assert.ok(w.includes('PATCH /v1/appStoreVersions/VREJ/relationships/build'), w.join('\n'))
-  assert.ok(!w.includes('POST /v1/reviewSubmissionItems'), w.join('\n'))
-  assert.ok(w.includes('PATCH /v1/reviewSubmissions/RS1'), w.join('\n'))
-  const query = r.calls.find((c) => c.url.includes('/reviewSubmissions?')).url
-  assert.match(decodeURIComponent(query), /filter\[state\]=READY_FOR_REVIEW,UNRESOLVED_ISSUES/)
+  assert.deepEqual(w.filter((c) => c.includes('/reviewSubmissionItems/')), ['PATCH /v1/reviewSubmissionItems/MINE'])
+})
+
+test("a submission that was not rejected is submitted without touching its items", () => {
+  const r = submit(asc({
+    versions: [version('VPREP', V, 'PREPARE_FOR_SUBMISSION')],
+    builds: [[build('VALID')]],
+    v1Submit: 409,
+    reviewSubmissions: [{
+      id: 'RS1',
+      attributes: { platform: 'IOS', state: 'READY_FOR_REVIEW' },
+      relationships: { appStoreVersionForReview: { data: { type: 'appStoreVersions', id: 'VPREP' } } },
+    }],
+    submissionItems: [item('ITEM1', 'REJECTED', 'VPREP')],
+  }))
+  assert.equal(r.code, 0, r.out)
+  assert.ok(!r.calls.some((c) => /reviewSubmissions\/RS1\/items|reviewSubmissionItems\//.test(c.url)), r.out)
 })
 
 test('both submission APIs failing exits 1', () => {

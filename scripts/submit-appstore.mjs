@@ -320,6 +320,24 @@ async function submitForReview(appId, versionId) {
       }),
     })
   }
+  // A rejected submission keeps the version as a REJECTED item. Until that
+  // item is marked resolved, App Store Connect refuses to resubmit ("Version
+  // is not ready to be submitted yet, please try again later", however long
+  // one waits), and a submission in this state takes no new items either.
+  if (submission.attributes?.state === 'UNRESOLVED_ISSUES') {
+    const items = (await api(`/reviewSubmissions/${submission.id}/items?include=appStoreVersion&limit=50`)).data ?? []
+    for (const item of items) {
+      if (item.attributes?.state !== 'REJECTED') continue
+      if (item.relationships?.appStoreVersion?.data?.id !== versionId) continue
+      await api(`/reviewSubmissionItems/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          data: { type: 'reviewSubmissionItems', id: item.id, attributes: { resolved: true } },
+        }),
+      })
+      console.log('  Rejected item marked resolved')
+    }
+  }
   await api(`/reviewSubmissions/${submission.id}`, {
     method: 'PATCH',
     body: JSON.stringify({
