@@ -1118,6 +1118,18 @@ if [ "$SKIP_IOS" = false ]; then
     "${ASC_AUTH[@]}" \
     -quiet
 
+  # Nothing else ever launches the Mac app: 1.1.0 shipped with no window, and
+  # under it an empty one. Stop here, before anything is published.
+  echo "  Checking the macOS app..."
+  MAC_APP="$BUILD_DIR/Byoky-macOS.xcarchive/Products/Applications/Byoky.app"
+  if [ ! -d "$MAC_APP" ]; then
+    echo "The macOS archive has no Byoky.app: $(ls "$BUILD_DIR/Byoky-macOS.xcarchive/Products/Applications" 2>/dev/null | tr '\n' ' ')" >&2
+    exit 1
+  fi
+  plutil -convert json -o "$BUILD_DIR/mac-info.json" "$MAC_APP/Contents/Info.plist"
+  codesign -d --entitlements - --xml "$MAC_APP" 2>/dev/null | plutil -convert json -o "$BUILD_DIR/mac-entitlements.json" -
+  node scripts/check-mac-app.mjs "$MAC_APP" "$BUILD_DIR/mac-info.json" "$BUILD_DIR/mac-entitlements.json"
+
   echo "  Exporting macOS app..."
   rm -rf "$BUILD_DIR/macos-export"
   without_secrets xcodebuild -exportArchive \

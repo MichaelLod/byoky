@@ -45,7 +45,9 @@ const plist = (version, build) => `<?xml version="1.0" encoding="UTF-8"?>
 // npm (`npm view` answers for STUB_NPM_PUBLISHED: "all" or
 // package names), gh (STUB_GH_RELEASE_MISSING=1: no release yet; `gh run list`
 // answers STUB_GH_RUNS, green by default, and `gh run view` STUB_GH_JOBS), xcrun,
-// xcodebuild (an export leaves an .ipa, or a .pkg for the macOS archive).
+// xcodebuild (the macOS archive holds a Byoky.app; an export leaves an .ipa,
+// or a .pkg for the macOS archive), plutil and codesign (for the Mac app
+// check, whose stub exits STUB_MAC_CHECK_EXIT).
 // curl (answers 204, for the Discord webhook).
 // The submit-appstore.mjs stub exits STUB_ASC_<IOS|MAC_OS>_QUICK for retry's
 // first look (ASC_BUILD_WAIT_MIN=0) and STUB_ASC_<platform>_WAIT otherwise.
@@ -107,6 +109,11 @@ process.exitCode = Number(process.env[\`STUB_ASC_\${platform}_\${wait === '0' ? 
   write(join(work, 'scripts/scan-openclaw-plugin.mjs'), '')
   write(join(work, 'scripts/release-notes.mjs'), "console.log('notes')\n")
   write(join(work, 'scripts/generate-versions.mjs'), '')
+  write(join(work, 'scripts/check-mac-app.mjs'), `import { appendFileSync } from 'node:fs'
+import { basename } from 'node:path'
+appendFileSync(process.env.CALLS, \`check-mac-app.mjs \${basename(process.argv[2])}\\n\`)
+process.exitCode = Number(process.env.STUB_MAC_CHECK_EXIT ?? 0)
+`)
   write(join(work, 'scripts/tests/ok.test.mjs'), "import { test } from 'node:test'\ntest('ok', () => {})\n")
   git('add', '-A')
   git('commit', '-q', '-m', `v${version}`)
@@ -122,8 +129,21 @@ done
 case "$*" in *-exportArchive*)
   mkdir -p "$out"
   case "$archive" in *macOS*) echo pkg > "$out/Byoky.pkg" ;; *) echo ipa > "$out/Byoky.ipa" ;; esac ;;
+archive*)
+  case "$archive" in *macOS*)
+    mkdir -p "$archive/Products/Applications/Byoky.app/Contents"
+    echo plist > "$archive/Products/Applications/Byoky.app/Contents/Info.plist" ;;
+  esac ;;
 esac
 `, 0o755)
+  // plutil -convert json -o <file> <input or - for stdin>
+  write(join(bin, 'plutil'), `#!/bin/sh
+prev=; out=; last=
+for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; last="$a"; done
+[ "$last" = - ] && cat > /dev/null
+echo '{}' > "$out"
+`, 0o755)
+  write(join(bin, 'codesign'), '#!/bin/sh\necho "<plist/>"\n', 0o755)
   write(join(bin, 'pnpm'), logArgs('pnpm') + '[ "$*" = "${STUB_PNPM_FAIL:-}" ] && exit 1\nexit 0\n', 0o755)
   write(join(bin, 'xcrun'), logArgs('xcrun') + `case "$*" in
   "simctl list runtimes -j") echo '{"runtimes":[{"identifier":"rt.iOS-27-0","platform":"iOS","isAvailable":true,"version":"27.0","supportedDeviceTypes":[{"identifier":"dt.iPhone","productFamily":"iPhone"}]}]}' ;;
@@ -734,7 +754,7 @@ test('--hold-macos ships everything but the Mac app while macOS 1.1.0 is in revi
   assert.equal(r.code, 0, r.out)
   // The GitHub release doesn't claim the held Mac app was submitted.
   assert.match(r.calls, /- \*\*App Store \(iOS\)\*\*: submitted for review\n- \*\*App Store \(macOS\)\*\*: not submitted yet\n/)
-  assert.match(r.calls, /^xcodebuild archive .*-scheme Byoky \(macOS\) /m)
+  assert.match(r.calls, /^xcodebuild archive .*-scheme Byoky \(macOS\) .*\ncheck-mac-app\.mjs Byoky\.app\nxcodebuild -exportArchive /m)
   assert.ok(existsSync(join(s.work, 'dist/byoky-macos-v1.1.2.pkg')), 'the Mac build is kept for retry')
   assert.doesNotMatch(r.calls, /altool --upload-app --file dist\/byoky-macos/)
   assertIosSubmitted(r)
@@ -742,6 +762,18 @@ test('--hold-macos ships everything but the Mac app while macOS 1.1.0 is in revi
   // submit-appstore.mjs never even looked at macOS (store-status asks with limit=10).
   assert.ok(!r.fetches.some((c) => c.url.includes('filter[platform]=MAC_OS&limit=50')))
   assert.match(r.out, /App Store \(macOS\): HELD \(--hold-macos\): dist\/byoky-macos-v1\.1\.2\.pkg not uploaded/)
+})
+
+test('a Mac app that fails its check stops the release before it is exported, and before anything is pushed or published', MAC_ONLY, (t) => {
+  const s = sandbox({ real: ['store-status.mjs', 'submit-appstore.mjs'] })
+  t.after(s.cleanup)
+  const r = s.run(['1.1.2', '--yes', '--skip-native-tests', '--hold-macos'], { ...ASC_ENV, STUB_MAC_CHECK_EXIT: '1' }, storesWithMacInReview())
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.calls, /^xcodebuild archive .*-scheme Byoky \(macOS\) .*\ncheck-mac-app\.mjs Byoky\.app$/m)
+  assert.doesNotMatch(r.calls, /xcodebuild -exportArchive .*Byoky-macOS/)
+  assert.doesNotMatch(r.calls, /pnpm publish|altool|gh release create|chrome-webstore-upload/)
+  assert.throws(() => s.origin('rev-parse', '--verify', 'v1.1.2'), 'the tag was not pushed')
+  assert.equal(s.origin('log', '-1', '--format=%s', 'main').trim(), 'v1.1.1')
 })
 
 test('xcodebuild, Gradle, the JS tests and the template smoke never see the variables .env and .env.local set', MAC_ONLY, (t) => {
