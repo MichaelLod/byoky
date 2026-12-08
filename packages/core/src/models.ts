@@ -18,7 +18,8 @@ export type { CapabilitySet } from './types.js';
  * still work for pass-through (no translation) requests; they just can't be
  * the *destination* of a translated request.
  *
- * last verified: 2026-11-01
+ * last verified: 2026-11-01; Claude Fable 5.2 and GPT-6.2 Sol and Astra added
+ * on 2026-12-08 from the providers' model pages and live calls.
  *  - Anthropic: platform.claude.com/docs/en/about-claude/models/overview
  *               platform.claude.com/docs/en/about-claude/model-deprecations
  *  - OpenAI:    developers.openai.com/api/docs/models (and /models/<id>)
@@ -99,8 +100,8 @@ const FRONTIER: ModelCapabilities = {
 
 export const MODELS: ModelEntry[] = [
   // ─── Anthropic ───────────────────────────────────────────────────────────
-  // Opus 5.5, Sonnet 5.5 and Fable 5.1 reject a forced tool_choice (`any` /
-  // `tool`) with a 400; Haiku 5.5 accepts one.
+  // Opus 5.5, Sonnet 5.5 and Fable 5.1 and 5.2 reject a forced tool_choice
+  // (`any` / `tool`) with a 400; Haiku 5.5 accepts one.
   {
     id: 'claude-opus-5-5',
     providerId: 'anthropic',
@@ -127,6 +128,15 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
+  },
+  {
+    id: 'claude-fable-5-2',
+    providerId: 'anthropic',
+    family: 'anthropic',
+    displayName: 'Claude Fable 5.2',
+    contextWindow: 1_000_000,
+    maxOutput: 128_000,
+    capabilities: { ...FRONTIER, toolChoice: false },
   },
   {
     id: 'claude-fable-5-1',
@@ -175,11 +185,31 @@ export const MODELS: ModelEntry[] = [
     maxOutput: 128_000,
     capabilities: FRONTIER,
   },
-  // GPT-6 (model pages checked 2026-11-01): Astra reasons at low..max and
-  // can't turn reasoning off; Luna at none..max. On Chat Completions, the
-  // only OpenAI API Byoky speaks, Luna calls tools with reasoning off and
-  // Astra not at all ("tool calling requires Responses"; see the OpenAI
-  // adapter's ALWAYS_REASONING), so Astra is marked without tools.
+  // GPT-6 (model pages checked 2026-11-01, live calls again 2026-12-08):
+  // Astra can't turn reasoning off; Luna can. On Chat Completions, the only
+  // OpenAI API Byoky speaks, Luna calls tools with reasoning off and Astra
+  // not at all ("tool calling requires Responses"; see the OpenAI adapter's
+  // ALWAYS_REASONING), so Astra is marked without tools. GPT-6.2 Astra and
+  // Sol (model pages and live calls 2026-12-08) are like GPT-6 Astra in
+  // this: no reasoning_effort 'none', so no tools on Chat Completions.
+  {
+    id: 'gpt-6.2-astra',
+    providerId: 'openai',
+    family: 'openai',
+    displayName: 'GPT-6.2 Astra',
+    contextWindow: 1_050_000,
+    maxOutput: 128_000,
+    capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+  },
+  {
+    id: 'gpt-6.2-sol',
+    providerId: 'openai',
+    family: 'openai',
+    displayName: 'GPT-6.2 Sol',
+    contextWindow: 1_050_000,
+    maxOutput: 128_000,
+    capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+  },
   {
     id: 'gpt-6-astra',
     providerId: 'openai',

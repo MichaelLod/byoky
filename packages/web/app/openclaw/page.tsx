@@ -363,7 +363,7 @@ function Troubleshooting() {
 
 function Providers() {
   const rows: [string, string, string, string][] = [
-    ['Anthropic', 'byoky-anthropic', 'Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.1, Opus 4.7, Sonnet 4.6, Haiku 4.5', 'claude'],
+    ['Anthropic', 'byoky-anthropic', 'Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Opus 4.7, Sonnet 4.6, Haiku 4.5', 'claude'],
     ['OpenAI', 'byoky-openai', 'GPT-5.5, GPT-5.4, GPT-5.4 Mini, GPT-5.4 Nano', 'openai'],
     ['Google Gemini', 'byoky-gemini', 'Gemini 3.6 Flash, 3.8 Flash (2.5 Pro and 2.5 Flash for past users)', 'gemini'],
     ['xAI', 'byoky-xai', 'Grok 3, Grok 3 Mini', 'grok'],

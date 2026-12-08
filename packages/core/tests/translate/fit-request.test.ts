@@ -34,7 +34,7 @@ describe('fitRequestToModel — what OpenClaw sends', () => {
   });
 
   it('does the same for the other adaptive-only models', () => {
-    for (const model of ['claude-sonnet-5-5', 'claude-fable-5-1', 'claude-opus-4-7', 'claude-haiku-5-5']) {
+    for (const model of ['claude-sonnet-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-opus-4-7', 'claude-haiku-5-5']) {
       const out = JSON.parse(fit({ model, messages: USER, max_tokens: 2048, thinking: { type: 'enabled', budget_tokens: 1024 } }));
       expect(out.thinking, model).toEqual({ type: 'adaptive' });
     }

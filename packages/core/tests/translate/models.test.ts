@@ -24,6 +24,7 @@ describe('MODELS', () => {
     expect(ids).toContain('claude-opus-5-5');
     expect(ids).toContain('claude-sonnet-5-5');
     expect(ids).toContain('claude-haiku-5-5');
+    expect(ids).toContain('claude-fable-5-2');
     expect(ids).toContain('claude-fable-5-1');
     expect(ids).toContain('claude-opus-4-7');
     expect(ids).toContain('claude-sonnet-4-6');
@@ -79,10 +80,35 @@ describe('MODELS', () => {
     expect(capabilityGaps({ ...EMPTY_CAPABILITY_SET, tools: true }, getModel('gpt-6-astra')!)).toEqual(['tools']);
   });
 
+  it('has GPT-6.2 Astra and Sol as OpenAI documents them', () => {
+    // Model pages checked 2026-12-08: 1,050,000 context, 128,000 output,
+    // text and image in. Live the same day: both answered a Chat Completions
+    // call and a json_schema one, refused max_completion_tokens 128001, and
+    // took no tools there (no reasoning_effort 'none').
+    for (const id of ['gpt-6.2-astra', 'gpt-6.2-sol']) {
+      const m = getModel(id);
+      expect(m, id).toMatchObject({ providerId: 'openai', family: 'openai', contextWindow: 1_050_000, maxOutput: 128_000 });
+      expect(m?.capabilities, id).toMatchObject({
+        reasoning: true, vision: true, streaming: true, structuredOutput: true,
+        tools: false, toolChoice: false, parallelToolCalls: false,
+      });
+      expect(capabilityGaps({ ...EMPTY_CAPABILITY_SET, tools: true }, m!), id).toEqual(['tools']);
+    }
+  });
+
+  it('has Claude Fable 5.2 as Anthropic\'s models API describes it', () => {
+    // GET /v1/models/claude-fable-5-2 on 2026-12-08: max_input_tokens
+    // 1000000, max_tokens 128000 (and max_tokens 128001 is a 400).
+    expect(getModel('claude-fable-5-2')).toMatchObject({
+      providerId: 'anthropic', family: 'anthropic', displayName: 'Claude Fable 5.2', contextWindow: 1_000_000, maxOutput: 128_000,
+    });
+  });
+
   it('marks the Claude models that reject a forced tool choice', () => {
     expect(getModel('claude-opus-5-5')?.capabilities.toolChoice).toBe(false);
     expect(getModel('claude-sonnet-5-5')?.capabilities.toolChoice).toBe(false);
     expect(getModel('claude-fable-5-1')?.capabilities.toolChoice).toBe(false);
+    expect(getModel('claude-fable-5-2')?.capabilities.toolChoice).toBe(false);
     expect(getModel('claude-haiku-5-5')?.capabilities.toolChoice).toBe(true);
   });
 

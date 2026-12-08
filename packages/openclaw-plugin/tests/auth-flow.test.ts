@@ -154,8 +154,10 @@ describe('login', () => {
       // OpenClaw's agent turns always send tools, and Chat Completions (its
       // OpenAI API) takes none for GPT-6 Astra and takes them for GPT-6 Luna
       // only with reasoning_effort 'none', which OpenClaw never sends (both
-      // 400, checked live 2026-11-01). The catalog leaves them out.
-      const registry = modelsForProvider(providerId).filter((m) => m.id !== 'gpt-6-astra' && m.id !== 'gpt-6-luna');
+      // 400, checked live 2026-11-01). GPT-6.2 Astra and Sol take none
+      // either (2026-12-08). The catalog leaves them out.
+      const leftOut = ['gpt-6-astra', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.2-sol'];
+      const registry = modelsForProvider(providerId).filter((m) => !leftOut.includes(m.id));
       // The registry drops shut-down models, so nothing here is one.
       expect(catalog.map((m) => m.id).sort(), providerId).toEqual(registry.map((m) => m.id).sort());
       for (const m of catalog) {

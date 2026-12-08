@@ -541,6 +541,11 @@ function shapeRequestForModel(body: Record<string, unknown>, ctx: ModelShapingCo
   if (Array.isArray(body.tools) && body.tools.length > 0 && reasoningOffForTools(ctx.dstModel, ctx.dstProviderId)) {
     body.reasoning_effort = 'none';
   }
+  // An app that turns its own model's reasoning off, pinned to a model that
+  // can't (a 400 there): the pinned model reasons at its default effort.
+  if (body.reasoning_effort === 'none' && alwaysReasons(ctx.dstModel, ctx.dstProviderId)) {
+    delete body.reasoning_effort;
+  }
   if (typeof body.max_tokens === 'number' && usesMaxCompletionTokens(true, ctx.dstProviderId)) {
     if (typeof body.max_completion_tokens !== 'number') body.max_completion_tokens = body.max_tokens;
     delete body.max_tokens;
@@ -583,9 +588,27 @@ function isOpenAIReasoningModel(model: string): boolean {
 /**
  * OpenAI models with no reasoning_effort 'none' ("GPT-6 Astra and GPT-6.1
  * Sol do not support the none reasoning effort", OpenAI's latest-model
- * guide, checked 2026-11-01; both answer 400 to it).
+ * guide, checked 2026-11-01; both answer 400 to it). GPT-6.2 Astra and Sol
+ * answer the same 400 ("The API rejects requests that set reasoning effort
+ * to none", their model pages; checked live 2026-12-08, when every other
+ * GPT-5.5..6.1 model took 'none').
  */
-const ALWAYS_REASONING = [/^gpt-6-astra(?![a-z0-9])/i, /^gpt-6\.1-sol(?![a-z0-9])/i];
+const ALWAYS_REASONING = [
+  /^gpt-6-astra(?![a-z0-9])/i,
+  /^gpt-6\.1-sol(?![a-z0-9])/i,
+  /^gpt-6\.2-(?:astra|sol)(?![a-z0-9])/i,
+];
+
+/**
+ * Whether `model` is one of ALWAYS_REASONING where that rule holds: on
+ * OpenAI's own API, Azure's and unknown hosts. Other hosts serve these
+ * models their own way.
+ */
+function alwaysReasons(model: string, providerId: string | undefined): boolean {
+  if (providerId != null && providerId !== 'openai' && providerId !== 'azure_openai') return false;
+  const id = model.replace(/^openai\//i, '');
+  return ALWAYS_REASONING.some((re) => re.test(id));
+}
 
 /**
  * Whether a request with tools must turn `model`'s reasoning off. From
@@ -607,7 +630,7 @@ function reasoningOffForTools(model: string, providerId: string | undefined): bo
   const major = Number(version[1]);
   const minor = Number(version[2] ?? 0);
   if (major < 5 || (major === 5 && minor < 6)) return false;
-  if (ALWAYS_REASONING.some((re) => re.test(id))) {
+  if (alwaysReasons(model, providerId)) {
     throw new TranslationError(
       'UNSUPPORTED_FEATURE',
       `OpenAI's Chat Completions API doesn't take tools for ${model} (only its Responses API does). Pin this app to a model that does, such as gpt-5.5 or gpt-6-luna.`,

@@ -535,8 +535,8 @@ ${systemText}
   };
   var MODELS = [
     // ─── Anthropic ───────────────────────────────────────────────────────────
-    // Opus 5.5, Sonnet 5.5 and Fable 5.1 reject a forced tool_choice (`any` /
-    // `tool`) with a 400; Haiku 5.5 accepts one.
+    // Opus 5.5, Sonnet 5.5 and Fable 5.1 and 5.2 reject a forced tool_choice
+    // (`any` / `tool`) with a 400; Haiku 5.5 accepts one.
     {
       id: "claude-opus-5-5",
       providerId: "anthropic",
@@ -563,6 +563,15 @@ ${systemText}
       contextWindow: 1e6,
       maxOutput: 128e3,
       capabilities: FRONTIER
+    },
+    {
+      id: "claude-fable-5-2",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Fable 5.2",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false }
     },
     {
       id: "claude-fable-5-1",
@@ -610,11 +619,31 @@ ${systemText}
       maxOutput: 128e3,
       capabilities: FRONTIER
     },
-    // GPT-6 (model pages checked 2026-11-01): Astra reasons at low..max and
-    // can't turn reasoning off; Luna at none..max. On Chat Completions, the
-    // only OpenAI API Byoky speaks, Luna calls tools with reasoning off and
-    // Astra not at all ("tool calling requires Responses"; see the OpenAI
-    // adapter's ALWAYS_REASONING), so Astra is marked without tools.
+    // GPT-6 (model pages checked 2026-11-01, live calls again 2026-12-08):
+    // Astra can't turn reasoning off; Luna can. On Chat Completions, the only
+    // OpenAI API Byoky speaks, Luna calls tools with reasoning off and Astra
+    // not at all ("tool calling requires Responses"; see the OpenAI adapter's
+    // ALWAYS_REASONING), so Astra is marked without tools. GPT-6.2 Astra and
+    // Sol (model pages and live calls 2026-12-08) are like GPT-6 Astra in
+    // this: no reasoning_effort 'none', so no tools on Chat Completions.
+    {
+      id: "gpt-6.2-astra",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6.2 Astra",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false }
+    },
+    {
+      id: "gpt-6.2-sol",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6.2 Sol",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false }
+    },
     {
       id: "gpt-6-astra",
       providerId: "openai",
@@ -2237,6 +2266,9 @@ data: ${JSON.stringify(data)}
     if (Array.isArray(body.tools) && body.tools.length > 0 && reasoningOffForTools(ctx.dstModel, ctx.dstProviderId)) {
       body.reasoning_effort = "none";
     }
+    if (body.reasoning_effort === "none" && alwaysReasons(ctx.dstModel, ctx.dstProviderId)) {
+      delete body.reasoning_effort;
+    }
     if (typeof body.max_tokens === "number" && usesMaxCompletionTokens(true, ctx.dstProviderId)) {
       if (typeof body.max_completion_tokens !== "number") body.max_completion_tokens = body.max_tokens;
       delete body.max_tokens;
@@ -2259,7 +2291,16 @@ data: ${JSON.stringify(data)}
     const gpt = /^gpt-(\d+)/i.exec(id);
     return !!gpt && Number(gpt[1]) >= 5;
   }
-  var ALWAYS_REASONING = [/^gpt-6-astra(?![a-z0-9])/i, /^gpt-6\.1-sol(?![a-z0-9])/i];
+  var ALWAYS_REASONING = [
+    /^gpt-6-astra(?![a-z0-9])/i,
+    /^gpt-6\.1-sol(?![a-z0-9])/i,
+    /^gpt-6\.2-(?:astra|sol)(?![a-z0-9])/i
+  ];
+  function alwaysReasons(model, providerId) {
+    if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
+    const id = model.replace(/^openai\//i, "");
+    return ALWAYS_REASONING.some((re) => re.test(id));
+  }
   function reasoningOffForTools(model, providerId) {
     if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
     const id = model.replace(/^openai\//i, "");
@@ -2268,7 +2309,7 @@ data: ${JSON.stringify(data)}
     const major = Number(version[1]);
     const minor = Number(version[2] ?? 0);
     if (major < 5 || major === 5 && minor < 6) return false;
-    if (ALWAYS_REASONING.some((re) => re.test(id))) {
+    if (alwaysReasons(model, providerId)) {
       throw new TranslationError(
         "UNSUPPORTED_FEATURE",
         `OpenAI's Chat Completions API doesn't take tools for ${model} (only its Responses API does). Pin this app to a model that does, such as gpt-5.5 or gpt-6-luna.`

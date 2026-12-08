@@ -242,7 +242,8 @@ describe('rewriteRequestModel — Claude', () => {
 describe('rewriteRequestModel — Claude thinking off and effort', () => {
   it('leaves thinking out for a model that always thinks', () => {
     // Opus 5.5 and Fable 5.1: 400 ""thinking.type.disabled" is not supported for this model."
-    for (const model of ['claude-opus-5-5', 'claude-fable-5-1', 'claude-fable-5', 'claude-mythos-5-1']) {
+    // Fable 5.2 answers the same (live, 2026-12-08).
+    for (const model of ['claude-opus-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-fable-5', 'claude-mythos-5-1']) {
       const out = rewrite('anthropic', model, { model: 'claude-opus-4-7', max_tokens: 64, messages: USER, thinking: { type: 'disabled' } });
       expect(out, model).toEqual({ model, max_tokens: 64, messages: USER });
     }
@@ -360,6 +361,38 @@ describe('rewriteRequestModel — OpenAI reasoning models', () => {
     // Without tools it is served.
     expect(rewrite('openai', 'gpt-6-astra', { model: 'gpt-5.5', max_tokens: 64, messages: USER }))
       .toEqual({ model: 'gpt-6-astra', max_completion_tokens: 64, messages: USER });
+  });
+
+  // GPT-6.2 Astra and Sol: 400 "'reasoning_effort' does not support 'none'
+  // with this model", and without it 400 "Function tools with
+  // reasoning_effort are not supported for gpt-6.2-sol in
+  // /v1/chat/completions" (both live, 2026-12-08).
+  it.each(['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.2-sol-healthcare'])('refuses tools for %s too', (model) => {
+    expect(() => rewrite('openai', model, { model: 'gpt-5.5', tools: [OPENAI_TOOL], messages: USER }))
+      .toThrow(expect.objectContaining({ code: 'UNSUPPORTED_FEATURE', message: expect.stringContaining(model) }));
+    expect(rewrite('openai', model, { model: 'gpt-5.5', max_tokens: 64, messages: USER }))
+      .toEqual({ model, max_completion_tokens: 64, messages: USER });
+  });
+
+  it.each(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6.2-sol'])(
+    'lets %s reason at its default when the app turned its own model\'s reasoning off',
+    (model) => {
+      // The app's 'none' is a 400 there, and so are the sampling overrides
+      // that only a model with reasoning off takes.
+      const out = rewrite('openai', model, {
+        model: 'gpt-6-luna', max_completion_tokens: 64, reasoning_effort: 'none', temperature: 0.5, top_p: 0.9, messages: USER,
+      });
+      expect(out).toEqual({ model, max_completion_tokens: 64, messages: USER });
+      // An effort the model takes is the app's to choose.
+      expect(rewrite('openai', model, { model: 'gpt-6-luna', reasoning_effort: 'low', messages: USER }))
+        .toEqual({ model, reasoning_effort: 'low', messages: USER });
+    },
+  );
+
+  it('keeps reasoning_effort none on a model that takes it', () => {
+    const body = { model: 'gpt-5.5', max_completion_tokens: 64, reasoning_effort: 'none', temperature: 0.5, messages: USER };
+    expect(rewrite('openai', 'gpt-6-luna', body)).toEqual({ ...body, model: 'gpt-6-luna' });
+    expect(rewrite('openai', 'gpt-6.1-terra', body)).toEqual({ ...body, model: 'gpt-6.1-terra' });
   });
 
   it('leaves a non-reasoning model\'s request as the app wrote it', () => {

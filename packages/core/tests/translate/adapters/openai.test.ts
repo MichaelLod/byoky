@@ -361,7 +361,7 @@ describe('openaiAdapter.serializeRequest — reasoning models and max_completion
   // R3-06: the name fallback stopped at gpt-5, so the GPT-5.6 and GPT-6
   // models (in OpenAI's model list, not in the registry) got max_tokens and
   // temperature, which they reject.
-  it.each(['gpt-6-astra', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-5.6-luna', 'gpt-7', 'openai/gpt-6-luna'])(
+  it.each(['gpt-6-astra', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-5.6-luna', 'gpt-7', 'openai/gpt-6-luna'])(
     '%s is a reasoning model: max_completion_tokens and no sampling overrides',
     (dstModel) => {
       const out = serialize({ dstModel, dstProviderId: 'openai' });
@@ -400,7 +400,7 @@ describe('openaiAdapter.serializeRequest — tools on models that reason', () =>
   // OpenAI's Chat Completions takes function tools from GPT-5.6 on only with
   // reasoning_effort 'none' (live: 400 "Function tools with reasoning_effort
   // are not supported for gpt-6-luna in /v1/chat/completions" without it).
-  it.each(['gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-luna'])(
+  it.each(['gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-5.6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra'])(
     '%s gets reasoning_effort none, and with it its sampling overrides',
     (dstModel) => {
       for (const dstProviderId of ['openai', 'azure_openai', undefined]) {
@@ -425,7 +425,7 @@ describe('openaiAdapter.serializeRequest — tools on models that reason', () =>
     expect(out).not.toHaveProperty('temperature');
   });
 
-  it.each(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-astra-2026-09-01'])(
+  it.each(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-astra-2026-09-01', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.2-astra-healthcare'])(
     'refuses tools for %s, which has no reasoning_effort none, with a clear error',
     (dstModel) => {
       expect(() => serialize({ dstModel, dstProviderId: 'openai' })).toThrow(

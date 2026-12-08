@@ -387,7 +387,7 @@ describe('anthropicAdapter.serializeRequest — sampling parameters per model', 
     expect(out).not.toHaveProperty('temperature');
   });
 
-  it.each(['claude-opus-4-7', 'claude-opus-4-8', 'claude-sonnet-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'])(
+  it.each(['claude-opus-4-7', 'claude-opus-4-8', 'claude-sonnet-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2'])(
     '%s gets no sampling parameters',
     (model) => {
       const out = serialize(model, { temperature: 0.2, topP: 0.9, topK: 5 });
@@ -483,7 +483,8 @@ describe('anthropicAdapter.serializeRequest — forced tool choice per model', (
   // Claude Opus 5.5, Sonnet 5.5, Fable 5.1 and Mythos 5.1 answer tool_choice
   // `any` / `tool` with a 400 ("tool_choice: type "tool" and "any" are not
   // supported for this model."). Anthropic's migration advice is `auto` plus
-  // an instruction naming the tool.
+  // an instruction naming the tool. Fable 5.2 answers the same 400 (live,
+  // 2026-12-08).
   const tools = [{ name: 'get_weather', parameters: { type: 'object', properties: {} } }];
   const user: IRRequest['messages'] = [{ role: 'user', content: [{ type: 'text', text: 'x' }] }];
   const serialize = (dstModel: string, ir: Partial<IRRequest>) =>
@@ -495,6 +496,7 @@ describe('anthropicAdapter.serializeRequest — forced tool choice per model', (
     'claude-opus-5-5',
     'claude-sonnet-5-5',
     'claude-fable-5-1',
+    'claude-fable-5-2',
     'claude-mythos-5-1',
     'claude-opus-6',
     'anthropic.claude-sonnet-5-5',
@@ -530,7 +532,7 @@ describe('anthropicAdapter.serializeRequest — forced tool choice per model', (
     expect(out).not.toHaveProperty('system');
   });
 
-  it.each(['claude-opus-5-5', 'claude-fable-5-1'])('%s keeps auto and none as they are', (model) => {
+  it.each(['claude-opus-5-5', 'claude-fable-5-1', 'claude-fable-5-2'])('%s keeps auto and none as they are', (model) => {
     expect(serialize(model, { tools, toolChoice: { type: 'auto' } })).toMatchObject({ tool_choice: { type: 'auto' } });
     const none = serialize(model, { tools, toolChoice: { type: 'none' } });
     expect(none.tool_choice).toEqual({ type: 'none' });
