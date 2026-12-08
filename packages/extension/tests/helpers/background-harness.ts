@@ -24,9 +24,8 @@ const realClearTimeout = globalThis.clearTimeout;
 const realSetImmediate = globalThis.setImmediate;
 
 export const EXTENSION_ID = 'byoky-test-extension';
-// Node's URL gives every non-special scheme (chrome-extension:, moz-extension:)
-// the origin "null", which the background's sender check relies on, so the
-// fake extension pages live under an https origin no web page can have.
+// The fake extension pages live under an https origin no web page can have
+// (HarnessOptions.extensionOrigin gives a browser's own scheme instead).
 export const EXTENSION_ORIGIN = 'https://extension.byoky.invalid';
 export const PASSWORD = 'correct horse battery staple';
 
@@ -244,6 +243,8 @@ export interface HarnessOptions {
   chrome?: boolean;
   /** Firefox MV2: no storage.session, a sidebar instead of a side panel. */
   firefox?: boolean;
+  /** What runtime.getURL() puts before the path, instead of EXTENSION_ORIGIN. */
+  extensionOrigin?: string;
 }
 
 export interface ProxyResult {
@@ -302,7 +303,7 @@ export async function startBackground(opts: HarnessOptions = {}): Promise<Harnes
 
   const runtime = {
     id: EXTENSION_ID,
-    getURL: (path: string) => `${EXTENSION_ORIGIN}${path.startsWith('/') ? path : `/${path}`}`,
+    getURL: (path: string) => `${opts.extensionOrigin ?? EXTENSION_ORIGIN}${path.startsWith('/') ? path : `/${path}`}`,
     onMessage: new FakeEvent(),
     onConnect: new FakeEvent(),
     onInstalled: new FakeEvent(),

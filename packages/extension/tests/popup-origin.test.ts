@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { describeOrigin } from '../entrypoints/popup/utils/origin';
-import { isInsecureOrigin } from '../lib/origin';
+import { isExtensionPageUrl, isInsecureOrigin } from '../lib/origin';
 
 describe('describeOrigin (F093)', () => {
   it('keeps a non-default port, so two local apps read differently', () => {
@@ -48,5 +48,42 @@ describe('isInsecureOrigin', () => {
     ]) {
       expect(isInsecureOrigin(o), o).toBe(false);
     }
+  });
+});
+
+describe('isExtensionPageUrl', () => {
+  // What Safari 27 on the Mac reports: an upper-case UUID.
+  const SAFARI = 'safari-web-extension://BFAC4FAC-BDBD-4AD6-BB34-553DFA83FF73/popup.html';
+
+  it("is a page under the extension's own scheme and host, in each browser's form", () => {
+    expect(isExtensionPageUrl(SAFARI, SAFARI)).toBe(true);
+    expect(isExtensionPageUrl('safari-web-extension://BFAC4FAC-BDBD-4AD6-BB34-553DFA83FF73/sidepanel.html?x=1#y', SAFARI)).toBe(true);
+    expect(isExtensionPageUrl('chrome-extension://abcdefghijklmnopabcdefghijklmnop/sidepanel.html', 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html')).toBe(true);
+    expect(isExtensionPageUrl('moz-extension://0f8e7d6c-1a2b-4c3d-9e8f-001122334455/popup.html', 'moz-extension://0f8e7d6c-1a2b-4c3d-9e8f-001122334455/popup.html')).toBe(true);
+  });
+
+  it('does not mind the case of the host, which Safari writes both ways', () => {
+    expect(isExtensionPageUrl(SAFARI.toLowerCase(), SAFARI)).toBe(true);
+    expect(isExtensionPageUrl(SAFARI, SAFARI.toLowerCase())).toBe(true);
+  });
+
+  it('is not a web page, another extension, or a URL that only mentions the extension', () => {
+    for (const url of [
+      'https://app.example/',
+      'https://app.example/safari-web-extension://BFAC4FAC-BDBD-4AD6-BB34-553DFA83FF73/popup.html',
+      'https://BFAC4FAC-BDBD-4AD6-BB34-553DFA83FF73/popup.html',
+      'https://bfac4fac-bdbd-4ad6-bb34-553dfa83ff73.example/popup.html',
+      'safari-web-extension://BFAC4FAC-BDBD-4AD6-BB34-553DFA83FF74/popup.html',
+      'safari-web-extension://BFAC4FAC-BDBD-4AD6-BB34-553DFA83FF73.example/popup.html',
+      'about:srcdoc', 'about:blank', 'data:text/html,x', 'blob:null/1234', 'file:///popup.html', 'null', '',
+    ]) {
+      expect(isExtensionPageUrl(url, SAFARI), url).toBe(false);
+    }
+  });
+
+  it('is nothing when the extension has no URL of its own to compare with', () => {
+    expect(isExtensionPageUrl('about:blank', 'about:blank')).toBe(false);
+    expect(isExtensionPageUrl('file:///popup.html', 'file:///popup.html')).toBe(false);
+    expect(isExtensionPageUrl(SAFARI, '')).toBe(false);
   });
 });

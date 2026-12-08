@@ -55,7 +55,7 @@ import type { Runtime } from 'wxt/browser';
 import { exportVaultFile, importVaultFile } from '../lib/vault-file';
 import { KEYLESS_PROVIDERS, openCredentialSecret, upgradeWallet } from '../lib/wallet-upgrade';
 import { isProviderIdList, parseProviderRequirements } from '../lib/connect-request';
-import { isInsecureOrigin } from '../lib/origin';
+import { isExtensionPageUrl, isInsecureOrigin } from '../lib/origin';
 import { MAX_BINARY_CHUNK_BYTES, bytesToBase64 } from '../lib/binary-body';
 import {
   REVOKED_ORIGINS_KEY,
@@ -695,9 +695,7 @@ export default defineBackground(() => {
       if (senderInfo.id !== browser.runtime.id) return;
       // Content scripts have the same extension ID but must be restricted
       // to safe actions — only popup/sidepanel pages get full access
-      const senderUrl = senderInfo.url ?? '';
-      const extensionOrigin = new URL(browser.runtime.getURL('/popup.html')).origin;
-      const isExtensionPage = senderUrl.startsWith(extensionOrigin + '/');
+      const isExtensionPage = isExtensionPageUrl(senderInfo.url ?? '', browser.runtime.getURL('/popup.html'));
       if (!isExtensionPage) {
         const ALLOWED_CONTENT_ACTIONS = ['startBridgeProxy', 'checkBridge'];
         if (!ALLOWED_CONTENT_ACTIONS.includes((message as { action: string }).action)) return;
