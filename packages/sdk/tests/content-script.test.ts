@@ -76,6 +76,10 @@ describe('SDK ↔ content script', () => {
 
   afterEach(() => {
     delete (window as unknown as Record<string, unknown>).__byoky__;
+    // Each test is a page of its own: without this the next test's content
+    // script would stand down for the one this test started (a second copy
+    // in one page does, see content-single-instance.test.ts).
+    delete (globalThis as Record<string, unknown>).__byokyContentScript;
     sessionStorage.clear();
     vi.restoreAllMocks();
   });
