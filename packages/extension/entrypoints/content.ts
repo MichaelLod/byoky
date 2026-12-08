@@ -13,6 +13,10 @@ const NOTIFY_STABLE_MS = 10_000;
 // port that is merely open isn't one; a message on it is.
 const KEEPALIVE_MS = 15_000;
 
+// Where the running copy of this script leaves its mark for a second one:
+// the content scripts' own global, which the page can neither see nor set.
+const INSTANCE_KEY = '__byokyContentScript';
+
 // What the page gets when this script has been cut off from the extension.
 const WALLET_RELOADED = {
   code: 'WALLET_RELOADED',
@@ -25,6 +29,28 @@ export default defineContentScript({
   allFrames: true,
 
   main() {
+    // One copy per frame. Safari runs this script twice in a frame (seen in
+    // Safari 27 with the site allowed by "Always Allow on This Website"),
+    // and each copy relayed every message: the wallet sent, and counted,
+    // each request twice, and the app got the two answers interleaved.
+    // A copy the extension has cut off (runtime.id is gone after an update)
+    // doesn't count: the new one takes over.
+    const instances = globalThis as unknown as Record<string, (() => boolean) | undefined>;
+    try {
+      if (instances[INSTANCE_KEY]?.()) return;
+    } catch {
+      // Not ours to trust: carry on as the only copy.
+    }
+    // This copy's own runtime object: a later copy may get a new one.
+    const runtime = browser.runtime;
+    instances[INSTANCE_KEY] = () => {
+      try {
+        return !!runtime?.id;
+      } catch {
+        return false;
+      }
+    };
+
     // Ports registered by SDK instances for push notifications (revocations).
     // MessagePort cannot be spoofed by page scripts, unlike CustomEvent.
     const notifyPorts = new Set<MessagePort>();

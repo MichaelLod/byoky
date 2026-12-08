@@ -5,6 +5,9 @@ export default defineContentScript({
   allFrames: true,
 
   main() {
+    // Safari can run this script twice in a frame; defining the property
+    // again would throw.
+    if (Object.prototype.hasOwnProperty.call(window, '__byoky__')) return;
     // Inject the byoky provider into the page context
     Object.defineProperty(window, '__byoky__', {
       value: Object.freeze({
