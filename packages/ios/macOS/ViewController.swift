@@ -20,16 +20,16 @@ class ViewController: NSViewController, WKNavigationDelegate, WKScriptMessageHan
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         SFSafariExtensionManager.getStateOfSafariExtension(withIdentifier: extensionBundleIdentifier) { (state, error) in
-            guard let state = state, error == nil else {
-                return
-            }
+            // Safari may not know the extension yet (it finds it once Safari
+            // has run after the install) and then answers with an error. The
+            // window still says where to turn the extension on, without
+            // claiming it is on or off; before, it stayed empty but for the
+            // raven. The app needs macOS 13, where Safari has "Settings".
+            let enabled = error == nil ? state?.isEnabled : nil
+            let argument = enabled.map { $0 ? "true" : "false" } ?? "null"
 
             DispatchQueue.main.async {
-                if #available(macOS 13, *) {
-                    webView.evaluateJavaScript("show('mac', \(state.isEnabled), true)")
-                } else {
-                    webView.evaluateJavaScript("show('mac', \(state.isEnabled), false)")
-                }
+                webView.evaluateJavaScript("show('mac', \(argument), true)")
             }
         }
     }

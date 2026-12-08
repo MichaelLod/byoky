@@ -1022,10 +1022,6 @@
 				CODE_SIGN_ENTITLEMENTS = "macOS/Byoky-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = macOS/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Byoky;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_NSMainStoryboardFile = Main;
-				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1038,6 +1034,7 @@
 					WebKit,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.byoky.app;
+				PRODUCT_NAME = Byoky;
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
 			};
@@ -1287,10 +1284,6 @@
 				CODE_SIGN_ENTITLEMENTS = "macOS/Byoky-macOS.entitlements";
 				COMBINE_HIDPI_IMAGES = YES;
 				INFOPLIST_FILE = macOS/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Byoky;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
-				INFOPLIST_KEY_NSMainStoryboardFile = Main;
-				INFOPLIST_KEY_NSPrincipalClass = NSApplication;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -1303,6 +1296,7 @@
 					WebKit,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.byoky.app;
+				PRODUCT_NAME = Byoky;
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = macosx;
 			};

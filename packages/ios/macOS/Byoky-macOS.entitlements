@@ -10,6 +10,12 @@
 	</array>
 	<key>com.apple.security.files.user-selected.read-only</key>
 	<true/>
+	<!-- The window is a WKWebView showing a bundled page. WebKit's helper
+	     processes quit at once for a sandboxed app without this ("Application
+	     does not have permission to communicate with network resources"), and
+	     the window stays empty. The app itself makes no network requests. -->
+	<key>com.apple.security.network.client</key>
+	<true/>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)group.com.byoky.app</string>
