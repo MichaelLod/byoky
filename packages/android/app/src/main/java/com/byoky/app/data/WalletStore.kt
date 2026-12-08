@@ -1440,11 +1440,12 @@ class WalletStore(context: Context) {
     /**
      * Unlock must not load sessions or groups while the cleanup may still be
      * rewriting them. The cleanup takes milliseconds and the user is still
-     * typing the password, so this normally returns immediately.
+     * typing the password, so this normally returns immediately. True once
+     * the cleanup has finished. Internal for the instrumented tests: they
+     * remove the vault file, which a cleanup still running would write back.
      */
-    private fun awaitLaunchCleanup() {
-        try { launchCleanupDone.await(5, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
-    }
+    internal fun awaitLaunchCleanup(): Boolean =
+        try { launchCleanupDone.await(5, TimeUnit.SECONDS) } catch (_: InterruptedException) { false }
 
     /**
      * The retired-features notice is on screen: no later launch shows it

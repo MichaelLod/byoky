@@ -47,7 +47,7 @@ class VaultKeystoreFaultTest {
             wallet.addCredential("openai", "Work", "sk-vault-keystore-fault-test")
         }
         wallet.lock()
-        Thread.sleep(500) // EncryptedSharedPreferences writes with apply()
+        awaitWrites(wallet)
         replaceMasterKeyWithAnEncryptOnlyKey()
 
         val opening = VaultPrefs.attempt { WalletStore(context) }
@@ -63,7 +63,7 @@ class VaultKeystoreFaultTest {
         val wallet = WalletStore(context)
         runBlocking { wallet.createPassword("VaultKeystoreFaultTest!long-pass") }
         wallet.lock()
-        Thread.sleep(500)
+        awaitWrites(wallet)
         replaceMasterKeyWithAnEncryptOnlyKey()
         assertTrue(VaultPrefs.attempt { WalletStore(context) } is VaultPrefs.Opening.Unavailable)
 
@@ -71,9 +71,22 @@ class VaultKeystoreFaultTest {
         val fresh = VaultPrefs.attempt { WalletStore(context) }
 
         val store = (fresh as VaultPrefs.Opening.Open).value
+        awaitWrites(store)
         assertEquals(WalletStatus.UNINITIALIZED, store.status.value)
         assertTrue("the restore-from-backup notice shows", store.unreadableVaultNotice.value)
         assertTrue(unreadableCopy().exists())
+    }
+
+    /**
+     * Waits until [wallet] has written all it is going to write to the vault:
+     * its launch cleanup runs on a background thread, and what it saved with
+     * apply() reaches the file later (a commit() waits for that). A write
+     * still on its way when the vault and its key are removed puts the vault
+     * back without its key, and the next wallet to open sets that aside.
+     */
+    private fun awaitWrites(wallet: WalletStore) {
+        assertTrue("the launch cleanup finished", wallet.awaitLaunchCleanup())
+        assertTrue(context.getSharedPreferences(VaultPrefs.FILE, Context.MODE_PRIVATE).edit().commit())
     }
 
     /** Same alias, a key Keystore refuses to decrypt with. */
