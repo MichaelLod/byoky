@@ -32,20 +32,25 @@ async function loadGoogleFont(family: string, weight: number, text: string): Pro
   return res.arrayBuffer();
 }
 
+// The cards are drawn once, at build time, so a card drawn without its fonts
+// stays until the next deploy: try three times before giving up on them.
 async function loadFonts(display: string, mono: string): Promise<Font[]> {
-  try {
-    const [chakra, plexMono] = await Promise.all([
-      loadGoogleFont('Chakra+Petch', 700, display),
-      loadGoogleFont('IBM+Plex+Mono', 500, mono),
-    ]);
-    return [
-      { name: 'Chakra Petch', data: chakra, weight: 700, style: 'normal' },
-      { name: 'IBM Plex Mono', data: plexMono, weight: 500, style: 'normal' },
-    ];
-  } catch {
-    // Offline build: fall back to ImageResponse's bundled bold sans.
-    return [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const [chakra, plexMono] = await Promise.all([
+        loadGoogleFont('Chakra+Petch', 700, display),
+        loadGoogleFont('IBM+Plex+Mono', 500, mono),
+      ]);
+      return [
+        { name: 'Chakra Petch', data: chakra, weight: 700, style: 'normal' },
+        { name: 'IBM Plex Mono', data: plexMono, weight: 500, style: 'normal' },
+      ];
+    } catch {
+      // Google Fonts didn't answer, or not with a TTF.
+    }
   }
+  // Offline build: fall back to ImageResponse's bundled sans.
+  return [];
 }
 
 function Raven() {
@@ -197,6 +202,9 @@ export async function ogCard({
         </div>
       </div>
     ),
-    { ...ogSize, fonts },
+    // Without fonts of ours the option is left out: an empty list would take
+    // ImageResponse's bundled face away too ("No fonts are loaded"), and the
+    // build would fail on a hiccup at Google Fonts.
+    { ...ogSize, ...(fonts.length ? { fonts } : {}) },
   );
 }
