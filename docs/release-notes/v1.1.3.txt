@@ -1,0 +1,6 @@
+Fixes and newer models.
+• Browser extension: on the newest browser versions the wallet could stay on "Loading…" and send a request twice. Both are fixed.
+• The desktop companion app opens its window and shows whether the extension is on.
+• Knows the newest AI models, including ones that always reason.
+• In-wallet browser: a reply counts as finished only once its usage is recorded.
+• Tidier approval window.
