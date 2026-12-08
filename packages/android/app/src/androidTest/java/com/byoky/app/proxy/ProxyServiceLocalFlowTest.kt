@@ -90,6 +90,34 @@ class ProxyServiceLocalFlowTest {
         assertTrue(sink.done)
     }
 
+    /**
+     * The reply is done only once its usage is counted and logged: an app
+     * that asks for its usage, or sends its next request, the moment it
+     * hears DONE finds this request included.
+     */
+    @Test
+    fun usageIsCountedAndLoggedBeforeTheReplyIsDone() {
+        server.reply = FakeServer.Reply("application/json",
+            """{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":5}}""".toByteArray())
+        var tokensAtDone = -1
+        var loggedAtDone = -1
+        val sink = object : ProxyService.ResponseSink {
+            override fun onMeta(status: Int, statusText: String, headers: Map<String, String>) {}
+            override fun onChunk(chunk: String) {}
+            override fun onBytes(chunk: ByteArray) {}
+            override fun onDone() {
+                tokensAtDone = wallet.tokenUsage("https://app.example")
+                loggedAtDone = wallet.requestLogs.value.size
+            }
+        }
+
+        proxy.forward("https://app.example", "ollama", "${server.base}/v1/chat/completions", "POST",
+            mapOf("content-type" to "application/json"), """{"model":"llama3.1","messages":[]}""".toByteArray(), sink)
+
+        assertEquals(12, tokensAtDone)
+        assertEquals(1, loggedAtDone)
+    }
+
     /** The key is decrypted once per unlock, not per request (F043). */
     @Test
     fun theKeyIsDecryptedOncePerUnlock() {

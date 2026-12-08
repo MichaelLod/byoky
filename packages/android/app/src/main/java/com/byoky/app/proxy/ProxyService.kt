@@ -60,7 +60,8 @@ class ProxyService(
      * Receives one proxied response. [onMeta] is called once, then any number
      * of [onChunk] (text) or [onBytes] (binary) calls, then [onDone]. Methods run on the calling thread;
      * throwing from any of them aborts the transfer and closes the upstream
-     * connection.
+     * connection. [onDone] comes last, once the request's usage is counted
+     * and logged.
      */
     interface ResponseSink {
         /** The upstream call, before it starts; cancelling it aborts the transfer. */
@@ -165,6 +166,10 @@ class ProxyService(
             // whatever it already did.
             settle(appOrigin, providerId, parsedUrl, method, body, binaryBody, group, routing, reservation, exchange)
         }
+        // Only now, after settling: an app that asks for its usage (or sends
+        // its next request) the moment it hears the reply is complete finds
+        // this request counted.
+        sink.onDone()
     }
 
     /** One upstream call and what is known about it so far. */
@@ -461,7 +466,6 @@ class ProxyService(
                     sink.onChunk(rewriter.rewriteClaudeCodeJSONBody(toolNameMap, full))
                 }
             }
-            sink.onDone()
         }
     }
 
@@ -572,7 +576,6 @@ class ProxyService(
                     sink.onChunk(engine.translateResponse(ctxJson, restored))
                 }
             }
-            sink.onDone()
         }
     }
 
@@ -622,7 +625,6 @@ class ProxyService(
             } else {
                 streamBytes(response, meter) { sink.onBytes(it) }
             }
-            sink.onDone()
         }
     }
 
