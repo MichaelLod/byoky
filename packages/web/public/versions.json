@@ -4,9 +4,8 @@
   "platforms": [
     {
       "platform": "Chrome",
-      "version": "1.1.1",
-      "status": "live",
-      "pending": "1.1.2"
+      "version": "1.1.2",
+      "status": "live"
     },
     {
       "platform": "Firefox",
@@ -15,15 +14,13 @@
     },
     {
       "platform": "iOS",
-      "version": "1.1.1",
-      "status": "live",
-      "pending": "1.1.2"
+      "version": "1.1.2",
+      "status": "live"
     },
     {
       "platform": "Android",
-      "version": "1.1.1",
-      "status": "live",
-      "pending": "1.1.2"
+      "version": "1.1.2",
+      "status": "live"
     },
     {
       "platform": "npm",
@@ -31,5 +28,5 @@
       "status": "live"
     }
   ],
-  "generatedAt": "2026-11-03T08:15:37.735Z"
+  "generatedAt": "2026-12-08T19:21:57.099Z"
 }
