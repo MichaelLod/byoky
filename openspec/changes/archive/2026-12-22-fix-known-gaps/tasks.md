@@ -24,6 +24,6 @@
 
 ## 4. Test and housekeeping
 
-- [ ] 4.1 `ByokySmokeTests.addApp`: wait for keyboard focus before typing, and tap again when the tap was lost; the UI test workflow passes three times in a row when started by hand
+- [x] 4.1 `ByokySmokeTests.addApp`: wait for keyboard focus before typing, and tap again when the tap was lost; the UI test workflow passes three times in a row when started by hand
 - [x] 4.2 Run `scripts/generate-versions.mjs`; `versions.json` shows iOS and Android 1.1.3 as live
 - [x] 4.3 Remove the shipped entries from `TODO.md` (routed model in the request log, model hint in the group form, the five version files); every remaining entry is still true in the code

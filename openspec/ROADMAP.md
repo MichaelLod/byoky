@@ -5,7 +5,7 @@ and waiting for its release or out.
 
 | # | Change | What users get | Size | Needs |
 |---|--------|----------------|------|-------|
-| 1 | [fix-known-gaps](changes/fix-known-gaps/proposal.md) | Correct usage numbers in every wallet, no button over the app list | S | – |
+| 1 ✓ | [fix-known-gaps](changes/archive/2026-12-22-fix-known-gaps/proposal.md) | Correct usage numbers in every wallet, no button over the app list | S | – |
 | 2 ✓ | [keep-models-current](changes/archive/2026-12-22-keep-models-current/proposal.md) | New models usable the day they appear, one list instead of about twenty copies | M | – |
 | 3 | [add-openai-responses](changes/add-openai-responses/proposal.md) | OpenAI's newest models with tools, and Responses apps that can be routed | L | 2 |
 | 4 | [ease-wallet-unlock](changes/ease-wallet-unlock/proposal.md) | Face ID and fingerprint unlock, a choice of auto-lock time | M | – |
