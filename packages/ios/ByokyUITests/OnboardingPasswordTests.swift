@@ -18,22 +18,13 @@ final class OnboardingPasswordTests: XCTestCase {
         getStarted.tap(toShow: app.secureTextFields["onboarding.password"])
     }
 
-    /// Both fields the way they're typed on a smaller phone, where the
-    /// keyboard covers Confirm: Return in the first field moves on to it.
-    private func typePasswords(_ password: String, confirm: String) {
-        let field = app.secureTextFields["onboarding.password"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tapAndType(password + "\n")
-        app.secureTextFields["onboarding.confirmPassword"].typeText(confirm)
-    }
-
     private var mismatch: XCUIElement {
         app.descendants(matching: .any)["onboarding.passwordMismatch"]
     }
 
     func testPasswordCoreCallsTooWeakCannotCreateAWallet() {
         // Passed the old onboarding rule (12+ characters, two classes).
-        typePasswords("password1234", confirm: "password1234")
+        app.typeNewPassword("password1234", confirm: "password1234")
 
         let strength = app.descendants(matching: .any)["onboarding.passwordStrength"]
         XCTAssertTrue(strength.waitForExistence(timeout: 2))
@@ -44,7 +35,7 @@ final class OnboardingPasswordTests: XCTestCase {
 
     func testMismatchIsShownUntilThePasswordsMatch() {
         // One character short; the field keeps focus for the last one.
-        typePasswords("Correct-Horse-42x", confirm: "Correct-Horse-42")
+        app.typeNewPassword("Correct-Horse-42x", confirm: "Correct-Horse-42")
 
         XCTAssertTrue(mismatch.waitForExistence(timeout: 2))
         XCTAssertFalse(app.buttons["onboarding.createWallet"].isEnabled)
@@ -58,7 +49,7 @@ final class OnboardingPasswordTests: XCTestCase {
     /// Return in Confirm creates the wallet once the passwords are valid,
     /// so the keyboard covering Create Wallet blocks nothing.
     func testReturnCreatesTheWalletOnceThePasswordsMatch() {
-        typePasswords("Correct-Horse-42x", confirm: "Correct-Horse-42x\n")
+        app.typeNewPassword("Correct-Horse-42x", confirm: "Correct-Horse-42x\n")
         XCTAssertTrue(app.buttons["wallet.settings"].waitForExistence(timeout: 30))
     }
 }

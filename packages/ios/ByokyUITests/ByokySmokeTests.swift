@@ -7,13 +7,17 @@ extension XCUIElement {
     func tapAndType(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<3 {
             tap()
-            let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: self)
-            if XCTWaiter().wait(for: [focused], timeout: 5) == .completed {
+            if waitForKeyboardFocus() {
                 typeText(text)
                 return
             }
         }
         XCTFail("\(self) never got the keyboard", file: file, line: line)
+    }
+
+    func waitForKeyboardFocus(timeout: TimeInterval = 5) -> Bool {
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: self)
+        return XCTWaiter().wait(for: [focused], timeout: timeout) == .completed
     }
 
     /// Tap until `next` is there, for the same reason. Use it for every tap
@@ -42,6 +46,31 @@ extension XCUIElement {
             guard exists && isHittable else { break }
         }
         XCTAssertTrue(leaving.waitForNonExistence(timeout: timeout), "\(leaving) didn't go. \(message)", file: file, line: line)
+    }
+}
+
+extension XCUIApplication {
+    /// Onboarding's two password fields, the way they're typed on a smaller
+    /// phone, where the keyboard covers Confirm: Return in the first moves
+    /// on to it. When the simulator stalls, the cursor is in Confirm and the
+    /// keyboard has its Go key, but the field doesn't say it has the focus,
+    /// and XCTest won't type: leave it and come back.
+    func typeNewPassword(_ password: String, confirm: String, file: StaticString = #filePath, line: UInt = #line) {
+        let first = secureTextFields["onboarding.password"]
+        let second = secureTextFields["onboarding.confirmPassword"]
+        first.tapAndType(password + "\n")
+        for attempt in 0..<3 {
+            if second.waitForKeyboardFocus() {
+                second.typeText(confirm)
+                return
+            }
+            if attempt == 0 {
+                XCTAssertTrue(keyboards.buttons["Go"].exists, "Return did not move on to Confirm", file: file, line: line)
+            }
+            first.tap()
+            second.tap()
+        }
+        XCTFail("Confirm never got the keyboard", file: file, line: line)
     }
 }
 
@@ -102,10 +131,8 @@ final class ByokyWalletUITests: XCTestCase {
         XCTAssertTrue(getStarted.waitForExistence(timeout: 10), "a reset wallet starts at onboarding")
         let password = app.secureTextFields["onboarding.password"]
         getStarted.tap(toShow: password)
-        // Return moves on to Confirm and then creates the wallet; on a
-        // smaller phone the keyboard covers both Confirm and the button.
-        password.tapAndType("CorrectHorse12!\n")
-        app.secureTextFields["onboarding.confirmPassword"].typeText("CorrectHorse12!\n")
+        // Return in Confirm creates the wallet; the keyboard may cover the button.
+        app.typeNewPassword("CorrectHorse12!", confirm: "CorrectHorse12!\n")
         XCTAssertTrue(app.buttons["wallet.settings"].waitForExistence(timeout: 30))
     }
 
