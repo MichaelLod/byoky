@@ -47,6 +47,16 @@ provider can't actually participate in cross-family routing.
 
 ---
 
+## Models without checked rules
+
+Gemini 4 (Argon, Carbon, Hydrogen, Neon, Helium) and Cohere's Command A Plus,
+Reasoning and Vision are not in `packages/core/src/models.ts`: nobody has
+checked what they refuse, and Google's free quota doesn't cover Gemini 4.
+Users whose key lists them can pick them already. `pnpm models:check` names
+them until they are added there or to its left-out list.
+
+---
+
 ## Translation layer — phase 2 follow-ups
 
 _Shipped in 0.5.0 — canonical IR refactor + Gemini and Cohere adapters._

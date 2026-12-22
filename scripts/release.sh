@@ -894,6 +894,14 @@ verify() {
 }
 verify pnpm install --frozen-lockfile
 verify pnpm build:core
+# Automatic routing uses the default models for everyone who picked none, so
+# one its provider no longer lists stops the release. New models, shutdowns
+# to come and old prices are only reported.
+echo "  \$ node scripts/check-models.mjs"
+if ! node scripts/check-models.mjs; then
+  echo "Error: a default model is gone, or the models couldn't be compared (above). Nothing was bumped or published."
+  exit 1
+fi
 verify pnpm build:sdk
 verify pnpm --filter @byoky/bridge build
 verify pnpm --filter @byoky/extension exec wxt prepare

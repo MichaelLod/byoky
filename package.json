@@ -21,6 +21,7 @@
     "test:e2e": "pnpm build:e2e && npx playwright test --config e2e/playwright.config.ts",
     "test:e2e:headed": "BYOKY_E2E_HEADED=1 pnpm test:e2e",
     "test:e2e:live": "pnpm build:e2e && pnpm --filter @byoky/openclaw-plugin build && BYOKY_E2E_LIVE=1 npx playwright test --config e2e/playwright.config.ts",
+    "models:check": "node scripts/check-models.mjs",
     "release": "./scripts/release.sh",
     "release:status": "./scripts/release.sh status",
     "release:retry": "./scripts/release.sh retry",

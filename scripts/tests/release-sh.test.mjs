@@ -96,6 +96,10 @@ function sandbox({ version = '1.1.1', versionCode = 30, android = false, real = 
 appendFileSync(process.env.CALLS, ['store-status.mjs', ...process.argv.slice(2)].join(' ') + '\\n')
 console.log(process.env.STUB_STATUS_JSON ?? '{"results":[]}'); process.exitCode = Number(process.env.STUB_STATUS_CODE ?? 0)
 `)
+  write(join(work, 'scripts/check-models.mjs'), `import { appendFileSync } from 'node:fs'
+appendFileSync(process.env.CALLS, 'check-models.mjs\\n')
+console.log('  openai:\\n    new: gpt-9-nova'); process.exitCode = Number(process.env.STUB_MODELS_EXIT ?? 0)
+`)
   write(join(work, 'scripts/submit-appstore.mjs'), `import { appendFileSync } from 'node:fs'
 const [version, platform] = process.argv.slice(2)
 const wait = process.env.ASC_BUILD_WAIT_MIN
@@ -477,7 +481,7 @@ test('the tests run before anything is bumped, the native ones included', (t) =>
   const r = s.run(['1.1.2', '--dry'])
   assert.equal(r.code, 0, r.out)
   // The typecheck needs the bridge's dist (the OpenClaw plugin imports its types).
-  const order = ['pnpm install --frozen-lockfile', 'pnpm build:core', 'pnpm build:sdk', 'pnpm --filter @byoky/bridge build',
+  const order = ['pnpm install --frozen-lockfile', 'pnpm build:core', 'check-models.mjs', 'pnpm build:sdk', 'pnpm --filter @byoky/bridge build',
     'pnpm --filter @byoky/extension exec wxt prepare', 'pnpm typecheck', 'pnpm test',
     'template-smoke.sh chat multi-provider backend-relay',
     'gradlew :app:testDebugUnitTest', 'xcrun simctl create byoky-release-tests-']
@@ -504,6 +508,19 @@ test('a failing test stops the release before the bump', (t) => {
   assert.equal(r.code, 1, r.out)
   assert.match(r.out, /Error: '(without_secrets )?pnpm test' failed\. Nothing was bumped or published\./)
   assert.match(readFileSync(join(s.work, 'package.json'), 'utf8'), /"version": "1\.1\.1"/)
+})
+
+test('a default model that is gone stops the release before the bump; a new model is only reported', (t) => {
+  const s = sandbox()
+  t.after(s.cleanup)
+  const gone = s.run(['1.1.2', '--yes'], { STUB_MODELS_EXIT: '1' })
+  assert.equal(gone.code, 1, gone.out)
+  assert.match(gone.out, /Error: a default model is gone.*Nothing was bumped or published\./)
+  assert.match(readFileSync(join(s.work, 'package.json'), 'utf8'), /"version": "1\.1\.1"/)
+
+  const fine = s.run(['1.1.2', '--dry'])
+  assert.equal(fine.code, 0, fine.out)
+  assert.match(fine.out, /new: gpt-9-nova/)
 })
 
 // --- GitHub Actions ---
