@@ -1,7 +1,8 @@
 # byoky TODO
 
 Tracked deferrals and follow-ups. Living document — add to it freely; remove
-items when they ship or are explicitly dropped.
+items when they ship or are explicitly dropped. Planned work is in
+`openspec/ROADMAP.md`.
 
 ---
 
@@ -63,34 +64,6 @@ if you extend the cohere adapter.
 
 ---
 
-## Popup polish — phase 2.5
-
-### Surface `actualModel` and `actualProviderId` in the request log UI
-
-- Phase 2 now records both the source-requested model and the destination model
-  on every translated request (`RequestLogEntry.actualModel`,
-  `actualProviderId`, `groupId`). The popup logs the data but the UI doesn't
-  display it.
-- A user looking at their request log should be able to see "this app called
-  Anthropic but byoky routed it to OpenAI's gpt-5.4." That's the entire
-  user-facing point of cross-family routing.
-- Small UI change in the request log view in the popup. Could ship as part of
-  0.5.0 or 0.5.1.
-
-### Make `model` required (not "optional") on cross-family groups
-
-- The group form's "Default model (optional)" hint is misleading. For
-  cross-family routing it's actually required — without a destination model,
-  `resolveCrossFamilyRoute` refuses to set up translation and falls through to
-  the source's own credential.
-- Either: (a) update the hint to say it's required when group provider differs
-  from typical app providers, or (b) enforce it client-side at group save
-  time when the group's provider doesn't match the user's other connected
-  apps. Option (b) is harder to get right because byoky doesn't know in
-  advance which providers an app will request.
-
----
-
 ## Misc
 
 ### Add `huggingface_router` as an OpenAI-compatible provider
@@ -106,12 +79,3 @@ if you extend the cohere adapter.
 - Perplexity is already in `OPENAI_FAMILY` and works.
 - Other small OpenAI-compatible providers can be added with a one-line entry
   if requested.
-
-### Five mobile version-bump files
-
-- Per the previous session handover, there were 5 mobile version-bump files
-  sitting in working tree from a half-finished release. They appear to have
-  been resolved out of band — they're not in the current dev tree. If they
-  resurface, route them through `scripts/release.sh` rather than committing
-  them by hand.
-

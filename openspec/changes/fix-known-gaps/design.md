@@ -4,7 +4,9 @@
 
 The extension answers apps on two paths in `background.ts`: the page path, which calls the provider itself, and `proxyViaBridge` for Claude setup tokens. Both send `BYOKY_PROXY_RESPONSE_DONE` and count in a `finally` or after a promise resolves. The third path, for command-line tools, lets the bridge report usage when its reply has ended, and command-line tools can't ask for session usage, so it stays as it is.
 
-The phones' log entries hold `actualProviderId` and `actualModel`, but no key id.
+iOS also sends the end of a reply before it logs, but both happen on the main actor without a pause in between, and the page's next message is handled there too. It can't read numbers from before the reply, so iOS needs no change here.
+
+The phones' log entries hold `actualProviderId` and `actualModel`, but no key id. iOS leaves out `actualModel` when a group pins a model of the app's own provider. That goes unnoticed as long as the pinned model is in the request body, which is what iOS logs, but a Gemini pin goes into the URL, so the log names a model that never answered.
 
 ## Goals / Non-Goals
 
@@ -18,9 +20,15 @@ The phones' log entries hold `actualProviderId` and `actualModel`, but no key id
 
 **The write must not delay the reply noticeably.** All content has already been forwarded when counting starts; only the end marker waits. The write gets a 1 second limit, after which DONE is sent and counting finishes in the background. An app never hangs on a stuck storage call.
 
+**Log both models on iOS.** The direct path logs the app's own request and, next to it, the pinned model, as Android and the extension do.
+
 **One helper per phone for "who answered".** Add `servedProviderId` and `servedModel` to the log entry type in Swift and Kotlin (`actual… ?? …`) and use them in the four places that aggregate. Views then can't pick the wrong field again.
 
 **Hide the button rather than move it.** `showFab` becomes true only on the dashboard. Adding a key is one tap away from every other page through the navigation, so a second position isn't worth the layout work.
+
+**Name at most two asked-for models.** "asked for a, b and 2 more" under the model that answered, worded the same in all three wallets. The extension's statistics get it too; its request history already shows both models.
+
+**A lost tap needs a second tap.** The nightly UI test failed because the tap on the name field had no effect while the simulator was busy, and focus never came, 13 seconds later either. Waiting longer wouldn't have helped, so the helper taps again, up to three times.
 
 ## Risks / Trade-offs
 
