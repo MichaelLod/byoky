@@ -416,18 +416,20 @@ final class TranslationEngine {
     /// Build a JSON-encoded TranslationContext for use with translateRequest /
     /// translateResponse / createStreamTranslator. Throws if either provider
     /// is outside a known family — caller is expected to gate on
-    /// shouldTranslate first.
+    /// shouldTranslate first. `body` is the app's request: core cuts the
+    /// reply at its stop sequences when the destination doesn't take them.
     func buildTranslationContext(
         srcProviderId: String,
         dstProviderId: String,
         srcModel: String,
         dstModel: String,
         isStreaming: Bool,
-        requestId: String
+        requestId: String,
+        body: String = ""
     ) throws -> String {
         try invokeString(
             "buildTranslationContext",
-            args: [srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId]
+            args: [srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body]
         )
     }
 

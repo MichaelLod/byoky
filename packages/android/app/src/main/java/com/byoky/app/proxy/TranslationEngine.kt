@@ -308,6 +308,7 @@ class TranslationEngine private constructor(private val appContext: Context) {
         dstModel: String,
         isStreaming: Boolean,
         requestId: String,
+        body: String = "",
     ): String {
         val args = listOf(
             jsLiteral(srcProviderId),
@@ -316,6 +317,7 @@ class TranslationEngine private constructor(private val appContext: Context) {
             jsLiteral(dstModel),
             if (isStreaming) "true" else "false",
             jsLiteral(requestId),
+            jsLiteral(body),
         ).joinToString(", ")
         return evalSync("BYOKY_TRANSLATE.buildTranslationContext($args)")
     }

@@ -1,0 +1,6 @@
+New AI models work the day they come out.
+• Groups list the models your own key can use, newest ones included.
+• The wallet says so when it can't tell whether a model supports what an app needs.
+• Apps moved to another provider: talking and using tools in one step, stop words and earlier answers now carry over.
+• Statistics count only answered requests, and usage is up to date when a reply ends.
+• Without a chosen model, apps may now get a newer one that costs less.

@@ -491,6 +491,7 @@ class ProxyService(
             ?: throw ProxyError("TRANSLATION_FAILED", "Translation engine unavailable")
         val isStreaming = RoutingResolver.isStreamingRequest(translation.srcProviderId, url, body)
 
+        val requestBody = body?.toString(Charsets.UTF_8) ?: ""
         val ctxJson = engine.buildTranslationContext(
             srcProviderId = translation.srcProviderId,
             dstProviderId = translation.dstProviderId,
@@ -498,8 +499,9 @@ class ProxyService(
             dstModel = translation.dstModel,
             isStreaming = isStreaming,
             requestId = UUID.randomUUID().toString(),
+            body = requestBody,
         )
-        val translatedBody = engine.translateRequest(ctxJson, body?.toString(Charsets.UTF_8) ?: "")
+        val translatedBody = engine.translateRequest(ctxJson, requestBody)
         val upstreamUrl = checkedRewrite(
             translation.dstProviderId,
             engine.rewriteProxyUrl(translation.dstProviderId, translation.dstModel, isStreaming, rewriteBase(translation.dstProviderId, credential)),

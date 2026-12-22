@@ -42,6 +42,42 @@ const ANTHROPIC_CHAT = {
   body: JSON.stringify({ model: 'claude-x', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] }),
 };
 
+// OpenAI's reasoning models refuse `stop` (live 2026-12-22): every app that
+// sets one failed with a 400 when routed there. Byoky leaves it out and cuts.
+describe('background: stop sequences the destination does not take', () => {
+  const chat = (over: object) => ({
+    ...ANTHROPIC_CHAT,
+    body: JSON.stringify({ ...JSON.parse(ANTHROPIC_CHAT.body), stop_sequences: ['\nObservation:'], ...over }),
+  });
+  const upstreamBody = (h: Harness) => JSON.parse(h.fetch.mock.calls.at(-1)![1].body as string) as Record<string, unknown>;
+
+  it('end a whole reply', async () => {
+    const { h, sessionKey } = await routedApp();
+    h.fetch.mockImplementation(async () => jsonResponse({
+      id: 'c', choices: [{ index: 0, message: { role: 'assistant', content: 'Action: search\nObservation: made up' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 3, completion_tokens: 9 },
+    }));
+    const r = await h.proxy(APP, { sessionKey, ...chat({}) }).result;
+    expect(upstreamBody(h)).not.toHaveProperty('stop');
+    expect(JSON.parse(r.text)).toMatchObject({
+      content: [{ type: 'text', text: 'Action: search' }], stop_reason: 'stop_sequence', stop_sequence: '\nObservation:', usage: { output_tokens: 9 },
+    });
+  });
+
+  it('end a streamed one', async () => {
+    const { h, sessionKey } = await routedApp();
+    const sse = ['Action: search', '\nObser', 'vation: made up'].map((content) => ({ id: 'c', choices: [{ index: 0, delta: { content }, finish_reason: null }] }) as object)
+      .concat({ id: 'c', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })
+      .map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n';
+    h.fetch.mockImplementation(async () => new Response(sse, { headers: { 'content-type': 'text/event-stream' } }));
+    const r = await h.proxy(APP, { sessionKey, ...chat({ stream: true }) }).result;
+    expect(upstreamBody(h)).not.toHaveProperty('stop');
+    expect(r.text).toContain('Action: search');
+    expect(r.text).not.toMatch(/"text":"[^"]*(?:Obser|made up)/);
+    expect(r.text).toContain('"stop_reason":"stop_sequence"');
+  });
+});
+
 describe('background: upstream errors on translated requests', () => {
   it('passes a non-JSON error body through', async () => {
     const { h, sessionKey } = await routedApp();

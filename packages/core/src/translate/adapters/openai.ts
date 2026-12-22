@@ -1,6 +1,6 @@
 import type { ModelShapingContext, TranslationContext } from '../types.js';
 import { TranslationError } from '../types.js';
-import { capMaxTokens, getModel } from '../../models.js';
+import { capMaxTokens, fineTuneBase, getModel, modelAt } from '../../models.js';
 import type { FamilyAdapter, IRStreamParser, IRStreamSerializer } from '../adapter.js';
 import type {
   IRRequest,
@@ -54,6 +54,7 @@ export const openaiAdapter: FamilyAdapter = {
 
   parseRequest,
   serializeRequest,
+  acceptedStopSequences,
   shapeRequestForModel,
   parseResponse,
   serializeResponse,
@@ -470,7 +471,8 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
   if (typeof ir.topP === 'number' && (!isReasoningDst || reasoningOff)) out.top_p = ir.topP;
   // top_k has no OpenAI equivalent — drop.
 
-  if (ir.stopSequences && ir.stopSequences.length > 0) out.stop = ir.stopSequences.slice();
+  const stops = acceptedStopSequences(ctx, ir.stopSequences ?? []);
+  if (stops.length > 0) out.stop = stops;
   if (typeof ir.stream === 'boolean') {
     out.stream = ir.stream;
     if (ir.stream) {
@@ -570,16 +572,33 @@ function usesMaxCompletionTokens(isReasoning: boolean, providerId: string | unde
 }
 
 /**
+ * OpenAI's reasoning models take no `stop` (400 "Unsupported parameter:
+ * 'stop' is not supported with this model": gpt-5.4-nano, 5.5, 6-luna and
+ * 6.3-astra, live 2026-12-22), its others four sequences ("array too long",
+ * gpt-4.1-mini). Other hosts of the dialect have their own rules.
+ */
+function acceptedStopSequences(ctx: TranslationContext, stops: string[]): string[] {
+  const { dstModel, dstProviderId } = ctx;
+  if (dstProviderId != null && dstProviderId !== 'openai' && dstProviderId !== 'azure_openai') return stops.slice();
+  return isOpenAIReasoningModel(dstModel) ? [] : stops.slice(0, 4);
+}
+
+/** The name OpenAI knows `model` by: without OpenRouter's prefix, and a fine-tuned model by its base. */
+function openAIName(model: string): string {
+  return fineTuneBase(model.replace(/^openai\//i, ''));
+}
+
+/**
  * True for OpenAI reasoning models (the o-series and GPT-5 onward), which
  * reject max_tokens and, unless their reasoning is off, temperature/top_p.
  * A registry entry decides for its own id. Groups accept any model id, so
- * other ids are matched by name (also behind OpenRouter's `openai/`
- * prefix): every GPT from 5 on reasons, GPT-6 included.
+ * other ids are matched by name (see openAIName): every GPT from 5 on
+ * reasons, GPT-6 included.
  */
 function isOpenAIReasoningModel(model: string): boolean {
   const entry = getModel(model);
   if (entry?.family === 'openai') return entry.capabilities.reasoning;
-  const id = model.replace(/^openai\//i, '');
+  const id = openAIName(model);
   if (/^o\d/i.test(id)) return true;
   const gpt = /^gpt-(\d+)/i.exec(id);
   return !!gpt && Number(gpt[1]) >= 5;
@@ -599,7 +618,7 @@ function isOpenAIReasoningModel(model: string): boolean {
  */
 function alwaysReasons(model: string, providerId: string | undefined): boolean {
   if (providerId != null && providerId !== 'openai' && providerId !== 'azure_openai') return false;
-  const id = model.replace(/^openai\//i, '');
+  const id = openAIName(model);
   const m = /^gpt-(\d+)(?:\.(\d+))?-(astra|sol)(?![a-z0-9])/i.exec(id);
   if (!m) return false;
   const major = Number(m[1]);
@@ -621,7 +640,7 @@ function alwaysReasons(model: string, providerId: string | undefined): boolean {
  */
 function reasoningOffForTools(model: string, providerId: string | undefined): boolean {
   if (providerId != null && providerId !== 'openai' && providerId !== 'azure_openai') return false;
-  const id = model.replace(/^openai\//i, '');
+  const id = openAIName(model);
   const version = /^gpt-(\d+)(?:\.(\d+))?/i.exec(id);
   if (!version) return false;
   const major = Number(version[1]);
@@ -659,13 +678,10 @@ const VISION_BY_DEFAULT_PROVIDERS: ReadonlySet<string> = new Set(['openai', 'azu
  * Whether the destination model takes image (and so file) input: the
  * registry's answer when it knows the model, otherwise the destination
  * host's default (VISION_BY_DEFAULT_PROVIDERS). Without a dstProviderId the
- * dialect's own host, OpenAI, is assumed. OpenRouter names OpenAI's models
- * with an `openai/` prefix, so those are looked up without it.
+ * dialect's own host, OpenAI, is assumed.
  */
 function openAIAcceptsImages(model: string, dstProviderId: string | undefined): boolean {
-  const entry =
-    getModel(model) ??
-    (dstProviderId === 'openrouter' && model.startsWith('openai/') ? getModel(model.slice('openai/'.length)) : undefined);
+  const entry = modelAt(model, dstProviderId);
   if (entry) return entry.capabilities.vision;
   return VISION_BY_DEFAULT_PROVIDERS.has(dstProviderId ?? 'openai');
 }
@@ -759,6 +775,9 @@ function serializeAssistantMessageToOpenAI(msg: IRMessage): OpenAIMessage[] {
     }
     // thinking and tool_result inside assistant content — drop
   }
+  // OpenAI refuses a message with neither ("expected a string, got null"),
+  // such as a turn that held only another family's thinking.
+  if (textParts.length === 0 && toolCalls.length === 0) return [];
   const content = textParts.length > 0 ? textParts.join('\n') : null;
   const msgOut: OpenAIMessage = { role: 'assistant', content };
   if (toolCalls.length > 0) msgOut.tool_calls = toolCalls;

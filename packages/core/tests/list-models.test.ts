@@ -398,8 +398,9 @@ describe('chatModels — what a group can be pinned to', () => {
   });
 
   it('OpenAI: a model the user fine-tuned', () => {
-    const ft = ['ft:gpt-5.4-mini-2026-03-17:acme::abc123', 'ft:babbage-002:acme::x'].map((id) => ({ id, providerId: 'openai', raw: { id } }));
-    expect(chatModels(ft).map((m) => m.id)).toEqual(['ft:gpt-5.4-mini-2026-03-17:acme::abc123']);
+    // Its own name can hold any word ("research", "audio").
+    const ft = ['ft:gpt-5.4-mini-2026-03-17:acme::abc123', 'ft:gpt-5.4-mini:acme-research:audio-pro:a', 'ft:babbage-002:acme::x'].map((id) => ({ id, providerId: 'openai', raw: { id } }));
+    expect(chatModels(ft).map((m) => m.id)).toEqual(ft.slice(0, 2).map((m) => m.id));
   });
 
   it('asks for every model at once where the provider sends pages', () => {

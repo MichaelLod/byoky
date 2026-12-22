@@ -28,6 +28,11 @@ export interface TranslationContext {
   isStreaming: boolean;
   /** byoky's per-request id, used to synthesize ids in the destination dialect. */
   requestId: string;
+  /**
+   * The app's stop sequences, when the destination doesn't take them all:
+   * the reply is cut at them (see stopSequencesToCut).
+   */
+  stopSequences?: string[];
 }
 
 /**

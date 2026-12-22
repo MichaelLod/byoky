@@ -8,6 +8,7 @@ import {
   ByokyError,
   ByokyErrorCode,
   getListModelsEndpoint,
+  modelListRequest,
   getProvider,
   getStaticModelsList,
   isByokyErrorCode,
@@ -32,7 +33,8 @@ export async function fetchModelsList(
     );
   }
 
-  const url = `${provider.baseUrl}${endpoint.path}`;
+  // The path that gets the whole list in one answer, not its first page.
+  const url = `${provider.baseUrl}${modelListRequest(providerId)?.path ?? endpoint.path}`;
   let response: Response;
   try {
     response = await fetchFn(url, {

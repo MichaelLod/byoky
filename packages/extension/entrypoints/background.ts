@@ -39,6 +39,7 @@ import {
   familyOf,
   rewriteProxyUrl,
   isChatCompletionsEndpoint,
+  stopSequencesToCut,
   translateRequest,
   translateResponse,
   createStreamTranslator,
@@ -3551,6 +3552,7 @@ export default defineBackground(() => {
       isStreaming: detectStreamingRequest(requestBody, requestUrl),
       requestId,
     };
+    ctx.stopSequences = stopSequencesToCut(ctx, requestBody);
     return ctx;
   }
 

@@ -269,6 +269,7 @@ export interface IRContentBlockStopEvent {
 export interface IRMessageDeltaEvent {
   type: 'message_delta';
   stopReason?: IRStopReason;
+  stopSequence?: string | null;
   usage?: Partial<IRUsage>;
 }
 

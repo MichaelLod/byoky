@@ -879,18 +879,27 @@ ${systemText}
   function getModel(id) {
     return MODELS.find((m) => m.id === id);
   }
-  function findModel(id) {
-    const own2 = getModel(id);
-    if (own2) return own2;
+  function fineTuneBase(id) {
+    const m = /^ft:([^:]+)/i.exec(id);
+    return m ? m[1].replace(/-\d{4}-\d{2}-\d{2}$/, "") : id;
+  }
+  function openRouterModel(id) {
     const m = /^(?:anthropic|openai|google|cohere)\/([^/:]+)$/.exec(id);
     if (!m) return void 0;
     const name = m[1].startsWith("claude-") ? m[1].replace(/(\d)\.(\d)/, "$1-$2") : m[1];
-    const entry = getModel(name) ?? MODELS.find((e) => e.id.replace(/-\d{8}$/, "") === name);
+    return getModel(name) ?? MODELS.find((e) => e.id.replace(/-\d{8}$/, "") === name);
+  }
+  function modelAt(model, providerId) {
+    return getModel(fineTuneBase(model)) ?? (providerId === "openrouter" ? openRouterModel(model) : void 0);
+  }
+  function findModel(id) {
+    const own2 = getModel(fineTuneBase(id));
+    if (own2) return own2;
+    const entry = openRouterModel(id);
     return entry?.capabilities.tools ? entry : void 0;
   }
   function maxOutputFor(model, providerId) {
-    const entry = getModel(model) ?? (providerId === "openrouter" && model.startsWith("openai/") ? getModel(model.slice("openai/".length)) : void 0);
-    return entry?.maxOutput;
+    return modelAt(model, providerId)?.maxOutput;
   }
   function capMaxTokens(maxTokens, model, providerId) {
     const cap = maxOutputFor(model, providerId);
@@ -1040,6 +1049,7 @@ ${systemText}
     },
     parseRequest,
     serializeRequest,
+    acceptedStopSequences,
     shapeRequestForModel,
     recognizesModel,
     parseResponse,
@@ -1283,7 +1293,8 @@ ${systemText}
     }
     if (typeof topP === "number") out.top_p = topP;
     if (typeof topK === "number") out.top_k = topK;
-    if (ir.stopSequences && ir.stopSequences.length > 0) out.stop_sequences = anthropicStopSequences(ir.stopSequences);
+    const stops = acceptedStopSequences(ctx, ir.stopSequences ?? []);
+    if (stops.length > 0) out.stop_sequences = stops;
     if (typeof ir.stream === "boolean") out.stream = ir.stream;
     if (ir.userId) out.metadata = { user_id: ir.userId };
     if (ir.tools && ir.tools.length > 0) {
@@ -1683,9 +1694,8 @@ ${text}`;
     }
     return { type: "url", url: source.url };
   }
-  function anthropicStopSequences(stops) {
-    const kept = stops.filter((s) => s.trim().length > 0);
-    return kept.length > 0 ? kept : void 0;
+  function acceptedStopSequences(_ctx, stops) {
+    return stops.filter((s) => s.trim().length > 0);
   }
   function parseResponse(body) {
     let parsed;
@@ -2056,7 +2066,7 @@ ${text}`;
         const stopReason = mapIRStopToAnthropic(event.stopReason ?? "end_turn");
         return emitFrame("message_delta", {
           type: "message_delta",
-          delta: { stop_reason: stopReason, stop_sequence: null },
+          delta: { stop_reason: stopReason, stop_sequence: event.stopSequence ?? null },
           usage: { input_tokens: state.inputTokens, output_tokens: state.outputTokens }
         });
       }
@@ -2096,6 +2106,7 @@ data: ${JSON.stringify(data)}
     },
     parseRequest: parseRequest2,
     serializeRequest: serializeRequest2,
+    acceptedStopSequences: acceptedStopSequences2,
     shapeRequestForModel: shapeRequestForModel2,
     parseResponse: parseResponse2,
     serializeResponse: serializeResponse2,
@@ -2344,7 +2355,8 @@ data: ${JSON.stringify(data)}
       out.temperature = ir.temperature;
     }
     if (typeof ir.topP === "number" && (!isReasoningDst || reasoningOff)) out.top_p = ir.topP;
-    if (ir.stopSequences && ir.stopSequences.length > 0) out.stop = ir.stopSequences.slice();
+    const stops = acceptedStopSequences2(ctx, ir.stopSequences ?? []);
+    if (stops.length > 0) out.stop = stops;
     if (typeof ir.stream === "boolean") {
       out.stream = ir.stream;
       if (ir.stream) {
@@ -2415,17 +2427,25 @@ data: ${JSON.stringify(data)}
   function usesMaxCompletionTokens(isReasoning, providerId) {
     return providerId === "openai" || isReasoning && (providerId == null || providerId === "azure_openai");
   }
+  function acceptedStopSequences2(ctx, stops) {
+    const { dstModel, dstProviderId } = ctx;
+    if (dstProviderId != null && dstProviderId !== "openai" && dstProviderId !== "azure_openai") return stops.slice();
+    return isOpenAIReasoningModel(dstModel) ? [] : stops.slice(0, 4);
+  }
+  function openAIName(model) {
+    return fineTuneBase(model.replace(/^openai\//i, ""));
+  }
   function isOpenAIReasoningModel(model) {
     const entry = getModel(model);
     if (entry?.family === "openai") return entry.capabilities.reasoning;
-    const id = model.replace(/^openai\//i, "");
+    const id = openAIName(model);
     if (/^o\d/i.test(id)) return true;
     const gpt = /^gpt-(\d+)/i.exec(id);
     return !!gpt && Number(gpt[1]) >= 5;
   }
   function alwaysReasons(model, providerId) {
     if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
-    const id = model.replace(/^openai\//i, "");
+    const id = openAIName(model);
     const m = /^gpt-(\d+)(?:\.(\d+))?-(astra|sol)(?![a-z0-9])/i.exec(id);
     if (!m) return false;
     const major = Number(m[1]);
@@ -2434,7 +2454,7 @@ data: ${JSON.stringify(data)}
   }
   function reasoningOffForTools(model, providerId) {
     if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
-    const id = model.replace(/^openai\//i, "");
+    const id = openAIName(model);
     const version = /^gpt-(\d+)(?:\.(\d+))?/i.exec(id);
     if (!version) return false;
     const major = Number(version[1]);
@@ -2454,7 +2474,7 @@ data: ${JSON.stringify(data)}
   }
   var VISION_BY_DEFAULT_PROVIDERS = /* @__PURE__ */ new Set(["openai", "azure_openai"]);
   function openAIAcceptsImages(model, dstProviderId) {
-    const entry = getModel(model) ?? (dstProviderId === "openrouter" && model.startsWith("openai/") ? getModel(model.slice("openai/".length)) : void 0);
+    const entry = modelAt(model, dstProviderId);
     if (entry) return entry.capabilities.vision;
     return VISION_BY_DEFAULT_PROVIDERS.has(dstProviderId ?? "openai");
   }
@@ -2537,6 +2557,7 @@ data: ${JSON.stringify(data)}
         });
       }
     }
+    if (textParts.length === 0 && toolCalls.length === 0) return [];
     const content = textParts.length > 0 ? textParts.join("\n") : null;
     const msgOut = { role: "assistant", content };
     if (toolCalls.length > 0) msgOut.tool_calls = toolCalls;
@@ -3089,6 +3110,7 @@ data: [DONE]
     },
     rewriteUrlModel,
     parseRequest: parseRequest3,
+    acceptedStopSequences: acceptedStopSequences3,
     serializeRequest: serializeRequest3,
     parseResponse: parseResponse3,
     serializeResponse: serializeResponse3,
@@ -3358,6 +3380,9 @@ data: [DONE]
     }
     return { role, content: blocks };
   }
+  function acceptedStopSequences3(_ctx, stops) {
+    return stops.slice(0, 5);
+  }
   function serializeRequest3(ctx, ir) {
     if (ir.tools && ir.tools.length > 0 && ir.responseFormat) {
       throw new TranslationError(
@@ -3395,7 +3420,8 @@ data: [DONE]
     if (typeof ir.topP === "number") gc.topP = ir.topP;
     if (typeof ir.topK === "number") gc.topK = ir.topK;
     if (typeof ir.maxTokens === "number") gc.maxOutputTokens = capMaxTokens(ir.maxTokens, ctx.dstModel, ctx.dstProviderId);
-    if (ir.stopSequences && ir.stopSequences.length > 0) gc.stopSequences = ir.stopSequences.slice();
+    const stops = acceptedStopSequences3(ctx, ir.stopSequences ?? []);
+    if (stops.length > 0) gc.stopSequences = stops;
     if (ir.responseFormat?.type === "json") {
       gc.responseMimeType = "application/json";
     } else if (ir.responseFormat?.type === "json_schema") {
@@ -4024,6 +4050,7 @@ data: [DONE]
     },
     parseRequest: parseRequest4,
     serializeRequest: serializeRequest4,
+    acceptedStopSequences: acceptedStopSequences4,
     shapeRequestForModel: shapeRequestForModel3,
     parseResponse: parseResponse4,
     serializeResponse: serializeResponse4,
@@ -4152,7 +4179,10 @@ data: [DONE]
     if (m.tool_plan && m.tool_plan.length > 0) {
       blocks.push({ type: "thinking", text: m.tool_plan, toolPlanning: true });
     }
-    if (Array.isArray(m.content)) {
+    const content = m.content;
+    if (typeof content === "string") {
+      if (content) blocks.push({ type: "text", text: content });
+    } else if (Array.isArray(m.content)) {
       for (const part of m.content) {
         if (!part || typeof part !== "object") continue;
         if (part.type === "text" && typeof part.text === "string") {
@@ -4249,7 +4279,8 @@ data: [DONE]
     if (typeof ir.temperature === "number") out.temperature = ir.temperature;
     if (typeof ir.topP === "number") out.p = Math.min(0.99, Math.max(0.01, ir.topP));
     if (typeof ir.topK === "number") out.k = Math.min(500, Math.max(0, Math.round(ir.topK)));
-    if (ir.stopSequences && ir.stopSequences.length > 0) out.stop_sequences = ir.stopSequences.slice();
+    const stops = acceptedStopSequences4(ctx, ir.stopSequences ?? []);
+    if (stops.length > 0) out.stop_sequences = stops;
     if (typeof ir.stream === "boolean") out.stream = ir.stream;
     if (ir.responseFormat?.type === "json") {
       out.response_format = { type: "json_object" };
@@ -4298,6 +4329,9 @@ data: [DONE]
     if (msg.role === "user") return serializeUserMessageToCohere(msg, model, acceptsImages);
     return serializeAssistantMessageToCohere(msg, cohereReasons(model));
   }
+  function acceptedStopSequences4(_ctx, stops) {
+    return stops.slice(0, 5);
+  }
   function cohereAcceptsImages(model) {
     return getModel(model)?.capabilities.vision ?? /vision|^command-a-plus/i.test(model);
   }
@@ -4308,7 +4342,7 @@ data: [DONE]
     for (const block of msg.content) {
       switch (block.type) {
         case "text":
-          userParts.push({ type: "text", text: block.text });
+          if (block.text) userParts.push({ type: "text", text: block.text });
           break;
         case "image": {
           const url = irImageSourceToUrl(block.source);
@@ -4538,7 +4572,7 @@ data: [DONE]
       } else if (block.type === "thinking") {
         if (block.toolPlanning) {
           toolPlan = (toolPlan ?? "") + block.text;
-        } else {
+        } else if (block.text) {
           contentParts.push({ type: "thinking", thinking: block.text });
         }
       } else if (block.type === "tool_use") {
@@ -4792,7 +4826,9 @@ data: [DONE]
   function createStreamSerializer4(ctx) {
     const state = {
       messageId: `msg_${ctx.requestId}`,
-      nextCohereIndex: 0,
+      // Cohere numbers text blocks and tool calls each from 0.
+      nextContentIndex: 0,
+      nextToolIndex: 0,
       // IR block index → { cohereIndex, kind }
       blocks: /* @__PURE__ */ new Map(),
       done: false,
@@ -4832,8 +4868,8 @@ data: [DONE]
           delta: { message: { role: "assistant" } }
         });
       case "content_block_start": {
-        const cohereIndex = state.nextCohereIndex++;
         if (event.block.type === "text") {
+          const cohereIndex = state.nextContentIndex++;
           state.blocks.set(event.index, { cohereIndex, kind: "text" });
           return emitFrame2({
             type: "content-start",
@@ -4842,6 +4878,7 @@ data: [DONE]
           });
         }
         if (event.block.type === "tool_use") {
+          const cohereIndex = state.nextToolIndex++;
           state.blocks.set(event.index, { cohereIndex, kind: "tool_use" });
           return emitFrame2({
             type: "tool-call-start",
@@ -4857,7 +4894,7 @@ data: [DONE]
             }
           });
         }
-        state.blocks.set(event.index, { cohereIndex, kind: "thinking" });
+        state.blocks.set(event.index, { cohereIndex: 0, kind: "thinking" });
         return "";
       }
       case "text_delta": {
@@ -4929,6 +4966,110 @@ data: [DONE]
     }
   }
 
+  // src/translate/stop-sequences.ts
+  function firstMatch(text, stops) {
+    let best = null;
+    let bestEnd = Infinity;
+    for (const sequence of stops) {
+      const start = text.indexOf(sequence);
+      if (start < 0) continue;
+      const end = start + sequence.length;
+      if (end < bestEnd || end === bestEnd && best && start < best.start) {
+        best = { start, sequence };
+        bestEnd = end;
+      }
+    }
+    return best;
+  }
+  function possibleStart(text, stops) {
+    let longest = 0;
+    for (const sequence of stops) {
+      for (let n = Math.min(sequence.length - 1, text.length); n > longest; n--) {
+        if (text.endsWith(sequence.slice(0, n))) {
+          longest = n;
+          break;
+        }
+      }
+    }
+    return longest;
+  }
+  function cutResponse(ir, stops) {
+    for (const [i, block] of ir.content.entries()) {
+      if (block.type !== "text") continue;
+      const match = firstMatch(block.text, stops);
+      if (!match) continue;
+      return {
+        ...ir,
+        content: [...ir.content.slice(0, i), { ...block, text: block.text.slice(0, match.start) }],
+        stopReason: "stop_sequence",
+        stopSequence: match.sequence
+      };
+    }
+    return ir;
+  }
+  function createStreamCutter(stops) {
+    const held = /* @__PURE__ */ new Map();
+    const open = /* @__PURE__ */ new Set();
+    let cutAt = null;
+    function release(out, index) {
+      const text = held.get(index);
+      held.delete(index);
+      if (text) out.push({ type: "text_delta", index, text });
+    }
+    function step(event, out) {
+      switch (event.type) {
+        case "content_block_start":
+          if (cutAt !== null) return;
+          open.add(event.index);
+          if (event.block.type === "text") held.set(event.index, "");
+          out.push(event);
+          return;
+        case "text_delta": {
+          if (!open.has(event.index)) return;
+          const text = (held.get(event.index) ?? "") + event.text;
+          const match = cutAt === null ? firstMatch(text, stops) : null;
+          if (match) {
+            cutAt = match.sequence;
+            held.set(event.index, text.slice(0, match.start));
+            release(out, event.index);
+            open.delete(event.index);
+            out.push({ type: "content_block_stop", index: event.index });
+            return;
+          }
+          const wait = cutAt === null ? possibleStart(text, stops) : 0;
+          held.set(event.index, text.slice(text.length - wait));
+          if (text.length > wait) out.push({ type: "text_delta", index: event.index, text: text.slice(0, text.length - wait) });
+          return;
+        }
+        case "content_block_stop":
+          if (!open.delete(event.index)) return;
+          release(out, event.index);
+          out.push(event);
+          return;
+        case "tool_input_delta":
+        case "thinking_delta":
+          if (open.has(event.index)) out.push(event);
+          return;
+        case "message_delta":
+          for (const index of [...held.keys()]) release(out, index);
+          out.push(cutAt !== null && event.stopReason ? { ...event, stopReason: "stop_sequence", stopSequence: cutAt } : event);
+          return;
+        case "message_stop":
+        case "error":
+          for (const index of [...held.keys()]) release(out, index);
+          out.push(event);
+          return;
+        default:
+          out.push(event);
+      }
+    }
+    return (events) => {
+      const out = [];
+      for (const event of events) step(event, out);
+      return out;
+    };
+  }
+
   // src/translate/index.ts
   registerAdapter(anthropicAdapter);
   registerAdapter(openaiAdapter);
@@ -4965,7 +5106,18 @@ data: [DONE]
     const dst = getAdapter(ctx.dstFamily);
     const src = getAdapter(ctx.srcFamily);
     const ir = dst.parseResponse(body);
-    return src.serializeResponse(ctx, ir);
+    return src.serializeResponse(ctx, ctx.stopSequences?.length && !isIRError(ir) ? cutResponse(ir, ctx.stopSequences) : ir);
+  }
+  function stopSequencesToCut(ctx, body) {
+    if (!body) return void 0;
+    let stops;
+    try {
+      stops = getAdapter(ctx.srcFamily).parseRequest(body).stopSequences?.filter((s) => typeof s === "string" && s.length > 0);
+    } catch {
+      return void 0;
+    }
+    if (!stops?.length) return void 0;
+    return getAdapter(ctx.dstFamily).acceptedStopSequences(ctx, stops).length < stops.length ? stops : void 0;
   }
   function translateErrorResponse(ctx, body, status) {
     const dst = getAdapter(ctx.dstFamily);
@@ -4987,13 +5139,14 @@ data: [DONE]
     const src = getAdapter(ctx.srcFamily);
     const parser = dst.createStreamParser();
     const serializer = src.createStreamSerializer(ctx);
+    const cut = ctx.stopSequences?.length ? createStreamCutter(ctx.stopSequences) : (events) => events;
     return {
       process(chunk) {
-        const events = parser.process(chunk);
+        const events = cut(parser.process(chunk));
         return serializer.process(events);
       },
       flush() {
-        const trailing = parser.flush();
+        const trailing = cut(parser.flush());
         let out = serializer.process(trailing);
         out += serializer.flush();
         return out;
@@ -5416,17 +5569,18 @@ data: [DONE]
     gemini: "?pageSize=1000"
   };
   var NOT_CHAT = /embed|rerank|moderation|whisper|transcri|(?:^|[-_/])tts|speech|audio|realtime|(?:^|[-_/])(?:image|video|guard|ocr)|safeguard|-image|-guard|-ocr|diffusion|flux|sora|dall-e/i;
-  var OPENAI_CHAT = /^(?:ft:)?(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
+  var OPENAI_CHAT = /^(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
   var OPENAI_NOT_CHAT = /-pro\b|codex|search|deep-research|instruct/i;
   var GEMINI_NOT_CHAT = /omni|lyria|banana|robotics|computer-use|antigravity|deep-research|live/i;
   function isChatModel(model) {
     const { id, providerId } = model;
     if (getModel(id)?.providerId === providerId) return true;
-    if (NOT_CHAT.test(id)) return false;
+    const name = fineTuneBase(id);
+    if (NOT_CHAT.test(name)) return false;
     const raw = asRecord(model.raw);
     switch (providerId) {
       case "openai":
-        return OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id);
+        return OPENAI_CHAT.test(name) && !OPENAI_NOT_CHAT.test(name);
       case "gemini": {
         const methods = raw?.supportedGenerationMethods;
         return Array.isArray(methods) && methods.includes("generateContent") && !GEMINI_NOT_CHAT.test(id);
@@ -5513,7 +5667,7 @@ data: [DONE]
     sameFamily(srcProviderId, dstProviderId) {
       return sameFamily(srcProviderId, dstProviderId);
     },
-    buildTranslationContext(srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId) {
+    buildTranslationContext(srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body) {
       const srcFamily = familyOf(srcProviderId);
       const dstFamily = familyOf(dstProviderId);
       if (!srcFamily) throw new Error(`byoky: unknown source family for provider "${srcProviderId}"`);
@@ -5527,6 +5681,7 @@ data: [DONE]
         isStreaming,
         requestId
       };
+      ctx.stopSequences = stopSequencesToCut(ctx, body);
       return JSON.stringify(ctx);
     },
     rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl) {

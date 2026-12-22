@@ -48,6 +48,7 @@ export const anthropicAdapter: FamilyAdapter = {
 
   parseRequest,
   serializeRequest,
+  acceptedStopSequences,
   shapeRequestForModel,
   recognizesModel,
   parseResponse,
@@ -465,7 +466,8 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
   }
   if (typeof topP === 'number') out.top_p = topP;
   if (typeof topK === 'number') out.top_k = topK;
-  if (ir.stopSequences && ir.stopSequences.length > 0) out.stop_sequences = anthropicStopSequences(ir.stopSequences);
+  const stops = acceptedStopSequences(ctx, ir.stopSequences ?? []);
+  if (stops.length > 0) out.stop_sequences = stops;
   if (typeof ir.stream === 'boolean') out.stream = ir.stream;
   if (ir.userId) out.metadata = { user_id: ir.userId };
 
@@ -1060,11 +1062,10 @@ function irImageSourceToAnthropic(source: IRImageSource): AnthropicImageSource {
 /**
  * Stop sequences Anthropic takes: it refuses blank or whitespace-only ones
  * (such as "\n", which the other families accept), so those are left out
- * here rather than when the request is parsed. Undefined when none is left.
+ * here rather than when the request is parsed.
  */
-function anthropicStopSequences(stops: string[]): string[] | undefined {
-  const kept = stops.filter((s) => s.trim().length > 0);
-  return kept.length > 0 ? kept : undefined;
+function acceptedStopSequences(_ctx: TranslationContext, stops: string[]): string[] {
+  return stops.filter((s) => s.trim().length > 0);
 }
 
 // ─── parseResponse ────────────────────────────────────────────────────────
@@ -1513,7 +1514,7 @@ function handleEvent(
       const stopReason = mapIRStopToAnthropic(event.stopReason ?? 'end_turn');
       return emitFrame('message_delta', {
         type: 'message_delta',
-        delta: { stop_reason: stopReason, stop_sequence: null },
+        delta: { stop_reason: stopReason, stop_sequence: event.stopSequence ?? null },
         usage: { input_tokens: state.inputTokens, output_tokens: state.outputTokens },
       });
     }

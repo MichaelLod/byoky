@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -284,6 +285,18 @@ class TranslationEngineInstrumentedTest {
         assertEquals(1, messages!!.length())
         val first = messages.getJSONObject(0)
         assertEquals("user", first.optString("role"))
+    }
+
+    /** Core cuts the reply at a stop sequence OpenAI doesn't take: it reads them from the request's body. */
+    @Test
+    fun aReplyEndsAtAStopSequenceTheDestinationDoesNotTake() {
+        val body = """{"model":"claude-sonnet-4-6","max_tokens":10,"stop_sequences":["\nObservation:"],"messages":[{"role":"user","content":"hi"}]}"""
+        val ctx = engine.buildTranslationContext("anthropic", "openai", "claude-sonnet-4-6", "gpt-5.5", false, "req_stop", body)
+        assertFalse(JSONObject(engine.translateRequest(ctx, body)).has("stop"))
+        val reply = """{"id":"c","choices":[{"index":0,"message":{"role":"assistant","content":"Action: search\nObservation: made up"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":5}}"""
+        val message = JSONObject(engine.translateResponse(ctx, reply))
+        assertEquals("Action: search", message.getJSONArray("content").getJSONObject(0).getString("text"))
+        assertEquals("stop_sequence", message.getString("stop_reason"))
     }
 
     @Test

@@ -66,6 +66,7 @@ export const cohereAdapter: FamilyAdapter = {
 
   parseRequest,
   serializeRequest,
+  acceptedStopSequences,
   shapeRequestForModel,
   parseResponse,
   serializeResponse,
@@ -302,8 +303,11 @@ function parseCohereAssistantMessage(m: Extract<CohereMessage, { role: 'assistan
     blocks.push({ type: 'thinking', text: m.tool_plan, toolPlanning: true });
   }
 
-  // content can contain text and thinking blocks.
-  if (Array.isArray(m.content)) {
+  // content is a string, or a list of text and thinking blocks.
+  const content: unknown = m.content;
+  if (typeof content === 'string') {
+    if (content) blocks.push({ type: 'text', text: content });
+  } else if (Array.isArray(m.content)) {
     for (const part of m.content) {
       if (!part || typeof part !== 'object') continue;
       if (part.type === 'text' && typeof (part as { text?: unknown }).text === 'string') {
@@ -427,7 +431,8 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
   // range) and k as an integer 0–500.
   if (typeof ir.topP === 'number') out.p = Math.min(0.99, Math.max(0.01, ir.topP));
   if (typeof ir.topK === 'number') out.k = Math.min(500, Math.max(0, Math.round(ir.topK)));
-  if (ir.stopSequences && ir.stopSequences.length > 0) out.stop_sequences = ir.stopSequences.slice();
+  const stops = acceptedStopSequences(ctx, ir.stopSequences ?? []);
+  if (stops.length > 0) out.stop_sequences = stops;
   if (typeof ir.stream === 'boolean') out.stream = ir.stream;
 
   if (ir.responseFormat?.type === 'json') {
@@ -493,6 +498,11 @@ function serializeMessageToCohere(msg: IRMessage, model: string, acceptsImages: 
   return serializeAssistantMessageToCohere(msg, cohereReasons(model));
 }
 
+/** "too many stop sequences provided, maximum is 5" (live 2026-12-22). */
+function acceptedStopSequences(_ctx: TranslationContext, stops: string[]): string[] {
+  return stops.slice(0, 5);
+}
+
 /**
  * Whether the destination model takes image input. Most Cohere chat models
  * are text-only; the image-capable ones are Command A Plus and the vision
@@ -511,7 +521,8 @@ function serializeUserMessageToCohere(msg: IRMessage, model: string, acceptsImag
   for (const block of msg.content) {
     switch (block.type) {
       case 'text':
-        userParts.push({ type: 'text', text: block.text });
+        // "'text' field must not be empty"
+        if (block.text) userParts.push({ type: 'text', text: block.text });
         break;
       case 'image': {
         const url = irImageSourceToUrl(block.source);
@@ -808,7 +819,8 @@ function serializeResponse(ctx: TranslationContext, ir: IRResponseOrError): stri
     } else if (block.type === 'thinking') {
       if (block.toolPlanning) {
         toolPlan = (toolPlan ?? '') + block.text;
-      } else {
+      } else if (block.text) {
+        // Claude can think and leave the text out: nothing to pass on.
         contentParts.push({ type: 'thinking', thinking: block.text });
       }
     } else if (block.type === 'tool_use') {
@@ -1130,7 +1142,9 @@ function extractCohereDataLine(frame: string): string | null {
 function createStreamSerializer(ctx: TranslationContext): IRStreamSerializer {
   const state = {
     messageId: `msg_${ctx.requestId}`,
-    nextCohereIndex: 0,
+    // Cohere numbers text blocks and tool calls each from 0.
+    nextContentIndex: 0,
+    nextToolIndex: 0,
     // IR block index → { cohereIndex, kind }
     blocks: new Map<number, { cohereIndex: number; kind: 'text' | 'tool_use' | 'thinking' }>(),
     done: false,
@@ -1164,7 +1178,8 @@ function serializeCohereStreamEvent(
   event: IRStreamEvent,
   state: {
     messageId: string;
-    nextCohereIndex: number;
+    nextContentIndex: number;
+    nextToolIndex: number;
     blocks: Map<number, { cohereIndex: number; kind: 'text' | 'tool_use' | 'thinking' }>;
     done: boolean;
     inputTokens: number;
@@ -1184,8 +1199,8 @@ function serializeCohereStreamEvent(
         delta: { message: { role: 'assistant' } },
       });
     case 'content_block_start': {
-      const cohereIndex = state.nextCohereIndex++;
       if (event.block.type === 'text') {
+        const cohereIndex = state.nextContentIndex++;
         state.blocks.set(event.index, { cohereIndex, kind: 'text' });
         return emitFrame({
           type: 'content-start',
@@ -1194,6 +1209,7 @@ function serializeCohereStreamEvent(
         });
       }
       if (event.block.type === 'tool_use') {
+        const cohereIndex = state.nextToolIndex++;
         state.blocks.set(event.index, { cohereIndex, kind: 'tool_use' });
         return emitFrame({
           type: 'tool-call-start',
@@ -1210,7 +1226,7 @@ function serializeCohereStreamEvent(
         });
       }
       // thinking — handled via tool-plan-delta frames; no start event emitted.
-      state.blocks.set(event.index, { cohereIndex, kind: 'thinking' });
+      state.blocks.set(event.index, { cohereIndex: 0, kind: 'thinking' });
       return '';
     }
     case 'text_delta': {

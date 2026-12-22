@@ -566,3 +566,53 @@ describe('cohereAdapter.shapeRequestForModel — a Cohere app pinned to another 
     });
   });
 });
+
+describe('cohereAdapter — a Cohere app routed elsewhere', () => {
+  it('keeps what the assistant said when it is a plain string', () => {
+    const ir = cohereAdapter.parseRequest(JSON.stringify({
+      model: 'command-a-03-2025',
+      messages: [{ role: 'user', content: 'My name is Ann.' }, { role: 'assistant', content: 'Hello Ann!' }, { role: 'assistant', content: '' }, { role: 'user', content: 'Who am I?' }],
+    }));
+    expect(ir.messages[1]).toEqual({ role: 'assistant', content: [{ type: 'text', text: 'Hello Ann!' }] });
+    expect(ir.messages[2]).toEqual({ role: 'assistant', content: [] });
+  });
+
+  it('gets the text first when Claude thought without saying what', () => {
+    const wire = JSON.parse(cohereAdapter.serializeResponse(ctx(), {
+      id: 'm', content: [{ type: 'thinking', text: '' }, { type: 'text', text: 'Rain.' }], stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 2 },
+    }));
+    expect(wire.message.content).toEqual([{ type: 'text', text: 'Rain.' }]);
+  });
+
+  // As Command A Plus numbers its own (live 2026-12-22).
+  it('streams text blocks and tool calls each counted from 0', () => {
+    const events: IRStreamEvent[] = [
+      { type: 'message_start', id: 'm', usage: {} },
+      { type: 'content_block_start', index: 0, block: { type: 'thinking' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_start', index: 1, block: { type: 'text' } },
+      { type: 'text_delta', index: 1, text: 'I look.' },
+      { type: 'content_block_stop', index: 1 },
+      ...[2, 3].flatMap((index): IRStreamEvent[] => [
+        { type: 'content_block_start', index, block: { type: 'tool_use', id: `t${index}`, name: 'f' } },
+        { type: 'tool_input_delta', index, partialJson: '{}' },
+        { type: 'content_block_stop', index },
+      ]),
+    ];
+    const frames = cohereAdapter.createStreamSerializer(ctx()).process(events).split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)) as { type: string; index?: number });
+    expect(frames.filter((f) => f.index !== undefined).map((f) => `${f.type} ${f.index}`)).toEqual([
+      'content-start 0', 'content-delta 0', 'content-end 0',
+      'tool-call-start 0', 'tool-call-delta 0', 'tool-call-end 0',
+      'tool-call-start 1', 'tool-call-delta 1', 'tool-call-end 1',
+    ]);
+  });
+});
+
+// "'text' field must not be empty"
+it('cohereAdapter sends no empty text', () => {
+  const wire = JSON.parse(cohereAdapter.serializeRequest(ctx(), {
+    system: [], messages: [{ role: 'user', content: [{ type: 'text', text: '' }, { type: 'text', text: 'Hi' }] }, { role: 'assistant', content: [{ type: 'text', text: 'Yes?' }] }, { role: 'user', content: [{ type: 'text', text: '' }] }],
+  } as IRRequest));
+  expect(wire.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant']);
+  expect(JSON.stringify(wire.messages[0])).not.toContain('""');
+});

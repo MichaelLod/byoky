@@ -264,6 +264,11 @@ describe('findModel', () => {
     expect(findModel(autoRouteModelFor('openrouter')!)).toBeDefined();
   });
 
+  it('knows a fine-tuned model by the one it was made from', () => {
+    expect(findModel('ft:gpt-5.4-mini-2026-03-17:acme:support:abc')?.id).toBe('gpt-5.4-mini');
+    expect(findModel('ft:gpt-9-nova:acme::abc')).toBeUndefined();
+  });
+
   it('doesn\'t claim to know what it can\'t', () => {
     expect(findModel('mistralai/mistral-large')).toBeUndefined();
     expect(findModel('openai/gpt-9-nova')).toBeUndefined();
@@ -380,6 +385,14 @@ describe('capabilityLabel', () => {
 });
 
 describe('maxOutputFor / capMaxTokens', () => {
+  it('knows the limits behind OpenRouter\'s names and of fine-tuned models', () => {
+    expect(capMaxTokens(128_000, 'anthropic/claude-haiku-4.5', 'openrouter')).toBe(64_000);
+    expect(maxOutputFor('openai/gpt-6.3-astra', 'openrouter')).toBe(maxOutputFor('gpt-6.3-astra'));
+    expect(maxOutputFor('ft:gpt-5.4-mini-2026-03-17:acme::a', 'openai')).toBe(maxOutputFor('gpt-5.4-mini'));
+    // Another host's model of that name may have another limit.
+    expect(maxOutputFor('anthropic/claude-haiku-4.5', 'together')).toBeUndefined();
+  });
+
   it('knows registry models, OpenRouter\'s openai/ ids, and nothing else', () => {
     expect(maxOutputFor('command-a-03-2025')).toBe(8_000);
     expect(maxOutputFor('openai/gpt-5.4', 'openrouter')).toBe(128_000);

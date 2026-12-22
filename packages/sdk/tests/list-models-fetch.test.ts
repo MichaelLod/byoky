@@ -27,3 +27,13 @@ describe('fetchModelsList failures', () => {
       .rejects.toMatchObject({ message: expect.stringContaining('No openai credential in this wallet') });
   });
 });
+
+describe('fetchModelsList', () => {
+  it('asks for the whole list, not its first page', async () => {
+    for (const [providerId, query] of [['anthropic', 'limit=1000'], ['cohere', 'page_size=1000'], ['gemini', 'pageSize=1000'], ['openai', '']]) {
+      let asked = '';
+      await fetchModelsList((async (url: string) => { asked = url; return new Response('{"data":[],"models":[]}'); }) as typeof fetch, providerId);
+      expect(new URL(asked).search.slice(1), providerId).toBe(query);
+    }
+  });
+});

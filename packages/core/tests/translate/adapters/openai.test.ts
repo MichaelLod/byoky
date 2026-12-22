@@ -475,3 +475,40 @@ describe('openaiAdapter — refusals', () => {
     expect(events.find((e) => e.type === 'message_delta')).toMatchObject({ stopReason: 'refusal' });
   });
 });
+
+describe('openaiAdapter.serializeRequest — models by another name', () => {
+  const send = (over: Partial<TranslationContext>, ir: Partial<IRRequest>) =>
+    JSON.parse(openaiAdapter.serializeRequest(ctx({ dstProviderId: 'openai', ...over }), {
+      system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], ...ir,
+    } as IRRequest)) as Record<string, any>;
+  const tools = [{ name: 'f', description: '', inputSchema: { type: 'object' } }] as unknown as IRRequest['tools'];
+
+  it('a fine-tuned model follows the rules of the one it was made from', () => {
+    expect(send({ dstModel: 'ft:o4-mini-2025-04-16:acme::a' }, { temperature: 0.2 })).not.toHaveProperty('temperature');
+    expect(send({ dstModel: 'ft:gpt-6-luna:acme::a' }, { tools }).reasoning_effort).toBe('none');
+    expect(send({ dstModel: 'ft:gpt-4.1-mini-2025-04-14:acme::a' }, { temperature: 0.2, maxTokens: 9 })).toMatchObject({ temperature: 0.2, model: 'ft:gpt-4.1-mini-2025-04-14:acme::a' });
+  });
+
+  it('OpenRouter\'s Claude and Gemini models get the images a tool returned', () => {
+    const messages: IRRequest['messages'] = [
+      { role: 'assistant', content: [{ type: 'tool_use', id: 't', name: 'f', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', toolUseId: 't', content: { kind: 'blocks', blocks: [{ type: 'image', source: { kind: 'base64', mediaType: 'image/png', data: 'AAAA' } }] } }] },
+    ];
+    for (const dstModel of ['anthropic/claude-sonnet-5.5', 'google/gemini-3.6-flash']) {
+      const wire = JSON.stringify(send({ dstProviderId: 'openrouter', dstModel }, { messages }));
+      expect(wire, dstModel).toContain('data:image/png;base64,AAAA');
+      expect(wire, dstModel).not.toContain('image omitted');
+    }
+    expect(JSON.stringify(send({ dstProviderId: 'openrouter', dstModel: 'meta-llama/llama-4' }, { messages }))).toContain('image omitted');
+  });
+
+  // "Invalid value for 'content': expected a string, got null."
+  it('leaves out an assistant turn with nothing OpenAI can read', () => {
+    const messages: IRRequest['messages'] = [
+      { role: 'user', content: [{ type: 'text', text: 'a' }] },
+      { role: 'assistant', content: [{ type: 'thinking', text: 'Hm.' }] },
+      { role: 'user', content: [{ type: 'text', text: 'b' }] },
+    ];
+    expect(send({}, { messages }).messages.map((m: { role: string }) => m.role)).toEqual(['user', 'user']);
+  });
+});

@@ -22,6 +22,7 @@ import { openaiAdapter } from './adapters/openai.js';
 import { geminiAdapter } from './adapters/gemini.js';
 import { cohereAdapter } from './adapters/cohere.js';
 import { isModelPinnableRequest } from '../proxy-utils.js';
+import { createStreamCutter, cutResponse } from './stop-sequences.js';
 
 // ─── Adapter registration ─────────────────────────────────────────────────
 
@@ -157,7 +158,25 @@ export function translateResponse(ctx: TranslationContext, body: string): string
   const dst = getAdapter(ctx.dstFamily);
   const src = getAdapter(ctx.srcFamily);
   const ir = dst.parseResponse(body);
-  return src.serializeResponse(ctx, ir);
+  return src.serializeResponse(ctx, ctx.stopSequences?.length && !isIRError(ir) ? cutResponse(ir, ctx.stopSequences) : ir);
+}
+
+/**
+ * The stop sequences for `ctx.stopSequences`: all that `body`, the app's
+ * request, names, when the destination doesn't take every one of them.
+ * Undefined when it does, or when the body can't be read.
+ */
+export function stopSequencesToCut(ctx: TranslationContext, body: string | undefined): string[] | undefined {
+  if (!body) return undefined;
+  let stops: string[] | undefined;
+  try {
+    stops = getAdapter(ctx.srcFamily).parseRequest(body).stopSequences?.filter((s) => typeof s === 'string' && s.length > 0);
+  } catch {
+    // translateRequest reports what is wrong with the request.
+    return undefined;
+  }
+  if (!stops?.length) return undefined;
+  return getAdapter(ctx.dstFamily).acceptedStopSequences(ctx, stops).length < stops.length ? stops : undefined;
 }
 
 /**
@@ -204,13 +223,14 @@ export function createStreamTranslator(
   const src = getAdapter(ctx.srcFamily);
   const parser = dst.createStreamParser();
   const serializer = src.createStreamSerializer(ctx);
+  const cut = ctx.stopSequences?.length ? createStreamCutter(ctx.stopSequences) : (events: IRStreamEvent[]) => events;
   return {
     process(chunk: string): string {
-      const events = parser.process(chunk);
+      const events = cut(parser.process(chunk));
       return serializer.process(events);
     },
     flush(): string {
-      const trailing: IRStreamEvent[] = parser.flush();
+      const trailing: IRStreamEvent[] = cut(parser.flush());
       let out = serializer.process(trailing);
       out += serializer.flush();
       return out;

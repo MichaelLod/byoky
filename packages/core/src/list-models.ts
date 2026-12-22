@@ -18,7 +18,7 @@
  *  - perplexity:     no endpoint — hardcoded list (see PERPLEXITY_MODELS)
  */
 
-import { MODELS, getModel, type ModelCapabilities } from './models.js';
+import { MODELS, fineTuneBase, getModel, type ModelCapabilities } from './models.js';
 
 export interface ModelInfo {
   /** Exact model ID to use in the API call. */
@@ -360,10 +360,9 @@ const NOT_CHAT =
 /**
  * OpenAI lists every model it has, by id alone. Chat Completions serves the
  * GPT and o-series models, but not the Pro, Codex, search and deep research
- * ones (Responses API only) or the old instruct models. A model the user
- * fine-tuned is named after its base: ft:gpt-5.4-mini:org::id.
+ * ones (Responses API only) or the old instruct models.
  */
-const OPENAI_CHAT = /^(?:ft:)?(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
+const OPENAI_CHAT = /^(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
 const OPENAI_NOT_CHAT = /-pro\b|codex|search|deep-research|instruct/i;
 
 /** Gemini models that answer generateContent with something else than text, or only as part of a product. */
@@ -376,11 +375,13 @@ const GEMINI_NOT_CHAT = /omni|lyria|banana|robotics|computer-use|antigravity|dee
 export function isChatModel(model: ModelInfo): boolean {
   const { id, providerId } = model;
   if (getModel(id)?.providerId === providerId) return true;
-  if (NOT_CHAT.test(id)) return false;
+  // The user's own words in a fine-tuned model's name say nothing about it.
+  const name = fineTuneBase(id);
+  if (NOT_CHAT.test(name)) return false;
   const raw = asRecord(model.raw);
   switch (providerId) {
     case 'openai':
-      return OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id);
+      return OPENAI_CHAT.test(name) && !OPENAI_NOT_CHAT.test(name);
     case 'gemini': {
       // Google also lists models it names no method for (genie-4).
       const methods = raw?.supportedGenerationMethods;

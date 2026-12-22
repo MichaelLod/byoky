@@ -64,6 +64,7 @@ export const geminiAdapter: FamilyAdapter = {
   rewriteUrlModel,
 
   parseRequest,
+  acceptedStopSequences,
   serializeRequest,
   parseResponse,
   serializeResponse,
@@ -519,6 +520,11 @@ function parseGeminiContent(
 
 // ─── serializeRequest ────────────────────────────────────────────────────
 
+/** Gemini takes "up to 5" stop sequences (API reference, GenerationConfig). */
+function acceptedStopSequences(_ctx: TranslationContext, stops: string[]): string[] {
+  return stops.slice(0, 5);
+}
+
 function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
   // Gemini 2.5 refuses tools + responseMimeType:'application/json' together.
   if (ir.tools && ir.tools.length > 0 && ir.responseFormat) {
@@ -567,7 +573,8 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
   if (typeof ir.topP === 'number') gc.topP = ir.topP;
   if (typeof ir.topK === 'number') gc.topK = ir.topK;
   if (typeof ir.maxTokens === 'number') gc.maxOutputTokens = capMaxTokens(ir.maxTokens, ctx.dstModel, ctx.dstProviderId);
-  if (ir.stopSequences && ir.stopSequences.length > 0) gc.stopSequences = ir.stopSequences.slice();
+  const stops = acceptedStopSequences(ctx, ir.stopSequences ?? []);
+  if (stops.length > 0) gc.stopSequences = stops;
   if (ir.responseFormat?.type === 'json') {
     gc.responseMimeType = 'application/json';
   } else if (ir.responseFormat?.type === 'json_schema') {

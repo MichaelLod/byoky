@@ -29,6 +29,7 @@ import {
   translateResponse as _translateResponse,
   createStreamTranslator as _createStreamTranslator,
   translateErrorResponse as _translateErrorResponse,
+  stopSequencesToCut,
   rewriteRequestModel as _rewriteRequestModel,
 } from './index.js';
 import { TranslationError } from './types.js';
@@ -108,6 +109,8 @@ interface MobileBridge {
    * generate destination-dialect ids (e.g. anthropic message ids).
    * An empty `srcModel` means the request named none: responses then carry
    * the destination's model, as in the extension.
+   * `body` is the app's request: its stop sequences are cut from the reply
+   * when the destination doesn't take them.
    */
   buildTranslationContext(
     srcProviderId: string,
@@ -116,6 +119,7 @@ interface MobileBridge {
     dstModel: string,
     isStreaming: boolean,
     requestId: string,
+    body?: string,
   ): string;
 
   /**
@@ -307,7 +311,7 @@ const bridge: MobileBridge = {
   sameFamily(srcProviderId, dstProviderId) {
     return _sameFamily(srcProviderId, dstProviderId);
   },
-  buildTranslationContext(srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId) {
+  buildTranslationContext(srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body) {
     const srcFamily = familyOf(srcProviderId);
     const dstFamily = familyOf(dstProviderId);
     if (!srcFamily) throw new Error(`byoky: unknown source family for provider "${srcProviderId}"`);
@@ -321,6 +325,7 @@ const bridge: MobileBridge = {
       isStreaming,
       requestId,
     };
+    ctx.stopSequences = stopSequencesToCut(ctx, body);
     return JSON.stringify(ctx);
   },
   rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl) {

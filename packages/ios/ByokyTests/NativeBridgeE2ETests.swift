@@ -581,6 +581,24 @@ final class NativeBridgeE2ETests: XCTestCase {
         XCTAssertEqual(message?["content"] as? String, "hello")
     }
 
+    /// A stop sequence the destination doesn't take (Anthropic refuses a
+    /// blank one) still ends the reply: core gets the request's body.
+    @MainActor
+    func testAReplyEndsAtAStopSequenceTheDestinationDoesNotTake() async throws {
+        let h = try await BridgeHarness.make(self, provider: "anthropic")
+        let reply = #"{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"first\nsecond"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":4}}"#
+        StubUpstream.script(.init(chunks: [Data(reply.utf8)]))
+
+        let replies = try await h.proxy(body: #"{"model":"gpt-5.5","stop":["\n"],"messages":[{"role":"user","content":"hi"}]}"#)
+
+        XCTAssertEqual(replies.last?.type, "BYOKY_PROXY_RESPONSE_DONE")
+        let sent = try XCTUnwrap(try JSONSerialization.jsonObject(with: StubUpstream.bodies.first ?? Data()) as? [String: Any])
+        XCTAssertNil(sent["stop_sequences"])
+        let translated = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(BridgeHarness.text(of: replies).utf8)) as? [String: Any])
+        let message = ((translated["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])
+        XCTAssertEqual(message?["content"] as? String, "first")
+    }
+
     /// A routed request's error that isn't JSON (a gateway's HTML page) is
     /// passed on as sent.
     @MainActor

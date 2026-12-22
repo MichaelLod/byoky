@@ -50,6 +50,12 @@ export interface FamilyAdapter {
   serializeRequest(ctx: TranslationContext, ir: IRRequest): string;
 
   /**
+   * Those of `stops` that `ctx.dstModel` takes; serializeRequest sends just
+   * these. Byoky ends the reply at the others itself.
+   */
+  acceptedStopSequences(ctx: TranslationContext, stops: string[]): string[];
+
+  /**
    * Fit a parsed chat request in this family's own dialect, written for
    * another model of the family, to `ctx.dstModel`: the per-model request
    * rules serializeRequest follows, applied in place, so every field they

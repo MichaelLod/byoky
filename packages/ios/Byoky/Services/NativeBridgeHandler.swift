@@ -585,7 +585,8 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 srcModel: translation.srcModel,
                 dstModel: translation.dstModel,
                 isStreaming: isStreaming,
-                requestId: requestId
+                requestId: requestId,
+                body: bodyString ?? ""
             )
             let translatedBody = try engine.translateRequest(contextJson: ctxJson, body: bodyString ?? "")
 

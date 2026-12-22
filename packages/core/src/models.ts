@@ -542,36 +542,57 @@ export function getModel(id: string): ModelEntry | undefined {
 }
 
 /**
- * The registry's entry for `id` as a user may have picked it: its own id, or
- * OpenRouter's name for it (`openai/gpt-5.5`, `anthropic/claude-sonnet-5.5`).
- * For showing what a model can do; undefined means Byoky doesn't know.
+ * The model a user's fine-tuned OpenAI model was made from, which is what it
+ * is named after (`ft:gpt-5.4-mini-2026-03-17:org:name:id`); any other id as
+ * it is.
+ */
+export function fineTuneBase(id: string): string {
+  const m = /^ft:([^:]+)/i.exec(id);
+  return m ? m[1].replace(/-\d{4}-\d{2}-\d{2}$/, '') : id;
+}
+
+/** The entry OpenRouter means by `vendor/name`. */
+function openRouterModel(id: string): ModelEntry | undefined {
+  const m = /^(?:anthropic|openai|google|cohere)\/([^/:]+)$/.exec(id);
+  if (!m) return undefined;
+  const name = m[1].startsWith('claude-') ? m[1].replace(/(\d)\.(\d)/, '$1-$2') : m[1];
+  // Claude Haiku 4.5's own id carries a date.
+  return getModel(name) ?? MODELS.find((e) => e.id.replace(/-\d{8}$/, '') === name);
+}
+
+/**
+ * The entry whose limits hold for `model` at `providerId`: the registry's
+ * own, the base of a fine-tuned model, or on OpenRouter the one it names.
+ * Undefined for any other id.
+ */
+export function modelAt(model: string, providerId: string | undefined): ModelEntry | undefined {
+  return getModel(fineTuneBase(model)) ?? (providerId === 'openrouter' ? openRouterModel(model) : undefined);
+}
+
+/**
+ * The registry's entry for `id` as a user may have picked it: its own id,
+ * OpenRouter's name for it (`openai/gpt-5.5`, `anthropic/claude-sonnet-5.5`),
+ * or a model they fine-tuned from it. For showing what a model can do;
+ * undefined means Byoky doesn't know.
  *
  * A model listed without tools is not looked up under OpenRouter's name:
  * that is a limit of OpenAI's Chat Completions, and OpenRouter calls the
  * same models its own way.
  */
 export function findModel(id: string): ModelEntry | undefined {
-  const own = getModel(id);
+  const own = getModel(fineTuneBase(id));
   if (own) return own;
-  const m = /^(?:anthropic|openai|google|cohere)\/([^/:]+)$/.exec(id);
-  if (!m) return undefined;
-  const name = m[1].startsWith('claude-') ? m[1].replace(/(\d)\.(\d)/, '$1-$2') : m[1];
-  // Claude Haiku 4.5's own id carries a date.
-  const entry = getModel(name) ?? MODELS.find((e) => e.id.replace(/-\d{8}$/, '') === name);
+  const entry = openRouterModel(id);
   return entry?.capabilities.tools ? entry : undefined;
 }
 
 /**
  * The most tokens `model` writes in one response, when the registry knows
- * it (OpenRouter's `openai/`-prefixed ids are looked up without the
- * prefix); undefined for any other id, whose limit Byoky can't know.
+ * it (see modelAt); undefined for any other id, whose limit Byoky can't know.
  * `providerId` is the provider the request goes to.
  */
 export function maxOutputFor(model: string, providerId?: string): number | undefined {
-  const entry =
-    getModel(model) ??
-    (providerId === 'openrouter' && model.startsWith('openai/') ? getModel(model.slice('openai/'.length)) : undefined);
-  return entry?.maxOutput;
+  return modelAt(model, providerId)?.maxOutput;
 }
 
 /**
