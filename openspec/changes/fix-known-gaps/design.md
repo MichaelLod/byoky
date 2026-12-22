@@ -30,6 +30,8 @@ The phones' log entries hold `actualProviderId` and `actualModel`, but no key id
 
 **A lost tap needs a second tap.** The nightly UI test failed because the tap on the name field had no effect while the simulator was busy, and focus never came, 13 seconds later either. Waiting longer wouldn't have helped, so the helper taps again, up to three times. All UI test classes share it. Checked by dropping every first tap: 20 fields needed the second one, and all 15 tests passed.
 
+**A long press can arrive as a tap.** The first CI run after that failed elsewhere: the simulator stalled for about 3 seconds, the finger-down and finger-up of a long press reached the app together, and the tap opened the app instead of its menu. The app was right, so the test closes it and presses again. Checked by making the first press a tap. Run the UI tests with `SIM_DEVICE_TYPE=iPhone-SE-3rd-generation` to match CI; the script's default is a larger phone.
+
 ## Risks / Trade-offs
 
 - [The end marker waits for storage] → 1 second limit, plus a test with a storage call that never returns.

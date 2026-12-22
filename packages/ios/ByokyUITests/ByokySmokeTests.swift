@@ -157,6 +157,20 @@ final class ByokyWalletUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Work key"].waitForExistence(timeout: 5))
     }
 
+    /// Long-press an app's tile until its menu shows `item`. When the
+    /// simulator stalls, touch down and up reach the app together, a tap,
+    /// which opens the app: close it and press again.
+    private func longPress(_ tile: XCUIElement, until item: XCUIElement) -> Bool {
+        for _ in 0..<3 {
+            tile.press(forDuration: 1.2)
+            if item.waitForExistence(timeout: 5) { return true }
+            let close = app.buttons["appRuntime.close"]
+            if close.exists { close.tap() }
+            guard close.waitForNonExistence(timeout: 5) else { return false }
+        }
+        return false
+    }
+
     /// A disabled app says it's disabled and offers to enable it.
     func testTappingADisabledAppOffersToEnableIt() {
         addApp("disabled-app.invalid", name: "Sleepy")
@@ -166,9 +180,8 @@ final class ByokyWalletUITests: XCTestCase {
 
         let tile = app.buttons["Sleepy"]
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
-        tile.press(forDuration: 1.2)
         let disable = app.buttons["Disable"]
-        XCTAssertTrue(disable.waitForExistence(timeout: 5))
+        XCTAssertTrue(longPress(tile, until: disable), "a long press showed no menu")
         disable.tap()
 
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
