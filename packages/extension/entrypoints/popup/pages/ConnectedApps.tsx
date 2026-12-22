@@ -11,7 +11,7 @@ import {
   detectAppCapabilities,
   capabilityGaps,
   capabilityLabel,
-  getModel,
+  findModel,
   modelsForProvider,
   autoRouteModelFor,
 } from '@byoky/core';
@@ -114,7 +114,7 @@ export function ConnectedApps() {
     // confirm to proceed or cancel.
     const targetGroup = groups.find((g) => g.id === targetGroupId);
     if (targetGroup && targetGroup.model) {
-      const model = getModel(targetGroup.model);
+      const model = findModel(targetGroup.model);
       const appEntries = requestLog.filter((e) => e.appOrigin === origin);
       const gaps = capabilityGaps(detectAppCapabilities(appEntries), model);
       if (gaps.length > 0) {
@@ -730,7 +730,7 @@ function GroupForm({
   // capability summary for the footer beneath the field. A model that isn't
   // in the registry can still be used; its abilities are not known.
   const typedModel = model.trim();
-  const selectedModel = typedModel ? getModel(typedModel) : undefined;
+  const selectedModel = typedModel ? findModel(typedModel) : undefined;
   const modelInfo = selectedModel ? buildModelInfo(selectedModel) : undefined;
   // Without a model, apps routed here from another family get the provider's
   // routing default (F099); providers without one (most OpenAI-compatible
@@ -852,7 +852,7 @@ const UNKNOWN_MODEL_HINT =
  * mobile group editor's `updateModelInfo` so the extension and mobile show
  * the same footer when a registry-known model is selected.
  */
-function buildModelInfo(m: ReturnType<typeof getModel> & {}): string {
+function buildModelInfo(m: ReturnType<typeof findModel> & {}): string {
   const bits: string[] = [];
   if (m.capabilities.tools) bits.push('tools');
   if (m.capabilities.vision) bits.push('vision');

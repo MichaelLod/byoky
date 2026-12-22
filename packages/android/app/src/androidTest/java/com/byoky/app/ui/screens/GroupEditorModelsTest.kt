@@ -3,6 +3,7 @@ package com.byoky.app.ui.screens
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -109,6 +110,19 @@ class GroupEditorModelsTest {
         val asked = server.requests.size
         assertNull(ask(models, provider = "openai"))
         assertEquals(asked, server.requests.size)
+    }
+
+    /** A known model is never called unknown, not even while the engine is still being asked. */
+    @Test
+    fun knowsAModelWithASpaceAfterIt() {
+        val group = wallet.createGroup("Claude", "anthropic", model = "claude-sonnet-5-5")
+        compose.setContent {
+            ByokyTheme { GroupEditorDialog(wallet, group, onDismiss = {}, keyModels = KeyModels()) }
+        }
+        compose.onAllNodes(hasText("Byoky doesn’t know", substring = true)).assertCountEquals(0)
+        compose.onNode(hasSetTextAction() and hasContentDescription("Model (optional)")).performScrollTo().performTextInput(" ")
+        compose.waitUntilAtLeastOneExists(hasText("Claude Sonnet 5.5: 1000K ctx", substring = true), 10_000)
+        compose.onAllNodes(hasText("Byoky doesn’t know", substring = true)).assertCountEquals(0)
     }
 
     @Test

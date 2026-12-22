@@ -394,8 +394,8 @@ describe('cohereAdapter stream parsing', () => {
 
 describe('cohereAdapter.serializeRequest — parameter ranges', () => {
   const base: IRRequest = { system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }] }] };
-  const serialize = (extra: Partial<IRRequest>) =>
-    JSON.parse(cohereAdapter.serializeRequest(ctx(), { ...base, ...extra })) as Record<string, unknown>;
+  const serialize = (extra: Partial<IRRequest>, dstModel = 'command-a-03-2025') =>
+    JSON.parse(cohereAdapter.serializeRequest(ctx({ dstModel }), { ...base, ...extra })) as Record<string, unknown>;
 
   it('clamps p into 0.01–0.99', () => {
     expect(serialize({ topP: 1 }).p).toBe(0.99);
@@ -409,11 +409,160 @@ describe('cohereAdapter.serializeRequest — parameter ranges', () => {
   });
 
   it('sends thinking only with a budget above 0', () => {
-    expect(serialize({ thinking: { enabled: true, budgetTokens: 0 } })).not.toHaveProperty('thinking');
-    expect(serialize({ thinking: { enabled: true } })).not.toHaveProperty('thinking');
-    expect(serialize({ thinking: { enabled: true, budgetTokens: 2048 } }).thinking).toEqual({
+    const model = 'command-a-reasoning-08-2025';
+    expect(serialize({ thinking: { enabled: true, budgetTokens: 0 } }, model)).not.toHaveProperty('thinking');
+    expect(serialize({ thinking: { enabled: true } }, model)).not.toHaveProperty('thinking');
+    expect(serialize({ thinking: { enabled: true, budgetTokens: 2048 } }, model).thinking).toEqual({
       type: 'enabled',
       token_budget: 2048,
+    });
+  });
+});
+
+// What api.cohere.com refuses, by kind of model (every 400 seen live on
+// 2026-12-22 with Command A, Command A Reasoning and Command A Plus).
+describe('cohereAdapter — reasoning and non-reasoning models', () => {
+  const REASONING = ['command-a-plus-05-2026', 'command-a-reasoning-08-2025', 'command-a-plus-09-2027'];
+  const PLAIN = ['command-a-03-2025', 'command-r-08-2024', 'command-a-translate-08-2025'];
+  const tool = (name: string) => ({ name, parameters: { type: 'object', properties: {} } });
+  const user = { role: 'user' as const, content: [{ type: 'text' as const, text: 'Weather in Vienna?' }] };
+  const call = { type: 'tool_use' as const, id: 't1', name: 'get_weather', input: { city: 'Vienna' } };
+  const result = { role: 'user' as const, content: [{ type: 'tool_result' as const, toolUseId: 't1', content: { kind: 'text' as const, text: '12 degrees' } }] };
+  type Wire = {
+    messages: Array<{ role: string; content?: unknown; tool_plan?: string; tool_calls?: unknown[] }>;
+    tools?: unknown[]; tool_choice?: string; thinking?: unknown; max_tokens?: number;
+  };
+  const send = (dstModel: string, ir: Partial<IRRequest>) =>
+    JSON.parse(cohereAdapter.serializeRequest(ctx({ dstModel, dstProviderId: 'cohere' }), { system: [], messages: [user], maxTokens: 500, ...ir })) as Wire;
+
+  // "messages with non-empty 'tool_calls' cannot contain content items of type 'text'"
+  it('sends what the assistant said before a tool call as a message of its own', () => {
+    const said = { type: 'text' as const, text: 'I look it up.' };
+    const calling = { role: 'assistant', tool_calls: [expect.objectContaining({ id: 't1' })] };
+    const between = (model: string, content: IRRequest['messages'][number]['content']) =>
+      send(model, { messages: [user, { role: 'assistant', content }, result] }).messages.slice(1, -1);
+    for (const model of [...PLAIN, ...REASONING]) {
+      expect(between(model, [said, call]), model).toEqual([{ role: 'assistant', content: [said] }, calling]);
+      expect(between(model, [call]), model).toEqual([calling]);
+    }
+
+    // A Cohere app's own plan. Command A Plus: "`tool plan` cannot be used with this model."
+    const plan = { type: 'thinking' as const, text: 'I look it up.', toolPlanning: true };
+    for (const model of PLAIN) expect(between(model, [plan, call]), model).toEqual([{ ...calling, tool_plan: 'I look it up.' }]);
+    for (const model of REASONING) expect(between(model, [plan, call]), model).toEqual([{ role: 'assistant', content: [said] }, calling]);
+  });
+
+  // "thinking content is not allowed in chat history for non-reasoning models"
+  it('sends earlier thinking only to a model that reasons', () => {
+    const thinking = { type: 'thinking' as const, text: 'Hm.' };
+    const text = { type: 'text' as const, text: 'Rain.' };
+    const sent = (model: string, content: IRRequest['messages'][number]['content']) =>
+      send(model, { messages: [user, { role: 'assistant', content }, user] }).messages.slice(1, -1);
+    const calling = { role: 'assistant', tool_calls: [expect.objectContaining({ id: 't1' })] };
+    const wire = { type: 'thinking', thinking: 'Hm.' };
+
+    expect(sent('command-a-03-2025', [thinking, text])).toEqual([{ role: 'assistant', content: [text] }]);
+    expect(sent('command-a-03-2025', [thinking, text, call])).toEqual([{ role: 'assistant', content: [text] }, calling]);
+    expect(sent('command-a-03-2025', [thinking, call])).toEqual([calling]);
+    expect(sent('command-a-plus-05-2026', [thinking, text])).toEqual([{ role: 'assistant', content: [wire, text] }]);
+    expect(sent('command-a-plus-05-2026', [thinking, text, call])).toEqual([{ role: 'assistant', content: [wire, text] }, calling]);
+    expect(sent('command-a-plus-05-2026', [thinking, call])).toEqual([{ ...calling, content: [wire] }]);
+  });
+
+  // "must have non-empty content or tool calls"
+  it('leaves out an assistant message with nothing left in it', () => {
+    const messages = [user, { role: 'assistant' as const, content: [{ type: 'thinking' as const, text: 'Hm.' }] }, user];
+    expect(send('command-a-03-2025', { messages }).messages.map((m) => m.role)).toEqual(['user', 'user']);
+    expect(send('command-a-03-2025', { messages: [user, { role: 'assistant', content: [{ type: 'text', text: '' }] }, user] }).messages).toHaveLength(2);
+  });
+
+  // "`thinking` parameter is not supported with the specified model."
+  it('asks only a model that reasons for thinking', () => {
+    const thinking = { enabled: true, budgetTokens: 200 };
+    for (const model of PLAIN) expect(send(model, { thinking }), model).not.toHaveProperty('thinking');
+    for (const model of REASONING) expect(send(model, { thinking }).thinking, model).toEqual({ type: 'enabled', token_budget: 200 });
+  });
+
+  // "tool_choice is not supported for this model"
+  it('asks for a forced tool in words where tool_choice is refused', () => {
+    const tools = [tool('get_weather'), tool('save_note')];
+    for (const model of REASONING) {
+      const any = send(model, { tools, toolChoice: { type: 'any' }, system: [{ text: 'Be brief.' }] });
+      expect(any, model).not.toHaveProperty('tool_choice');
+      expect(any.tools).toHaveLength(2);
+      expect(any.messages[0]).toEqual({ role: 'system', content: expect.stringMatching(/^Be brief\.\n\nYou must call one of the provided tools/) });
+      // Named among several: refused elsewhere for want of a way to say it.
+      const named = send(model, { tools, toolChoice: { type: 'tool', name: 'save_note' } });
+      expect(named.messages[0].content).toContain('You must call the save_note tool');
+      // No tool may be called: none is offered.
+      const none = send(model, { tools, toolChoice: { type: 'none' } });
+      expect(none).not.toHaveProperty('tools');
+      expect(none).not.toHaveProperty('tool_choice');
+      expect(send(model, { toolChoice: { type: 'any' } }).messages).toHaveLength(1);
+    }
+    expect(send('command-a-03-2025', { tools, toolChoice: { type: 'any' } }).tool_choice).toBe('REQUIRED');
+  });
+
+  it('streams a reasoning model\'s thoughts as thinking, not as text', () => {
+    const parser = cohereAdapter.createStreamParser();
+    const frame = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`;
+    const events = parser.process([
+      frame({ type: 'message-start', id: 'm', delta: { message: { role: 'assistant' } } }),
+      frame({ type: 'content-start', index: 0, delta: { message: { content: { type: 'thinking', thinking: '' } } } }),
+      frame({ type: 'content-delta', index: 0, delta: { message: { content: { thinking: 'Hm.' } } } }),
+      frame({ type: 'content-end', index: 0 }),
+      frame({ type: 'content-start', index: 1, delta: { message: { content: { type: 'text', text: '' } } } }),
+      frame({ type: 'content-delta', index: 1, delta: { message: { content: { text: 'Rain.' } } } }),
+      frame({ type: 'content-end', index: 1 }),
+    ].join(''));
+    expect(events.slice(1)).toEqual([
+      { type: 'content_block_start', index: 0, block: { type: 'thinking' } },
+      { type: 'thinking_delta', index: 0, text: 'Hm.' },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_start', index: 1, block: { type: 'text' } },
+      { type: 'text_delta', index: 1, text: 'Rain.' },
+      { type: 'content_block_stop', index: 1 },
+    ]);
+  });
+});
+
+describe('cohereAdapter.shapeRequestForModel — a Cohere app pinned to another Cohere model', () => {
+  const shape = (dstModel: string, body: Record<string, unknown>) => {
+    cohereAdapter.shapeRequestForModel!(body, { dstModel, dstProviderId: 'cohere' });
+    return body;
+  };
+  const user = { role: 'user', content: 'Weather?' };
+  const calls = [{ id: 't1', type: 'function', function: { name: 'f', arguments: '{}' } }];
+
+  it('fits a request to a model that reasons', () => {
+    expect(shape('command-a-plus-05-2026', {
+      model: 'command-a-plus-05-2026', max_tokens: 9_999_999, thinking: { type: 'disabled' }, tools: [{ type: 'function' }], tool_choice: 'REQUIRED',
+      messages: [user, { role: 'assistant', tool_plan: 'I look.', tool_calls: calls }],
+    })).toEqual({
+      model: 'command-a-plus-05-2026', max_tokens: 64_000, tools: [{ type: 'function' }],
+      messages: [
+        { role: 'system', content: expect.stringContaining('You must call one of the provided tools') },
+        user,
+        { role: 'assistant', content: [{ type: 'text', text: 'I look.' }] },
+        { role: 'assistant', tool_calls: calls },
+      ],
+    });
+    expect(shape('command-a-plus-05-2026', { tools: [{}], tool_choice: 'NONE', messages: [user] })).toEqual({ messages: [user] });
+    // Command A Reasoning can turn it off.
+    expect(shape('command-a-reasoning-08-2025', { thinking: { type: 'disabled' }, messages: [user] })).toHaveProperty('thinking');
+  });
+
+  it('fits a request to one that does not', () => {
+    expect(shape('command-a-03-2025', {
+      thinking: { type: 'enabled', token_budget: 100 }, tool_choice: 'REQUIRED', tools: [{}],
+      messages: [
+        user, { role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm.' }, { type: 'text', text: 'Rain.' }] },
+        user, { role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm.' }], tool_calls: calls },
+        user, { role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm.' }] },
+      ],
+    })).toEqual({
+      tool_choice: 'REQUIRED', tools: [{}],
+      messages: [user, { role: 'assistant', content: [{ type: 'text', text: 'Rain.' }] }, user, { role: 'assistant', content: [], tool_calls: calls }, user],
     });
   });
 });

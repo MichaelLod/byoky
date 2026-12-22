@@ -841,9 +841,33 @@ ${systemText}
       maxOutput: 8e3,
       capabilities: {
         ...FRONTIER,
-        // Command A does not accept image inputs at the chat API surface.
-        vision: false
+        // Command A does not accept image inputs at the chat API surface, and
+        // refuses the `thinking` parameter (400, live 2026-12-22).
+        vision: false,
+        reasoning: false
       }
+    },
+    // The two that reason (docs.cohere.com/docs/models and live calls
+    // 2026-12-22). Both refuse tool_choice; the Cohere adapter's cohereReasons
+    // has the rest. Not the default: with a small max_tokens they can end
+    // before the answer, as Claude Sonnet 5.6 does.
+    {
+      id: "command-a-plus-05-2026",
+      providerId: "cohere",
+      family: "cohere",
+      displayName: "Command A Plus",
+      contextWindow: 128e3,
+      maxOutput: 64e3,
+      capabilities: { ...FRONTIER, toolChoice: false }
+    },
+    {
+      id: "command-a-reasoning-08-2025",
+      providerId: "cohere",
+      family: "cohere",
+      displayName: "Command A Reasoning",
+      contextWindow: 256e3,
+      maxOutput: 32768,
+      capabilities: { ...FRONTIER, toolChoice: false, vision: false }
     }
   ];
   var DEFAULT_MODELS = {
@@ -854,6 +878,15 @@ ${systemText}
   };
   function getModel(id) {
     return MODELS.find((m) => m.id === id);
+  }
+  function findModel(id) {
+    const own2 = getModel(id);
+    if (own2) return own2;
+    const m = /^(?:anthropic|openai|google|cohere)\/([^/:]+)$/.exec(id);
+    if (!m) return void 0;
+    const name = m[1].startsWith("claude-") ? m[1].replace(/(\d)\.(\d)/, "$1-$2") : m[1];
+    const entry = getModel(name) ?? MODELS.find((e) => e.id.replace(/-\d{8}$/, "") === name);
+    return entry?.capabilities.tools ? entry : void 0;
   }
   function maxOutputFor(model, providerId) {
     const entry = getModel(model) ?? (providerId === "openrouter" && model.startsWith("openai/") ? getModel(model.slice("openai/".length)) : void 0);
@@ -982,6 +1015,11 @@ ${systemText}
       code: status,
       status: GEMINI_HTTP_STATUS[status] ?? (status < 500 ? "INVALID_ARGUMENT" : "INTERNAL")
     };
+  }
+
+  // src/translate/adapters/forced-tool.ts
+  function forcedToolInstruction(choice) {
+    return choice.type === "tool" ? `You must call the ${choice.name} tool in this response. Start your response with that tool call.` : "You must call one of the provided tools in this response. Start your response with a tool call.";
   }
 
   // src/translate/adapters/anthropic.ts
@@ -1557,9 +1595,6 @@ ${note}` : note;
 ${text}`;
     else if (Array.isArray(system) && system.length > 0) body.system = [...system, { type: "text", text }];
     else body.system = text;
-  }
-  function forcedToolInstruction(choice) {
-    return choice.type === "tool" ? `You must call the ${choice.name} tool in this response. Start your response with that tool call.` : "You must call one of the provided tools in this response. Start your response with a tool call.";
   }
   function anthropicThinking(rule, requestedBudget, maxTokens) {
     const useBudget = rule === "budget" || rule === "either" && typeof requestedBudget === "number";
@@ -3989,6 +4024,7 @@ data: [DONE]
     },
     parseRequest: parseRequest4,
     serializeRequest: serializeRequest4,
+    shapeRequestForModel: shapeRequestForModel3,
     parseResponse: parseResponse4,
     serializeResponse: serializeResponse4,
     createStreamParser: createStreamParser4,
@@ -4188,10 +4224,17 @@ data: [DONE]
       );
     }
     const messages = [];
-    if (ir.system.length > 0) {
-      const text = ir.system.map((p) => p.text).join("\n\n");
-      if (text) messages.push({ role: "system", content: text });
+    const reasons = cohereReasons(ctx.dstModel);
+    const systemParts = ir.system.map((p) => p.text);
+    let tools = ir.tools;
+    let toolChoice = ir.toolChoice;
+    if (reasons && toolChoice) {
+      if (toolChoice.type === "none") tools = void 0;
+      else if (toolChoice.type !== "auto" && tools && tools.length > 0) systemParts.push(forcedToolInstruction(toolChoice));
+      toolChoice = void 0;
     }
+    const systemText = systemParts.join("\n\n");
+    if (systemText) messages.push({ role: "system", content: systemText });
     const acceptsImages = cohereAcceptsImages(ctx.dstModel);
     for (const msg of ir.messages) {
       for (const wire of serializeMessageToCohere(msg, ctx.dstModel, acceptsImages)) {
@@ -4213,8 +4256,8 @@ data: [DONE]
     } else if (ir.responseFormat?.type === "json_schema") {
       out.response_format = { type: "json_object", json_schema: ir.responseFormat.schema };
     }
-    if (ir.tools && ir.tools.length > 0) {
-      out.tools = ir.tools.map((t) => ({
+    if (tools && tools.length > 0) {
+      out.tools = tools.map((t) => ({
         type: "function",
         function: {
           name: t.name,
@@ -4223,13 +4266,13 @@ data: [DONE]
         }
       }));
     }
-    if (ir.toolChoice) {
-      switch (ir.toolChoice.type) {
+    if (toolChoice) {
+      switch (toolChoice.type) {
         case "any":
           out.tool_choice = "REQUIRED";
           break;
         case "tool":
-          if (ir.tools?.length === 1 && ir.tools[0].name === ir.toolChoice.name) {
+          if (tools?.length === 1 && tools[0].name === toolChoice.name) {
             out.tool_choice = "REQUIRED";
             break;
           }
@@ -4242,7 +4285,7 @@ data: [DONE]
           break;
       }
     }
-    let budget = ir.thinking?.enabled ? ir.thinking.budgetTokens : void 0;
+    let budget = reasons && ir.thinking?.enabled ? ir.thinking.budgetTokens : void 0;
     if (typeof budget === "number" && typeof out.max_tokens === "number" && budget >= out.max_tokens) {
       budget = out.max_tokens - 1;
     }
@@ -4253,10 +4296,10 @@ data: [DONE]
   }
   function serializeMessageToCohere(msg, model, acceptsImages) {
     if (msg.role === "user") return serializeUserMessageToCohere(msg, model, acceptsImages);
-    return serializeAssistantMessageToCohere(msg);
+    return serializeAssistantMessageToCohere(msg, cohereReasons(model));
   }
   function cohereAcceptsImages(model) {
-    return getModel(model)?.capabilities.vision ?? /vision/i.test(model);
+    return getModel(model)?.capabilities.vision ?? /vision|^command-a-plus/i.test(model);
   }
   function serializeUserMessageToCohere(msg, model, acceptsImages) {
     const out = [];
@@ -4316,18 +4359,21 @@ data: [DONE]
     }
     return out;
   }
-  function serializeAssistantMessageToCohere(msg) {
-    const contentParts = [];
+  function serializeAssistantMessageToCohere(msg, reasons) {
+    const content = [];
     const toolCalls = [];
-    let toolPlan;
+    let toolPlan = "";
     for (const block of msg.content) {
       if (block.type === "text") {
-        contentParts.push({ type: "text", text: block.text });
+        if (block.text) content.push({ type: "text", text: block.text });
       } else if (block.type === "thinking") {
-        if (block.toolPlanning) {
-          toolPlan = (toolPlan ?? "") + block.text;
+        if (!block.text) continue;
+        if (!block.toolPlanning) {
+          if (reasons) content.push({ type: "thinking", thinking: block.text });
+        } else if (reasons) {
+          content.push({ type: "text", text: block.text });
         } else {
-          contentParts.push({ type: "thinking", thinking: block.text });
+          toolPlan += block.text;
         }
       } else if (block.type === "tool_use") {
         toolCalls.push({
@@ -4337,13 +4383,61 @@ data: [DONE]
         });
       }
     }
-    const msgOut = {
-      role: "assistant",
-      content: contentParts
-    };
-    if (toolPlan) msgOut.tool_plan = toolPlan;
-    if (toolCalls.length > 0) msgOut.tool_calls = toolCalls;
-    return [msgOut];
+    const said = content.some((part) => part.type === "text");
+    const out = [];
+    if (content.length > 0 && (said || toolCalls.length === 0)) out.push({ role: "assistant", content });
+    if (toolCalls.length > 0) {
+      out.push({
+        role: "assistant",
+        ...!said && content.length > 0 ? { content } : {},
+        ...toolPlan ? { tool_plan: toolPlan } : {},
+        tool_calls: toolCalls
+      });
+    }
+    return out;
+  }
+  function cohereReasons(model) {
+    return getModel(model)?.capabilities.reasoning ?? /^command-a-(?:reasoning|plus)(?![a-z])/i.test(model);
+  }
+  function isRecord2(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function shapeRequestForModel3(body, ctx) {
+    const reasons = cohereReasons(ctx.dstModel);
+    if (typeof body.max_tokens === "number") body.max_tokens = capMaxTokens(body.max_tokens, ctx.dstModel, ctx.dstProviderId);
+    if (Array.isArray(body.messages)) {
+      body.messages = body.messages.flatMap((m) => {
+        if (!isRecord2(m) || m.role !== "assistant") return [m];
+        const out = { ...m };
+        const hasCalls = Array.isArray(out.tool_calls) && out.tool_calls.length > 0;
+        if (reasons && typeof out.tool_plan === "string") {
+          const plan = out.tool_plan;
+          delete out.tool_plan;
+          return plan ? [{ role: "assistant", content: [{ type: "text", text: plan }] }, out] : [out];
+        } else if (!reasons && Array.isArray(out.content)) {
+          const content = out.content.filter((part) => !(isRecord2(part) && part.type === "thinking"));
+          if (content.length === 0 && out.content.length > 0 && !hasCalls) return [];
+          out.content = content;
+        }
+        return [out];
+      });
+    }
+    if (!reasons) {
+      delete body.thinking;
+      return;
+    }
+    if (body.tool_choice === "NONE") delete body.tools;
+    else if (body.tool_choice === "REQUIRED" && Array.isArray(body.tools) && body.tools.length > 0 && Array.isArray(body.messages)) {
+      body.messages = [{ role: "system", content: forcedToolInstruction({ type: "any" }) }, ...body.messages];
+    }
+    delete body.tool_choice;
+    if (isRecord2(body.thinking)) {
+      const { type, token_budget: budget } = body.thinking;
+      if (type === "disabled" && /^command-a-plus/i.test(ctx.dstModel)) delete body.thinking;
+      else if (typeof budget === "number" && typeof body.max_tokens === "number" && budget >= body.max_tokens) {
+        body.thinking = { ...body.thinking, token_budget: Math.max(1, body.max_tokens - 1) };
+      }
+    }
   }
   function irImageSourceToUrl(source) {
     if (source.kind === "base64") {
@@ -4574,7 +4668,7 @@ data: [DONE]
         events.push({
           type: "content_block_start",
           index: blockIdx,
-          block: { type: "text" }
+          block: { type: data.delta?.message?.content?.type === "thinking" ? "thinking" : "text" }
         });
         return;
       }
@@ -4582,9 +4676,11 @@ data: [DONE]
         if (typeof data.index !== "number") return;
         const blockIdx = state.textBlocks.get(data.index);
         if (blockIdx == null) return;
-        const text = data.delta?.message?.content?.text;
+        const { text, thinking } = data.delta?.message?.content ?? {};
         if (typeof text === "string" && text.length > 0) {
           events.push({ type: "text_delta", index: blockIdx, text });
+        } else if (typeof thinking === "string" && thinking.length > 0) {
+          events.push({ type: "thinking_delta", index: blockIdx, text: thinking });
         }
         return;
       }
@@ -5312,11 +5408,15 @@ data: [DONE]
     if (providerId === "azure_openai") return null;
     const endpoint = getListModelsEndpoint(providerId);
     if (!endpoint) return null;
-    const page = providerId === "anthropic" ? "?limit=1000" : providerId === "gemini" ? "?pageSize=1000" : "";
-    return { path: endpoint.path + page, headers: endpoint.headers ?? {} };
+    return { path: endpoint.path + (ONE_PAGE[providerId] ?? ""), headers: endpoint.headers ?? {} };
   }
+  var ONE_PAGE = {
+    anthropic: "?limit=1000",
+    cohere: "?page_size=1000",
+    gemini: "?pageSize=1000"
+  };
   var NOT_CHAT = /embed|rerank|moderation|whisper|transcri|(?:^|[-_/])tts|speech|audio|realtime|(?:^|[-_/])(?:image|video|guard|ocr)|safeguard|-image|-guard|-ocr|diffusion|flux|sora|dall-e/i;
-  var OPENAI_CHAT = /^(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
+  var OPENAI_CHAT = /^(?:ft:)?(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
   var OPENAI_NOT_CHAT = /-pro\b|codex|search|deep-research|instruct/i;
   var GEMINI_NOT_CHAT = /omni|lyria|banana|robotics|computer-use|antigravity|deep-research|live/i;
   function isChatModel(model) {
@@ -5448,7 +5548,7 @@ data: [DONE]
       return JSON.stringify(list);
     },
     describeModel(modelId) {
-      const m = getModel(modelId);
+      const m = findModel(modelId);
       if (!m) return null;
       return JSON.stringify({
         id: m.id,

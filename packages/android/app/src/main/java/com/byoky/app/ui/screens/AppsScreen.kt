@@ -865,12 +865,19 @@ internal fun GroupEditorDialog(
         keyModels.list(providerId, pinnedCredentialId, wallet, engine)?.let { suggestedModels = it }
     }
     var modelInfo by remember { mutableStateOf<String?>(null) }
+    // Set once the engine has said so, not while it is still being asked.
+    var modelUnknown by remember { mutableStateOf(false) }
     LaunchedEffect(model, engine.isSupported) {
         modelInfo = null
-        if (!engine.isSupported || model.isEmpty()) return@LaunchedEffect
+        modelUnknown = false
+        // Saving trims it too.
+        val typed = model.trim()
+        if (!engine.isSupported || typed.isEmpty()) return@LaunchedEffect
+        val described = withContext(Dispatchers.IO) { engine.describeModel(typed) }
+        modelUnknown = described == null
         modelInfo = withContext(Dispatchers.IO) {
             try {
-                val raw = engine.describeModel(model) ?: return@withContext null
+                val raw = described ?: return@withContext null
                 val parsed = org.json.JSONObject(raw)
                 val caps = parsed.getJSONObject("capabilities")
                 val bits = buildList {
@@ -879,7 +886,7 @@ internal fun GroupEditorDialog(
                     if (caps.optBoolean("structuredOutput")) add("JSON schema")
                     if (caps.optBoolean("reasoning")) add("reasoning")
                 }
-                val display = parsed.optString("displayName", model)
+                val display = parsed.optString("displayName", typed)
                 val ctx = parsed.optInt("contextWindow", 0)
                 val ctxK = if (ctx >= 1000) "${ctx / 1000}K" else "$ctx"
                 "$display: $ctxK ctx · ${bits.joinToString(" · ")}"
@@ -1025,13 +1032,13 @@ internal fun GroupEditorDialog(
                     RoutingUnsupportedNotice()
                 } else if (info != null) {
                     Text(info, color = Dim, style = MonoStyle.copy(fontSize = 11.sp))
-                } else if (model.isNotBlank()) {
+                } else if (modelUnknown) {
                     Text(
                         "Byoky doesn’t know this model yet, so it can’t tell whether it supports tools or images. You can use it anyway.",
                         color = Dim,
                         fontSize = 11.sp,
                     )
-                } else {
+                } else if (model.isBlank()) {
                     Text(
                         "Leave empty to pass through. Cross-family routing then uses the provider's default model (Anthropic, OpenAI, Gemini, Cohere, OpenRouter); other providers need one set here.",
                         color = Dim,

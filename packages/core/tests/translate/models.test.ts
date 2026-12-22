@@ -3,6 +3,7 @@ import {
   MODELS,
   DEFAULT_MODELS,
   PRICES_CHECKED,
+  findModel,
   getModel,
   priceFor,
   maxOutputFor,
@@ -19,6 +20,7 @@ import {
 import type { RequestLogEntry } from '../../src/types.js';
 import type { IRRequest } from '../../src/translate/ir.js';
 import { anthropicAdapter } from '../../src/translate/adapters/anthropic.js';
+import { autoRouteModelFor } from '../../src/routing.js';
 import { openaiAdapter } from '../../src/translate/adapters/openai.js';
 
 describe('MODELS', () => {
@@ -247,8 +249,28 @@ describe('priceFor', () => {
         if (p.from) expect(p.from, m.id).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       }
     }
-    expect(MODELS.filter((m) => !m.prices).map((m) => m.id)).toEqual(['command-a-03-2025']);
+    expect([...new Set(MODELS.filter((m) => !m.prices).map((m) => m.providerId))]).toEqual(['cohere']);
     for (const date of Object.values(PRICES_CHECKED)) expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+});
+
+describe('findModel', () => {
+  it('knows a model by OpenRouter\'s name too', () => {
+    expect(findModel('claude-sonnet-5-5')?.id).toBe('claude-sonnet-5-5');
+    expect(findModel('openai/gpt-5.5')?.id).toBe('gpt-5.5');
+    expect(findModel('anthropic/claude-sonnet-5.5')?.id).toBe('claude-sonnet-5-5');
+    expect(findModel('anthropic/claude-haiku-4.5')?.id).toBe('claude-haiku-4-5-20251001');
+    expect(findModel('google/gemini-3.6-flash')?.id).toBe('gemini-3.6-flash');
+    expect(findModel(autoRouteModelFor('openrouter')!)).toBeDefined();
+  });
+
+  it('doesn\'t claim to know what it can\'t', () => {
+    expect(findModel('mistralai/mistral-large')).toBeUndefined();
+    expect(findModel('openai/gpt-9-nova')).toBeUndefined();
+    expect(findModel('openai/gpt-5.5:batch')).toBeUndefined();
+    // No tools on OpenAI's Chat Completions; OpenRouter calls it another way.
+    expect(findModel('gpt-6.3-astra')?.capabilities.tools).toBe(false);
+    expect(findModel('openai/gpt-6.3-astra')).toBeUndefined();
   });
 });
 

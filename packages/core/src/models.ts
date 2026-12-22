@@ -445,9 +445,33 @@ export const MODELS: ModelEntry[] = [
     maxOutput: 8_000,
     capabilities: {
       ...FRONTIER,
-      // Command A does not accept image inputs at the chat API surface.
+      // Command A does not accept image inputs at the chat API surface, and
+      // refuses the `thinking` parameter (400, live 2026-12-22).
       vision: false,
+      reasoning: false,
     },
+  },
+  // The two that reason (docs.cohere.com/docs/models and live calls
+  // 2026-12-22). Both refuse tool_choice; the Cohere adapter's cohereReasons
+  // has the rest. Not the default: with a small max_tokens they can end
+  // before the answer, as Claude Sonnet 5.6 does.
+  {
+    id: 'command-a-plus-05-2026',
+    providerId: 'cohere',
+    family: 'cohere',
+    displayName: 'Command A Plus',
+    contextWindow: 128_000,
+    maxOutput: 64_000,
+    capabilities: { ...FRONTIER, toolChoice: false },
+  },
+  {
+    id: 'command-a-reasoning-08-2025',
+    providerId: 'cohere',
+    family: 'cohere',
+    displayName: 'Command A Reasoning',
+    contextWindow: 256_000,
+    maxOutput: 32_768,
+    capabilities: { ...FRONTIER, toolChoice: false, vision: false },
   },
 ];
 
@@ -483,7 +507,7 @@ export const DEFAULT_MODELS: Record<ModelFamily, string> = {
  *  - developers.openai.com/api/docs/pricing (Standard tier)
  *  - ai.google.dev/gemini-api/docs/pricing (paid Standard tier; storage of
  *    cached tokens is billed by the hour and not listed here)
- *  - cohere.com/pricing (names no price for Command A)
+ *  - cohere.com/pricing (names no price for these models)
  */
 export const PRICES_CHECKED: Record<ModelFamily, string> = {
   anthropic: '2026-12-22',
@@ -515,6 +539,26 @@ export function priceFor(model: string, at: Date, promptTokens = 0): ModelPrice 
  */
 export function getModel(id: string): ModelEntry | undefined {
   return MODELS.find((m) => m.id === id);
+}
+
+/**
+ * The registry's entry for `id` as a user may have picked it: its own id, or
+ * OpenRouter's name for it (`openai/gpt-5.5`, `anthropic/claude-sonnet-5.5`).
+ * For showing what a model can do; undefined means Byoky doesn't know.
+ *
+ * A model listed without tools is not looked up under OpenRouter's name:
+ * that is a limit of OpenAI's Chat Completions, and OpenRouter calls the
+ * same models its own way.
+ */
+export function findModel(id: string): ModelEntry | undefined {
+  const own = getModel(id);
+  if (own) return own;
+  const m = /^(?:anthropic|openai|google|cohere)\/([^/:]+)$/.exec(id);
+  if (!m) return undefined;
+  const name = m[1].startsWith('claude-') ? m[1].replace(/(\d)\.(\d)/, '$1-$2') : m[1];
+  // Claude Haiku 4.5's own id carries a date.
+  const entry = getModel(name) ?? MODELS.find((e) => e.id.replace(/-\d{8}$/, '') === name);
+  return entry?.capabilities.tools ? entry : undefined;
 }
 
 /**

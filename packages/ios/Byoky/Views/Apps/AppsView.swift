@@ -840,7 +840,9 @@ struct GroupEditorSheet: View {
     /// Look up the chosen model in the registry and produce a one-line
     /// capability summary for the footer. Empty when the model isn't in
     /// the registry — that's fine, the user can still type custom names.
-    private func updateModelInfo(for modelId: String) {
+    private func updateModelInfo(for typed: String) {
+        // Saving trims it too.
+        let modelId = typed.trimmingCharacters(in: .whitespaces)
         guard let json = TranslationEngine.shared.describeModel(modelId),
               let data = json.data(using: .utf8),
               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

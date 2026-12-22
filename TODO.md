@@ -49,11 +49,11 @@ provider can't actually participate in cross-family routing.
 
 ## Models without checked rules
 
-Gemini 4 (Argon, Carbon, Hydrogen, Neon, Helium) and Cohere's Command A Plus,
-Reasoning and Vision are not in `packages/core/src/models.ts`: nobody has
-checked what they refuse, and Google's free quota doesn't cover Gemini 4.
-Users whose key lists them can pick them already. `pnpm models:check` names
-them until they are added there or to its left-out list.
+Gemini 4 (Argon, Carbon, Hydrogen, Neon, Helium) is not in
+`packages/core/src/models.ts`: Google's free quota barely covers it, so nobody
+has checked what it refuses. (Hydrogen answered a plain request, sampling and
+a JSON schema on 2026-12-22.) Users whose key lists it can pick it already.
+`pnpm models:check` names it until it is added there.
 
 ---
 

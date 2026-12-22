@@ -99,6 +99,19 @@ describe('apps can be moved between groups without drag and drop (F055)', () => 
     expect(bg.payloads('setAppGroup')).toEqual([{ origin: ORIGIN, groupId: 'g1' }]);
   });
 
+  it('knows a model by OpenRouter\'s name', async () => {
+    bg.state.groups[1] = { id: 'g1', name: 'Router', providerId: 'openrouter', model: 'openai/gpt-5.5', createdAt: 2 };
+    bg.state.log = [{
+      id: 'l1', sessionId: 's1', appOrigin: ORIGIN, providerId: 'openai', url: 'u', method: 'POST',
+      status: 200, timestamp: Date.now(), usedCapabilities: { tools: true },
+    }];
+    const container = await openConnectedApps();
+    typeInto(groupSelect(container)!, 'g1');
+    await run(() => {});
+    expect(container.textContent).not.toContain('Unknown model.');
+    expect(bg.payloads('setAppGroup')).toEqual([{ origin: ORIGIN, groupId: 'g1' }]);
+  });
+
   it('doesn\'t ask about an unknown model when the app only sent text', async () => {
     bg.state.groups[1] = { id: 'g1', name: 'New', providerId: 'openai', model: 'gpt-9-nova', createdAt: 2 };
     const container = await openConnectedApps();

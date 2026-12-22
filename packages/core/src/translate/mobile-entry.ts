@@ -40,7 +40,7 @@ import {
   isChatCompletionsEndpoint,
 } from './families.js';
 import { installURLFallback } from './url-fallback.js';
-import { modelsForProvider, getModel } from '../models.js';
+import { modelsForProvider, findModel } from '../models.js';
 import { chatModels, modelListRequest as _modelListRequest, parseModelsList } from '../list-models.js';
 import { autoRouteModelFor as _autoRouteModelFor } from '../routing.js';
 import {
@@ -342,7 +342,7 @@ const bridge: MobileBridge = {
     return JSON.stringify(list);
   },
   describeModel(modelId) {
-    const m = getModel(modelId);
+    const m = findModel(modelId);
     if (!m) return null;
     return JSON.stringify({
       id: m.id,

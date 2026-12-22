@@ -4,6 +4,7 @@ import {
   getStaticModelsList,
   parseModelsList,
   chatModels,
+  modelListRequest,
 } from '../src/list-models.js';
 import { MODELS } from '../src/models.js';
 
@@ -394,6 +395,21 @@ describe('chatModels — what a group can be pinned to', () => {
       'chat-latest', 'gpt-5.1', 'gpt-5.2', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.5', 'gpt-5.6-luna', 'gpt-5.6-sol',
       'gpt-5.6-terra', 'gpt-6-astra', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra',
     ]);
+  });
+
+  it('OpenAI: a model the user fine-tuned', () => {
+    const ft = ['ft:gpt-5.4-mini-2026-03-17:acme::abc123', 'ft:babbage-002:acme::x'].map((id) => ({ id, providerId: 'openai', raw: { id } }));
+    expect(chatModels(ft).map((m) => m.id)).toEqual(['ft:gpt-5.4-mini-2026-03-17:acme::abc123']);
+  });
+
+  it('asks for every model at once where the provider sends pages', () => {
+    // Defaults: Anthropic 20, Cohere 20, Gemini 50.
+    expect(modelListRequest('anthropic')?.path).toBe('/v1/models?limit=1000');
+    expect(modelListRequest('cohere')?.path).toBe('/v1/models?page_size=1000');
+    expect(modelListRequest('gemini')?.path).toBe('/v1beta/models?pageSize=1000');
+    expect(modelListRequest('openai')?.path).toBe('/v1/models');
+    expect(modelListRequest('azure_openai')).toBeNull();
+    expect(modelListRequest('perplexity')).toBeNull();
   });
 
   it('Gemini: models that answer in text', () => {

@@ -525,7 +525,7 @@ describe('cross-family dispatch — Gemini thinkingConfig to Anthropic and Coher
   });
 
   it('gemini → cohere: a positive budget becomes token_budget', () => {
-    const out = JSON.parse(translateRequest(ctx('gemini', 'cohere'), gemini({ thinkingConfig: { thinkingBudget: 4096 } })));
+    const out = JSON.parse(translateRequest({ ...ctx('gemini', 'cohere'), dstModel: 'command-a-reasoning-08-2025' }, gemini({ thinkingConfig: { thinkingBudget: 4096 } })));
     expect(out.thinking).toEqual({ type: 'enabled', token_budget: 4096 });
   });
 });
@@ -562,7 +562,9 @@ describe('cross-family dispatch — Anthropic adaptive thinking', () => {
       thinking: { type: 'enabled', budget_tokens: 2048 },
       messages: [{ role: 'user', content: 'Hello.' }],
     });
-    const out = JSON.parse(translateRequest(ctx('anthropic', 'cohere'), budgeted));
+    // Command A, the default, refuses the parameter (400, live 2026-12-22).
+    expect(JSON.parse(translateRequest(ctx('anthropic', 'cohere'), budgeted))).not.toHaveProperty('thinking');
+    const out = JSON.parse(translateRequest({ ...ctx('anthropic', 'cohere'), dstModel: 'command-a-reasoning-08-2025' }, budgeted));
     expect(out.thinking).toEqual({ type: 'enabled', token_budget: 2048 });
   });
 });
@@ -937,11 +939,11 @@ describe('cross-family dispatch — an output limit above the destination model\
 
   it('anthropic → cohere: a thinking budget stays below the capped max_tokens', () => {
     const body = JSON.stringify({
-      model: 'claude-sonnet-4-5', max_tokens: 32_000, thinking: { type: 'enabled', budget_tokens: 16_000 }, messages: [{ role: 'user', content: 'x' }],
+      model: 'claude-sonnet-4-5', max_tokens: 64_000, thinking: { type: 'enabled', budget_tokens: 40_000 }, messages: [{ role: 'user', content: 'x' }],
     });
-    const out = JSON.parse(translateRequest(ctx('anthropic', 'cohere'), body));
-    expect(out.max_tokens).toBe(8_000);
-    expect(out.thinking).toEqual({ type: 'enabled', token_budget: 7_999 });
+    const out = JSON.parse(translateRequest({ ...ctx('anthropic', 'cohere'), dstModel: 'command-a-reasoning-08-2025' }, body));
+    expect(out.max_tokens).toBe(32_768);
+    expect(out.thinking).toEqual({ type: 'enabled', token_budget: 32_767 });
   });
 
   it('openai → gemini: max_completion_tokens 100000 becomes 65536, the thinking budget fits', () => {

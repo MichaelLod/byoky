@@ -43,7 +43,8 @@ export const LEFT_OUT = [
   [/^gemini-(?:2\.5-flash-lite|3-|3\.[157]-)/, 'Gemini 3.6 and 3.8 Flash are listed; previews come and go'],
   [/^gemma-/, 'an open model, served by many hosts under other names'],
   [/(?:^chat|^gemini.*)-latest$/, 'a name whose model changes'],
-  [/^c4ai-aya-|^command-r|^command-a-translate-/, 'older, or for one task'],
+  [/^c4ai-aya-|^tiny-aya-|^command-r|^command-a-translate-|^north-/, 'older, small, or for one task'],
+  [/^command-a-vision-/, 'takes no tools; Command A Plus takes images and tools'],
 ]
 
 const days = (from, to) => Math.ceil((new Date(to) - from) / DAY)

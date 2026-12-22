@@ -17,6 +17,7 @@ import type {
 } from '../ir.js';
 import { isIRError } from '../ir.js';
 import { anthropicErrorType } from '../errors.js';
+import { forcedToolInstruction } from './forced-tool.js';
 
 /**
  * Anthropic Messages API adapter.
@@ -931,16 +932,6 @@ function appendSystemText(body: Record<string, unknown>, text: string): void {
   if (typeof system === 'string' && system.length > 0) body.system = `${system}\n\n${text}`;
   else if (Array.isArray(system) && system.length > 0) body.system = [...system, { type: 'text', text }];
   else body.system = text;
-}
-
-/**
- * The instruction that stands in for a forced tool choice on a model that
- * rejects one.
- */
-function forcedToolInstruction(choice: { type: 'any' } | { type: 'tool'; name: string }): string {
-  return choice.type === 'tool'
-    ? `You must call the ${choice.name} tool in this response. Start your response with that tool call.`
-    : 'You must call one of the provided tools in this response. Start your response with a tool call.';
 }
 
 /**

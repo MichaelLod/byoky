@@ -343,10 +343,15 @@ export function modelListRequest(providerId: string): { path: string; headers: R
   if (providerId === 'azure_openai') return null;
   const endpoint = getListModelsEndpoint(providerId);
   if (!endpoint) return null;
-  // All of them on one page: Anthropic sends 20 and Gemini 50 unless asked.
-  const page = providerId === 'anthropic' ? '?limit=1000' : providerId === 'gemini' ? '?pageSize=1000' : '';
-  return { path: endpoint.path + page, headers: endpoint.headers ?? {} };
+  return { path: endpoint.path + (ONE_PAGE[providerId] ?? ''), headers: endpoint.headers ?? {} };
 }
+
+/** All models on one page: Anthropic and Cohere send 20 and Gemini 50 unless asked. */
+const ONE_PAGE: Record<string, string> = {
+  anthropic: '?limit=1000',
+  cohere: '?page_size=1000',
+  gemini: '?pageSize=1000',
+};
 
 /** Names of models that don't hold a chat, whatever the provider. */
 const NOT_CHAT =
@@ -355,9 +360,10 @@ const NOT_CHAT =
 /**
  * OpenAI lists every model it has, by id alone. Chat Completions serves the
  * GPT and o-series models, but not the Pro, Codex, search and deep research
- * ones (Responses API only) or the old instruct models.
+ * ones (Responses API only) or the old instruct models. A model the user
+ * fine-tuned is named after its base: ft:gpt-5.4-mini:org::id.
  */
-const OPENAI_CHAT = /^(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
+const OPENAI_CHAT = /^(?:ft:)?(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
 const OPENAI_NOT_CHAT = /-pro\b|codex|search|deep-research|instruct/i;
 
 /** Gemini models that answer generateContent with something else than text, or only as part of a product. */

@@ -1,4 +1,4 @@
-import type { TranslationContext } from '../types.js';
+import type { ModelShapingContext, TranslationContext } from '../types.js';
 import { TranslationError } from '../types.js';
 import type { FamilyAdapter, IRStreamParser, IRStreamSerializer } from '../adapter.js';
 import type {
@@ -15,6 +15,7 @@ import type {
 } from '../ir.js';
 import { isIRError } from '../ir.js';
 import { capMaxTokens, getModel } from '../../models.js';
+import { forcedToolInstruction } from './forced-tool.js';
 
 /**
  * Cohere v2 Chat adapter.
@@ -38,6 +39,10 @@ import { capMaxTokens, getModel } from '../../models.js';
  *    `usage.billed_units.*` which is for billing.
  *  - `tool_choice` has no 'auto' — omit the field for default behaviour;
  *    only `REQUIRED` and `NONE` are explicit.
+ *  - Models that reason and models that don't take different requests, see
+ *    cohereReasons.
+ *  - An assistant message with tool calls holds no text: what was said
+ *    before the call goes into a message of its own.
  */
 
 const CHAT_ENDPOINT = '/v2/chat';
@@ -61,6 +66,7 @@ export const cohereAdapter: FamilyAdapter = {
 
   parseRequest,
   serializeRequest,
+  shapeRequestForModel,
   parseResponse,
   serializeResponse,
   createStreamParser,
@@ -82,7 +88,7 @@ interface CohereRequest {
   k?: number;
   stop_sequences?: string[];
   seed?: number;
-  thinking?: { type?: 'enabled'; token_budget?: number };
+  thinking?: { type?: 'enabled' | 'disabled'; token_budget?: number };
 }
 
 type CohereMessage =
@@ -385,12 +391,23 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
   }
 
   const messages: CohereMessage[] = [];
+  const reasons = cohereReasons(ctx.dstModel);
+  const systemParts = ir.system.map((p) => p.text);
 
-  // System parts become leading system messages (each gets its own or joined).
-  if (ir.system.length > 0) {
-    const text = ir.system.map((p) => p.text).join('\n\n');
-    if (text) messages.push({ role: 'system', content: text });
+  // Models that reason refuse any tool_choice. To force a tool they are told
+  // to call it, like the Claude models that refuse one; to forbid tools,
+  // none are offered.
+  let tools = ir.tools;
+  let toolChoice = ir.toolChoice;
+  if (reasons && toolChoice) {
+    if (toolChoice.type === 'none') tools = undefined;
+    else if (toolChoice.type !== 'auto' && tools && tools.length > 0) systemParts.push(forcedToolInstruction(toolChoice));
+    toolChoice = undefined;
   }
+
+  // System parts become one leading system message.
+  const systemText = systemParts.join('\n\n');
+  if (systemText) messages.push({ role: 'system', content: systemText });
 
   const acceptsImages = cohereAcceptsImages(ctx.dstModel);
   for (const msg of ir.messages) {
@@ -419,8 +436,8 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
     out.response_format = { type: 'json_object', json_schema: ir.responseFormat.schema };
   }
 
-  if (ir.tools && ir.tools.length > 0) {
-    out.tools = ir.tools.map((t) => ({
+  if (tools && tools.length > 0) {
+    out.tools = tools.map((t) => ({
       type: 'function',
       function: {
         name: t.name,
@@ -430,8 +447,8 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
     }));
   }
 
-  if (ir.toolChoice) {
-    switch (ir.toolChoice.type) {
+  if (toolChoice) {
+    switch (toolChoice.type) {
       case 'any':
         out.tool_choice = 'REQUIRED';
         break;
@@ -441,7 +458,7 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
         // exactly the same. With more tools, downgrading "force tool X" to
         // REQUIRED (any tool) lets the model invoke the wrong tool, which
         // breaks app logic with no signal to the caller: fail loud instead.
-        if (ir.tools?.length === 1 && ir.tools[0].name === ir.toolChoice.name) {
+        if (tools?.length === 1 && tools[0].name === toolChoice.name) {
           out.tool_choice = 'REQUIRED';
           break;
         }
@@ -457,9 +474,9 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
   }
 
   // Cohere's reasoning models think by default, so thinking without a budget
-  // (Gemini's dynamic -1) needs no field; leaving it out also keeps the
-  // parameter away from non-reasoning models such as command-a-03-2025.
-  let budget = ir.thinking?.enabled ? ir.thinking.budgetTokens : undefined;
+  // (Gemini's dynamic -1) needs no field. The others refuse the parameter
+  // and answer without thinking.
+  let budget = reasons && ir.thinking?.enabled ? ir.thinking.budgetTokens : undefined;
   // The budget stays below a max_tokens capped at the model's max output.
   if (typeof budget === 'number' && typeof out.max_tokens === 'number' && budget >= out.max_tokens) {
     budget = out.max_tokens - 1;
@@ -473,16 +490,17 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
 
 function serializeMessageToCohere(msg: IRMessage, model: string, acceptsImages: boolean): CohereMessage[] {
   if (msg.role === 'user') return serializeUserMessageToCohere(msg, model, acceptsImages);
-  return serializeAssistantMessageToCohere(msg);
+  return serializeAssistantMessageToCohere(msg, cohereReasons(model));
 }
 
 /**
  * Whether the destination model takes image input. Most Cohere chat models
- * are text-only; the image-capable ones are the vision variants (Command A
- * Vision, Aya Vision), so an id missing from the registry is judged by name.
+ * are text-only; the image-capable ones are Command A Plus and the vision
+ * variants (Command A Vision, Aya Vision), so an id missing from the registry
+ * is judged by name.
  */
 function cohereAcceptsImages(model: string): boolean {
-  return getModel(model)?.capabilities.vision ?? /vision/i.test(model);
+  return getModel(model)?.capabilities.vision ?? /vision|^command-a-plus/i.test(model);
 }
 
 function serializeUserMessageToCohere(msg: IRMessage, model: string, acceptsImages: boolean): CohereMessage[] {
@@ -553,19 +571,32 @@ function serializeUserMessageToCohere(msg: IRMessage, model: string, acceptsImag
   return out;
 }
 
-function serializeAssistantMessageToCohere(msg: IRMessage): CohereMessage[] {
-  const contentParts: CohereAssistantContent = [];
+/**
+ * One IR assistant message, as one or two of Cohere's. Cohere refuses text in
+ * a message with tool calls, so what was said before a call goes ahead of it
+ * in a message of its own. (As the call's `tool_plan` or as thinking, which
+ * Cohere takes too, a short remark made Command A Reasoning end without an
+ * answer in 5 of 12 tries; this way all 18 on three models answered. Live,
+ * 2026-12-22.)
+ */
+function serializeAssistantMessageToCohere(msg: IRMessage, reasons: boolean): CohereMessage[] {
+  const content: CohereAssistantContent = [];
   const toolCalls: CohereToolCall[] = [];
-  let toolPlan: string | undefined;
+  let toolPlan = '';
 
   for (const block of msg.content) {
     if (block.type === 'text') {
-      contentParts.push({ type: 'text', text: block.text });
+      if (block.text) content.push({ type: 'text', text: block.text });
     } else if (block.type === 'thinking') {
-      if (block.toolPlanning) {
-        toolPlan = (toolPlan ?? '') + block.text;
+      if (!block.text) continue;
+      if (!block.toolPlanning) {
+        // The other models take no thinking in the conversation.
+        if (reasons) content.push({ type: 'thinking', thinking: block.text });
+      } else if (reasons) {
+        // Command A Plus refuses tool_plan.
+        content.push({ type: 'text', text: block.text });
       } else {
-        contentParts.push({ type: 'thinking', thinking: block.text });
+        toolPlan += block.text;
       }
     } else if (block.type === 'tool_use') {
       toolCalls.push({
@@ -576,13 +607,79 @@ function serializeAssistantMessageToCohere(msg: IRMessage): CohereMessage[] {
     }
   }
 
-  const msgOut: Extract<CohereMessage, { role: 'assistant' }> = {
-    role: 'assistant',
-    content: contentParts,
-  };
-  if (toolPlan) msgOut.tool_plan = toolPlan;
-  if (toolCalls.length > 0) msgOut.tool_calls = toolCalls;
-  return [msgOut];
+  const said = content.some((part) => part.type === 'text');
+  const out: CohereMessage[] = [];
+  // A message needs content or tool calls: one with nothing left is dropped.
+  if (content.length > 0 && (said || toolCalls.length === 0)) out.push({ role: 'assistant', content });
+  if (toolCalls.length > 0) {
+    out.push({
+      role: 'assistant',
+      ...(!said && content.length > 0 ? { content } : {}),
+      ...(toolPlan ? { tool_plan: toolPlan } : {}),
+      tool_calls: toolCalls,
+    });
+  }
+  return out;
+}
+
+// ─── Rules by model ──────────────────────────────────────────────────────
+
+/**
+ * Whether a Cohere model reasons: Command A Reasoning and Command A Plus, and
+ * later ones of their lines. They take thinking in the conversation and a
+ * thinking budget, and refuse `tool_choice`; Plus also refuses `tool_plan`
+ * and thinking turned off. The other models are the reverse. (Each checked
+ * live on 2026-12-22, with Command A for the others.)
+ */
+function cohereReasons(model: string): boolean {
+  return getModel(model)?.capabilities.reasoning ?? /^command-a-(?:reasoning|plus)(?![a-z])/i.test(model);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The rules above for a request a Cohere app wrote for another Cohere model. */
+function shapeRequestForModel(body: Record<string, unknown>, ctx: ModelShapingContext): void {
+  const reasons = cohereReasons(ctx.dstModel);
+  if (typeof body.max_tokens === 'number') body.max_tokens = capMaxTokens(body.max_tokens, ctx.dstModel, ctx.dstProviderId);
+
+  if (Array.isArray(body.messages)) {
+    body.messages = body.messages.flatMap((m: unknown) => {
+      if (!isRecord(m) || m.role !== 'assistant') return [m];
+      const out = { ...m };
+      const hasCalls = Array.isArray(out.tool_calls) && out.tool_calls.length > 0;
+      if (reasons && typeof out.tool_plan === 'string') {
+        const plan = out.tool_plan;
+        delete out.tool_plan;
+        return plan ? [{ role: 'assistant', content: [{ type: 'text', text: plan }] }, out] : [out];
+      } else if (!reasons && Array.isArray(out.content)) {
+        const content = out.content.filter((part: unknown) => !(isRecord(part) && part.type === 'thinking'));
+        if (content.length === 0 && out.content.length > 0 && !hasCalls) return [];
+        out.content = content;
+      }
+      return [out];
+    });
+  }
+
+  if (!reasons) {
+    delete body.thinking;
+    return;
+  }
+  if (body.tool_choice === 'NONE') delete body.tools;
+  else if (body.tool_choice === 'REQUIRED' && Array.isArray(body.tools) && body.tools.length > 0 && Array.isArray(body.messages)) {
+    body.messages = [{ role: 'system', content: forcedToolInstruction({ type: 'any' }) }, ...body.messages];
+  }
+  delete body.tool_choice;
+  if (isRecord(body.thinking)) {
+    const { type, token_budget: budget } = body.thinking;
+    // Command A Plus: "thinking must be enabled for this model."
+    if (type === 'disabled' && /^command-a-plus/i.test(ctx.dstModel)) delete body.thinking;
+    // A budget above max_tokens is refused.
+    else if (typeof budget === 'number' && typeof body.max_tokens === 'number' && budget >= body.max_tokens) {
+      body.thinking = { ...body.thinking, token_budget: Math.max(1, body.max_tokens - 1) };
+    }
+  }
 }
 
 function irImageSourceToUrl(source: IRImageSource): string {
@@ -849,7 +946,7 @@ interface CohereStreamFrame {
   delta?: {
     message?: {
       role?: string;
-      content?: { type?: string; text?: string };
+      content?: { type?: string; text?: string; thinking?: string };
       tool_plan?: string;
       tool_calls?: {
         id?: string;
@@ -897,7 +994,7 @@ function processCohereFrame(
       events.push({
         type: 'content_block_start',
         index: blockIdx,
-        block: { type: 'text' },
+        block: { type: data.delta?.message?.content?.type === 'thinking' ? 'thinking' : 'text' },
       });
       return;
     }
@@ -905,9 +1002,11 @@ function processCohereFrame(
       if (typeof data.index !== 'number') return;
       const blockIdx = state.textBlocks.get(data.index);
       if (blockIdx == null) return;
-      const text = data.delta?.message?.content?.text;
+      const { text, thinking } = data.delta?.message?.content ?? {};
       if (typeof text === 'string' && text.length > 0) {
         events.push({ type: 'text_delta', index: blockIdx, text });
+      } else if (typeof thinking === 'string' && thinking.length > 0) {
+        events.push({ type: 'thinking_delta', index: blockIdx, text: thinking });
       }
       return;
     }
