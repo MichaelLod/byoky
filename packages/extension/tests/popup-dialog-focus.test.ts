@@ -125,6 +125,35 @@ describe('the + button adds a credential itself (F067)', () => {
   });
 });
 
+// openspec credential-management: the + button floated over the lists of the
+// other pages.
+describe('the + button is only on the page with the keys', () => {
+  it.each(['connected-apps', 'request-history', 'settings', 'connect'] as const)('not on %s', async (page) => {
+    view = await mount(App);
+    const { container } = view;
+    expect(container.querySelector('.fab-button')).not.toBeNull();
+    await run(() => useWalletStore.getState().navigate(page));
+    expect(container.querySelector('.fab-button')).toBeNull();
+    // The room kept free for it goes too.
+    expect(container.querySelector('main')!.classList.contains('has-fab')).toBe(false);
+  });
+
+  it('a dialog whose opener is gone gives focus to the page\'s navigation button', async () => {
+    view = await mount(App);
+    const { container } = view;
+    await run(() => useWalletStore.getState().navigate('settings'));
+    const resetButton = buttonByText(container, 'Reset Wallet')!;
+    resetButton.focus();
+    await run(() => resetButton.click());
+    resetButton.remove();
+    await press('Escape');
+    expect(container.querySelector('[role=alertdialog]')).toBeNull();
+    const active = document.activeElement as HTMLElement;
+    expect(active.closest('.nav')).not.toBeNull();
+    expect(active.classList.contains('active')).toBe(true);
+  });
+});
+
 // F067: "Forgot password?" swapped itself for the reset panel, so focus fell
 // to the page, and Escape didn't close the panel.
 describe('the unlock screen\'s reset panel keeps focus', () => {

@@ -97,7 +97,9 @@ export default function App() {
     currentPage !== 'unlock' &&
     currentPage !== 'approval';
 
-  const showFab = showNav && !modal;
+  // Only where the keys are listed: on the other pages it covered the rows
+  // of long lists (connected apps, request history).
+  const showFab = currentPage === 'dashboard' && !modal;
   const locked = currentPage === 'setup' || currentPage === 'unlock';
 
   return (

@@ -19,9 +19,10 @@ interface DialogFocusOptions {
 /**
  * Focus handling for a modal dialog: move focus into it on open, keep Tab
  * and Shift+Tab inside it, close it on Escape, and on close give focus back
- * to what opened it, or to the + button when that is gone (the + button
- * unmounts while the add credential sheet is open). The dialog element
- * needs tabIndex={-1}.
+ * to what opened it, or when that is gone to the + button (it unmounts
+ * while the add credential sheet is open) or, on a page without one, to
+ * the page's own button in the navigation. The dialog element needs
+ * tabIndex={-1}.
  */
 export function useDialogFocus(ref: RefObject<HTMLElement | null>, { onEscape, initialFocus }: DialogFocusOptions) {
   // Read while rendering, before the dialog mounts and takes focus.
@@ -73,7 +74,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, { onEscape, i
       const back = opener.current;
       const target = back instanceof HTMLElement && back.isConnected && back !== document.body && !dialog.contains(back)
         ? back
-        : document.querySelector<HTMLElement>('.fab-button');
+        : document.querySelector<HTMLElement>('.fab-button') ?? document.querySelector<HTMLElement>('.nav button.active');
       target?.focus();
     };
   }, [ref, initialFocus]);

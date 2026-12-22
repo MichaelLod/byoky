@@ -101,8 +101,14 @@ test('the approval screen fits', async () => {
 });
 
 test('connected apps, groups and limits fit', async () => {
+  // The + button floats over the page's lower right corner, so it is only
+  // where the keys are listed.
+  const addKey = side.locator('button.fab-button');
+  await side.click('button[title="Wallet"]');
+  await expect(addKey).toBeVisible();
   await side.click('button[title="Connect"]');
   await expect(side.locator('.connected-app-card')).toBeVisible({ timeout: 10_000 });
+  await expect(addKey).toHaveCount(0);
   await expectFits(side, 'connected apps');
   await side.click('.allowance-edit-btn');
   await side.locator('.allowance-form').scrollIntoViewIfNeeded();
@@ -113,8 +119,10 @@ test('connected apps, groups and limits fit', async () => {
   await side.click('.form-group ~ div button:has-text("Cancel")');
   await side.click('button:has-text("History")');
   await expectFits(side, 'request history');
+  await expect(addKey).toHaveCount(0);
   await side.click('button[title="Settings"]');
   await expectFits(side, 'settings');
+  await expect(addKey).toHaveCount(0);
 });
 
 test('the unlock screen fits', async () => {
