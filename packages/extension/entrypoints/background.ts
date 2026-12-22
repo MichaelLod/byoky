@@ -50,6 +50,9 @@ import {
   TranslationError,
   resolveRoute,
   buildNoCredentialMessage,
+  modelListRequest,
+  parseModelsList,
+  chatModels,
 } from '@byoky/core';
 import type { Runtime } from 'wxt/browser';
 import { exportVaultFile, importVaultFile } from '../lib/vault-file';
@@ -140,6 +143,12 @@ function reconstructBody(
   }
 
   return { body, stripContentType: false };
+}
+
+/** A model a key can use, as the group editor offers it. */
+interface ListedModel {
+  id: string;
+  displayName: string;
 }
 
 export default defineBackground(() => {
@@ -2171,6 +2180,11 @@ export default defineBackground(() => {
         return routing ? { groups: routing.result.groups, appGroups: routing.result.appGroups } : { groups: [], appGroups: {} };
       }
 
+      case 'listKeyModels': {
+        const { providerId, credentialId } = message.payload as { providerId: string; credentialId?: string | null };
+        return { models: await listKeyModels(providerId, credentialId ?? undefined) };
+      }
+
       case 'createGroup': {
         const result = await createGroup(message.payload as {
           name: string; providerId: string; credentialId?: string; model?: string;
@@ -2208,6 +2222,53 @@ export default defineBackground(() => {
 
       default:
         return { error: 'Unknown action' };
+    }
+  }
+
+  // --- The models a key can use, for the group editor ---
+
+  const KEY_MODELS_WAIT_MS = 5_000;
+  const KEY_MODELS_KEPT_MS = 10 * 60 * 1000;
+  /** By credential id. In memory only, and gone when the wallet locks. */
+  const keyModels = new Map<string, { at: number; models: ListedModel[] }>();
+
+  /**
+   * The chat models the provider lists for the user's key: the pinned one,
+   * or else the first of that provider, which is the one a group without a
+   * pin uses. Asked straight from the provider; the wallet's own request, so
+   * it isn't logged, counted or seen as a use of the key. null when there is
+   * no list (no key, wallet locked, refused, or no answer in time): the
+   * editor then shows Byoky's own.
+   */
+  async function listKeyModels(providerId: string, credentialId?: string): Promise<ListedModel[] | null> {
+    const request = modelListRequest(providerId);
+    const placeholder = PROVIDERS[providerId]?.baseUrl;
+    if (!request || !placeholder || !masterPassword) return null;
+    const credential = (await getStoredCredentials())
+      .find((c) => c.providerId === providerId && (!credentialId || c.id === credentialId));
+    if (!credential) return null;
+    const kept = keyModels.get(credential.id);
+    if (kept && Date.now() - kept.at < KEY_MODELS_KEPT_MS) return kept.models;
+
+    const listed = placeholder + request.path;
+    const url = rebaseOntoCredential(providerId, listed, credential.baseUrl) ?? listed;
+    if (!validateProxyUrl(providerId, url, credential.baseUrl)) return null;
+    try {
+      const apiKey = await decryptCredentialKey(credential);
+      const response = await fetch(url, {
+        headers: buildHeaders(providerId, request.headers, apiKey, credential.authMethod),
+        redirect: 'error', // see the extension-port proxy path
+        signal: AbortSignal.timeout(KEY_MODELS_WAIT_MS),
+      });
+      if (!response.ok) return null;
+      const models = chatModels(parseModelsList(providerId, await response.json()))
+        .map(({ id, displayName }) => ({ id, displayName: displayName ?? id }));
+      if (models.length === 0) return null;
+      // Not if the wallet was locked meanwhile.
+      if (masterPassword) keyModels.set(credential.id, { at: Date.now(), models });
+      return models;
+    } catch {
+      return null;
     }
   }
 
@@ -4151,6 +4212,7 @@ export default defineBackground(() => {
   function forgetWalletKeys() {
     walletMacKeyPromise = null;
     walletUpgradePromise = null;
+    keyModels.clear();
     setSilentTrustSnapshot(new Map());
   }
 

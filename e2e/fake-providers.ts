@@ -44,6 +44,9 @@ const HOSTS = new Map<string, FakeProviderId>([
   ['generativelanguage.googleapis.com', 'gemini'],
 ]);
 
+/** GET /v1/models: one that Byoky's list has, one it doesn't, one that isn't for chat. */
+export const LISTED_OPENAI_MODELS = ['gpt-9-nova', 'gpt-5.5', 'text-embedding-3-small'];
+
 const REPLY = 'OK';
 const USAGE = { input: 12, output: 2 };
 
@@ -125,6 +128,9 @@ async function openai(route: Route, req: SeenRequest, keys: FakeKeys): Promise<v
     return json(route, 401, { error: { message: 'Incorrect API key provided', type: 'invalid_request_error', code: 'invalid_api_key' } });
   }
   const path = new URL(req.url).pathname;
+  if (req.method === 'GET' && path === '/v1/models') {
+    return json(route, 200, { object: 'list', data: LISTED_OPENAI_MODELS.map((id) => ({ id, object: 'model', created: 0, owned_by: 'openai' })) });
+  }
   if (req.method !== 'POST' || path !== '/v1/chat/completions') {
     return json(route, 404, { error: { message: `fake has no ${req.method} ${path}`, type: 'invalid_request_error' } });
   }

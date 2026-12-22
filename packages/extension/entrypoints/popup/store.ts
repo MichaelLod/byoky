@@ -97,6 +97,8 @@ interface WalletState {
   resetAppUsage: (origin: string) => Promise<boolean>;
   /** Let apps through again after checking limits and usage. */
   resumeApps: () => Promise<void>;
+  /** The chat models a key can use, asked from its provider; null when there is no list. */
+  listKeyModels: (providerId: string, credentialId: string | null) => Promise<Array<{ id: string; displayName: string }> | null>;
   createGroup: (input: { name: string; providerId: string; credentialId?: string; model?: string }) => Promise<string | null>;
   updateGroup: (id: string, patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null }) => Promise<boolean>;
   deleteGroup: (id: string) => Promise<boolean>;
@@ -448,6 +450,11 @@ export const useWalletStore = create<WalletState>((set, get) => ({
     const result = await sendInternal('resumeApps');
     if (result?.error) set({ error: result.error as string });
     await get().refreshData();
+  },
+
+  listKeyModels: async (providerId, credentialId) => {
+    const result = await sendInternal('listKeyModels', { providerId, credentialId }).catch(() => undefined);
+    return (result?.models as Array<{ id: string; displayName: string }> | null | undefined) ?? null;
   },
 
   createGroup: async (input) => {

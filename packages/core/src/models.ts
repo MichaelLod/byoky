@@ -577,14 +577,17 @@ export const EMPTY_CAPABILITY_SET: CapabilitySet = {
 /**
  * Diff a set of capabilities the app has used against a destination model.
  * Returns the list of capability names the model lacks. Empty array means the
- * model satisfies everything the app has needed so far.
+ * model satisfies everything the app has needed so far. For a model the
+ * registry doesn't have (undefined) that is everything the app has used:
+ * whether the model takes any of it isn't known, and the wallet says so.
  */
-export function capabilityGaps(used: CapabilitySet, model: ModelEntry): (keyof CapabilitySet)[] {
+export function capabilityGaps(used: CapabilitySet, model: ModelEntry | undefined): (keyof CapabilitySet)[] {
+  const has = model?.capabilities;
   const gaps: (keyof CapabilitySet)[] = [];
-  if (used.tools && !model.capabilities.tools) gaps.push('tools');
-  if (used.vision && !model.capabilities.vision) gaps.push('vision');
-  if (used.structuredOutput && !model.capabilities.structuredOutput) gaps.push('structuredOutput');
-  if (used.reasoning && !model.capabilities.reasoning) gaps.push('reasoning');
+  if (used.tools && !has?.tools) gaps.push('tools');
+  if (used.vision && !has?.vision) gaps.push('vision');
+  if (used.structuredOutput && !has?.structuredOutput) gaps.push('structuredOutput');
+  if (used.reasoning && !has?.reasoning) gaps.push('reasoning');
   return gaps;
 }
 

@@ -65,6 +65,8 @@ export function ConnectedApps() {
     origin: string;
     targetGroupId: string;
     gaps: (keyof CapabilitySet)[];
+    /** Byoky doesn't know the model, so the gaps are only what the app used. */
+    unknown: boolean;
     targetGroupName: string;
     targetModel: string;
   } | null>(null);
@@ -107,25 +109,24 @@ export function ConnectedApps() {
     if (currentGroupId === targetGroupId) return;
 
     // Drag-time capability check: if the target group's model lacks features
-    // the app has used in past requests, surface a warning before committing
-    // the move. The user can confirm to proceed or cancel.
+    // the app has used in past requests, or Byoky doesn't know whether it has
+    // them, surface a warning before committing the move. The user can
+    // confirm to proceed or cancel.
     const targetGroup = groups.find((g) => g.id === targetGroupId);
     if (targetGroup && targetGroup.model) {
       const model = getModel(targetGroup.model);
-      if (model) {
-        const appEntries = requestLog.filter((e) => e.appOrigin === origin);
-        const used = detectAppCapabilities(appEntries);
-        const gaps = capabilityGaps(used, model);
-        if (gaps.length > 0) {
-          setPendingMove({
-            origin,
-            targetGroupId,
-            gaps,
-            targetGroupName: targetGroup.name,
-            targetModel: targetGroup.model,
-          });
-          return;
-        }
+      const appEntries = requestLog.filter((e) => e.appOrigin === origin);
+      const gaps = capabilityGaps(detectAppCapabilities(appEntries), model);
+      if (gaps.length > 0) {
+        setPendingMove({
+          origin,
+          targetGroupId,
+          gaps,
+          unknown: !model,
+          targetGroupName: targetGroup.name,
+          targetModel: targetGroup.model,
+        });
+        return;
       }
     }
 
@@ -260,14 +261,27 @@ export function ConnectedApps() {
 
       {pendingMove && (
         <div className="warning-box" style={{ marginBottom: '12px' }}>
-          <strong>Capability mismatch.</strong> {formatOrigin(pendingMove.origin)} has
-          used {pendingMove.gaps.map(capabilityLabel).join(', ')} in past requests, but{' '}
-          <code>{pendingMove.targetModel}</code> in <strong>{pendingMove.targetGroupName}</strong>
-          {' '}does not support {pendingMove.gaps.length === 1 ? 'it' : 'one or more of these'}.
-          Requests using {pendingMove.gaps.length === 1 ? 'that feature' : 'those features'}
-          {' '}will fail until you switch back.
+          {pendingMove.unknown ? (
+            <>
+              <strong>Unknown model.</strong> {formatOrigin(pendingMove.origin)} has
+              used {pendingMove.gaps.map(capabilityLabel).join(', ')} in past requests. Byoky doesn&rsquo;t
+              know <code>{pendingMove.targetModel}</code> in <strong>{pendingMove.targetGroupName}</strong>
+              {' '}yet, so it can&rsquo;t tell whether the model
+              supports {pendingMove.gaps.length === 1 ? 'that' : 'those'}. If it doesn&rsquo;t, those requests
+              fail until you switch back.
+            </>
+          ) : (
+            <>
+              <strong>Capability mismatch.</strong> {formatOrigin(pendingMove.origin)} has
+              used {pendingMove.gaps.map(capabilityLabel).join(', ')} in past requests, but{' '}
+              <code>{pendingMove.targetModel}</code> in <strong>{pendingMove.targetGroupName}</strong>
+              {' '}does not support {pendingMove.gaps.length === 1 ? 'it' : 'one or more of these'}.
+              Requests using {pendingMove.gaps.length === 1 ? 'that feature' : 'those features'}
+              {' '}will fail until you switch back.
+            </>
+          )}
           <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-            <button className="btn btn-sm btn-danger" onClick={confirmPendingMove}>
+            <button className={`btn btn-sm ${pendingMove.unknown ? 'btn-primary' : 'btn-danger'}`} onClick={confirmPendingMove}>
               Move anyway
             </button>
             <button className="btn btn-sm btn-secondary" onClick={() => setPendingMove(null)}>
@@ -696,16 +710,27 @@ function GroupForm({
   const uid = useId();
 
   const matchingCreds = credentials.filter((c) => c.providerId === providerId);
-  // Pull the @byoky/core registry's known models for the chosen provider.
-  // Empty list means the registry has no entries — the user can still type
-  // a custom model name. Mobile builds the same suggestion list via the JS
-  // bridge call `getModelsForProvider`; in the extension we can call the
-  // registry directly since both run in the same JS context.
-  const suggestedModels = modelsForProvider(providerId);
+  // The models offered: what the provider lists for the key this group would
+  // use, and until that is there, or without it, core's own list. Either way
+  // the user can type any other name. The phones do the same.
+  const listKeyModels = useWalletStore((s) => s.listKeyModels);
+  const hasKey = matchingCreds.length > 0;
+  const listKey = `${providerId} ${credentialId}`;
+  const [listed, setListed] = useState<{ for: string; models: Array<{ id: string; displayName: string }> } | null>(null);
+  useEffect(() => {
+    if (!hasKey) return;
+    let current = true;
+    void listKeyModels(providerId, credentialId || null).then((models) => {
+      if (current && models) setListed({ for: listKey, models });
+    });
+    return () => { current = false; };
+  }, [hasKey, listKey, providerId, credentialId, listKeyModels]);
+  const suggestedModels = hasKey && listed?.for === listKey ? listed.models : modelsForProvider(providerId);
   // Look up the chosen model id in the registry and produce a one-line
-  // capability summary for the footer beneath the field. Nil when the model
-  // isn't in the registry — that's fine, the field still accepts custom names.
-  const selectedModel = model ? getModel(model) : undefined;
+  // capability summary for the footer beneath the field. A model that isn't
+  // in the registry can still be used; its abilities are not known.
+  const typedModel = model.trim();
+  const selectedModel = typedModel ? getModel(typedModel) : undefined;
   const modelInfo = selectedModel ? buildModelInfo(selectedModel) : undefined;
   // Without a model, apps routed here from another family get the provider's
   // routing default (F099); providers without one (most OpenAI-compatible
@@ -798,15 +823,14 @@ function GroupForm({
           aria-describedby={`${uid}-model-hint`}
         />
         {/* Native datalist gives the input a typeahead dropdown over the
-            registry entries for the chosen provider, while still letting the
-            user type custom model ids the registry doesn't know about. */}
+            key's models, while still letting the user type any other id. */}
         <datalist id={`${uid}-models-${providerId}`}>
           {suggestedModels.map((m) => (
             <option key={m.id} value={m.id}>{m.displayName}</option>
           ))}
         </datalist>
         <div id={`${uid}-model-hint`} className="card-subtitle" style={{ marginTop: '4px' }}>
-          {modelInfo ?? modelHint}
+          {modelInfo ?? (typedModel ? UNKNOWN_MODEL_HINT : modelHint)}
         </div>
       </div>
       {error && <FormError id={`${uid}-error`}>{error}</FormError>}
@@ -817,6 +841,10 @@ function GroupForm({
     </div>
   );
 }
+
+/** Under the model field for a model core's list doesn't have. The phones say the same. */
+const UNKNOWN_MODEL_HINT =
+  'Byoky doesn’t know this model yet, so it can’t tell whether it supports tools or images. You can use it anyway.';
 
 /**
  * Build a one-line capability summary for a known model id, e.g.

@@ -79,6 +79,34 @@ describe('apps can be moved between groups without drag and drop (F055)', () => 
     expect(bg.payloads('setAppGroup')).toEqual([{ origin: ORIGIN, groupId: 'g1' }]);
   });
 
+  // openspec model-catalog: "Unknown capabilities are shown as unknown".
+  it('says it can\'t tell when Byoky doesn\'t know the group\'s model', async () => {
+    bg.state.groups[1] = { id: 'g1', name: 'New', providerId: 'openai', model: 'gpt-9-nova', createdAt: 2 };
+    const used = (usedCapabilities: Record<string, boolean>) => [{
+      id: 'l1', sessionId: 's1', appOrigin: ORIGIN, providerId: 'openai', url: 'u', method: 'POST',
+      status: 200, timestamp: Date.now(), usedCapabilities,
+    }];
+    bg.state.log = used({ tools: true });
+    const container = await openConnectedApps();
+    typeInto(groupSelect(container)!, 'g1');
+    await run(() => {});
+
+    expect(container.textContent).toContain('Unknown model.');
+    expect(container.textContent).not.toContain('Capability mismatch.');
+    expect(container.textContent!.replace(/\s+/g, ' ')).toContain('has used tool calling in past requests. Byoky doesn’t know gpt-9-nova in New yet, so it can’t tell whether the model supports that.');
+    expect(bg.payloads('setAppGroup')).toEqual([]);
+    await run(() => buttonByText(container, 'Move anyway')!.click());
+    expect(bg.payloads('setAppGroup')).toEqual([{ origin: ORIGIN, groupId: 'g1' }]);
+  });
+
+  it('doesn\'t ask about an unknown model when the app only sent text', async () => {
+    bg.state.groups[1] = { id: 'g1', name: 'New', providerId: 'openai', model: 'gpt-9-nova', createdAt: 2 };
+    const container = await openConnectedApps();
+    typeInto(groupSelect(container)!, 'g1');
+    await run(() => {});
+    expect(bg.payloads('setAppGroup')).toEqual([{ origin: ORIGIN, groupId: 'g1' }]);
+  });
+
   it('shows no select while there is only the default group', async () => {
     bg.state.groups = [{ id: 'default', name: 'Default', providerId: '', createdAt: 1 }];
     const container = await openConnectedApps();
@@ -166,5 +194,58 @@ describe('group errors are shown, not swallowed (F122)', () => {
     typeInto(groupSelect(container)!, 'g1');
     await run(() => {});
     expect(container.querySelector('.error')?.textContent).toBe('Group not found');
+  });
+});
+
+describe('the group editor offers the key\'s own models', () => {
+  const options = (c: HTMLElement) => [...c.querySelectorAll<HTMLOptionElement>('datalist option')].map((o) => o.value);
+  const modelInput = (c: HTMLElement) => c.querySelector<HTMLInputElement>('input[list]')!;
+  const hint = (c: HTMLElement) => document.getElementById(modelInput(c).getAttribute('aria-describedby')!)!.textContent;
+
+  async function openNewGroup() {
+    const container = await openConnectedApps();
+    await run(() => buttonByText(container, '+ New group')!.click());
+    await run(() => {});
+    return container;
+  }
+
+  it('lists what the provider lists for the key', async () => {
+    bg.handlers.listKeyModels = () => ({ models: [{ id: 'gpt-5.5', displayName: 'GPT-5.5' }, { id: 'gpt-9-nova', displayName: 'gpt-9-nova' }] });
+    const container = await openNewGroup();
+    expect(bg.payloads('listKeyModels')).toEqual([{ providerId: 'openai', credentialId: null }]);
+    expect(options(container)).toEqual(['gpt-5.5', 'gpt-9-nova']);
+
+    typeInto(modelInput(container), 'gpt-9-nova');
+    await run(() => {});
+    expect(hint(container)).toContain('Byoky doesn’t know this model yet');
+    typeInto(modelInput(container), 'gpt-5.5');
+    await run(() => {});
+    expect(hint(container)).toContain('GPT-5.5: 1000K ctx');
+  });
+
+  it('asks again for a pinned key, and keeps Byoky\'s list when there is none', async () => {
+    bg.state.credentials = [
+      { id: 'o1', providerId: 'openai', label: 'Work', authMethod: 'api_key', createdAt: 1 },
+      { id: 'o2', providerId: 'openai', label: 'Home', authMethod: 'api_key', createdAt: 2 },
+    ];
+    bg.handlers.listKeyModels = (p: { credentialId: string | null }) =>
+      ({ models: p.credentialId === 'o2' ? [{ id: 'ft:mine', displayName: 'ft:mine' }] : null });
+    const container = await openNewGroup();
+    expect(options(container)).toContain('gpt-6.3-astra');
+
+    const credential = [...container.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'o2'))!;
+    typeInto(credential, 'o2');
+    await run(() => {});
+    expect(bg.payloads('listKeyModels')).toEqual([{ providerId: 'openai', credentialId: null }, { providerId: 'openai', credentialId: 'o2' }]);
+    expect(options(container)).toEqual(['ft:mine']);
+  });
+
+  it('doesn\'t ask for a provider the wallet has no key for', async () => {
+    const container = await openNewGroup();
+    const provider = [...container.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'anthropic'))!;
+    typeInto(provider, 'anthropic');
+    await run(() => {});
+    expect(bg.payloads('listKeyModels')).toHaveLength(1);
+    expect(options(container)).toContain('claude-sonnet-5-6');
   });
 });
