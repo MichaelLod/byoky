@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import {
   CHAT_ENDPOINTS,
   cohereErrorMessage,
+  claudeResponseText,
   cohereResponseText,
   cohereStreamText,
   offeredModelPicks,
@@ -94,6 +95,29 @@ describe('Cohere v2 helpers', () => {
     expect(cohereErrorMessage({ message: 'invalid api token' })).toBe('invalid api token');
     expect(cohereErrorMessage({ error: { code: 'QUOTA_EXCEEDED', message: 'Token allowance used up' } })).toBe('Token allowance used up');
     expect(cohereErrorMessage(null)).toBeUndefined();
+  });
+});
+
+describe('claudeResponseText', () => {
+  it('finds the answer behind a thinking block', () => {
+    // Claude Sonnet 5.5 decides per request whether to think first.
+    expect(claudeResponseText({ content: [{ type: 'thinking', thinking: 'Hm.', signature: 's' }, { type: 'text', text: 'Rain.' }] })).toBe('Rain.');
+    expect(claudeResponseText({ content: [{ type: 'text', text: 'Rain.' }] })).toBe('Rain.');
+    expect(claudeResponseText({ content: [{ type: 'thinking', thinking: 'Hm.' }] })).toBeUndefined();
+    expect(claudeResponseText({ error: {} })).toBeUndefined();
+  });
+
+  it('no demo, template or README reads only the first block of a reply', () => {
+    const root = resolve(__dirname, '../../..');
+    const files = [
+      'packages/web/app/demo/components/BackendRelay.tsx', 'packages/web/app/demo/components/StructuredOutput.tsx',
+      'packages/web/app/demo/components/Chat.tsx', 'packages/web/app/demo/components/CodeExample.tsx', 'packages/web/app/chat/ChatApp.tsx',
+      'packages/web/app/docs/page.tsx', 'README.md', 'packages/sdk/README.md', 'packages/bridge/README.md',
+      'packages/create-byoky-app/templates/backend-relay/server/index.ts.tpl', 'packages/create-byoky-app/templates/multi-provider/src/main.ts.tpl',
+      'packages/create-byoky-app/templates/chat/src/app/page.tsx.tpl',
+    ];
+    const hits = files.filter((file) => /\bcontent(?:\?\.)?\[0\](?:\?)?\.text/.test(readFileSync(resolve(root, file), 'utf-8')));
+    expect(hits).toEqual([]);
   });
 });
 

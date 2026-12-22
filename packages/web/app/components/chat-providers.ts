@@ -87,6 +87,26 @@ export function offeredModelPicks(
   return picks;
 }
 
+/**
+ * The reply text of a non-streamed Claude response. Not simply the first
+ * block: a model that decides to think puts a thinking block before it.
+ */
+export function claudeResponseText(body: unknown): string | undefined {
+  return textBlocks(asRecord(body)?.content);
+}
+
+/** The text of the `text` blocks in `content`, or undefined when there is none. */
+function textBlocks(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const text = content
+    .map((part) => {
+      const p = asRecord(part);
+      return p?.type === 'text' && typeof p.text === 'string' ? p.text : '';
+    })
+    .join('');
+  return text || undefined;
+}
+
 // Cohere's v2 chat API isn't OpenAI-shaped: it takes `max_tokens`, streams
 // `content-delta` events and returns the reply as `message.content[]`.
 
@@ -100,15 +120,7 @@ export function cohereStreamText(event: unknown): string | undefined {
 
 /** The reply text of a non-streamed Cohere v2 chat response. */
 export function cohereResponseText(body: unknown): string | undefined {
-  const content = asRecord(asRecord(body)?.message)?.content;
-  if (!Array.isArray(content)) return undefined;
-  const text = content
-    .map((part) => {
-      const p = asRecord(part);
-      return p?.type === 'text' && typeof p.text === 'string' ? p.text : '';
-    })
-    .join('');
-  return text || undefined;
+  return textBlocks(asRecord(asRecord(body)?.message)?.content);
 }
 
 /**

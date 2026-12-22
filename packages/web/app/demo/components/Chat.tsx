@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, Fragment } from 'react';
 import type { ByokySession } from '@byoky/sdk';
-import { cohereErrorMessage, cohereResponseText, cohereStreamText, openAICompatErrorMessage, outputCapField } from '../../components/chat-providers';
+import { claudeResponseText, cohereErrorMessage, cohereResponseText, cohereStreamText, openAICompatErrorMessage, outputCapField } from '../../components/chat-providers';
 import { demoModels } from '../../components/demo-models';
 
 interface Message {
@@ -437,7 +437,7 @@ export function Chat({ session, initialProvider }: Props) {
           }
         } else {
           const data = await response.json();
-          appendToken(data.content?.[0]?.text || 'No response.');
+          appendToken(claudeResponseText(data) ?? 'No response.');
         }
 
       } else if (selectedProvider === 'gemini') {

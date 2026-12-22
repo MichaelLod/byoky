@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import type { ByokySession } from '@byoky/sdk';
 import { ByokyServer } from '@byoky/sdk/server';
 import { createMockWebSocketPair } from './mock-ws';
-import { CHAT_ENDPOINTS, cohereResponseText } from '../../components/chat-providers';
+import { claudeResponseText, CHAT_ENDPOINTS, cohereResponseText } from '../../components/chat-providers';
 import { demoModels } from '../../components/demo-models';
 
 // Every id here needs an entry in CHAT_ENDPOINTS.
@@ -193,7 +193,7 @@ export function BackendRelay({ session }: Props) {
       try {
         const parsed = JSON.parse(text);
         if (provider === 'anthropic') {
-          setResponse(parsed.content?.[0]?.text ?? text);
+          setResponse(claudeResponseText(parsed) ?? text);
         } else if (provider === 'gemini') {
           setResponse(parsed.candidates?.[0]?.content?.parts?.[0]?.text ?? text);
         } else if (provider === 'cohere') {

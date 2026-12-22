@@ -1122,7 +1122,8 @@ const contact = JSON.parse(data.choices[0].message.content);`}</Code>
   }),
 });
 const data = await res.json();
-const contact = JSON.parse(data.content[0].text);`}</Code>
+// Claude may think first: take the text block, not simply the first one.
+const contact = JSON.parse(data.content.find((block) => block.type === 'text').text);`}</Code>
     </Section>
   );
 }

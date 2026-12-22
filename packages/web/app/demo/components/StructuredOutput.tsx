@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { ByokySession } from '@byoky/sdk';
+import { claudeResponseText } from '../../components/chat-providers';
 import { demoModels } from '../../components/demo-models';
 
 const sampleTexts = [
@@ -143,7 +144,7 @@ export function StructuredOutput({ session }: Props) {
         }
 
         const data = await response.json();
-        const text = data.content?.[0]?.text ?? '';
+        const text = claudeResponseText(data) ?? '';
         const jsonMatch = text.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           setResult(JSON.parse(jsonMatch[0]));

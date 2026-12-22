@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ImageResponse } from 'next/og';
 
 /*
@@ -20,37 +22,20 @@ const INK = '#0B0910';
 
 type Font = { name: string; data: ArrayBuffer; weight: 500 | 600 | 700; style: 'normal' };
 
-// Google Fonts serves TTF to clients that don't ask for WOFF2, which is what
-// ImageResponse can read. `text` subsets the file to the glyphs we draw.
-async function loadGoogleFont(family: string, weight: number, text: string): Promise<ArrayBuffer> {
-  const url = `https://fonts.googleapis.com/css2?family=${family}:wght@${weight}&text=${encodeURIComponent(text)}`;
-  const css = await (await fetch(url)).text();
-  const src = css.match(/src: url\((.+?)\) format\('(opentype|truetype)'\)/);
-  if (!src) throw new Error(`no TTF for ${family}`);
-  const res = await fetch(src[1]);
-  if (!res.ok) throw new Error(`font fetch failed: ${res.status}`);
-  return res.arrayBuffer();
+// ImageResponse reads TTF, not the WOFF2 files the pages use. The working
+// directory is packages/web for `next build`, the repo for the tests.
+async function readFont(file: string): Promise<ArrayBuffer> {
+  const inWeb = join(process.cwd(), 'app', 'fonts', file);
+  const data = await readFile(inWeb).catch(() => readFile(join(process.cwd(), 'packages', 'web', 'app', 'fonts', file)));
+  return new Uint8Array(data).buffer;
 }
 
-// The cards are drawn once, at build time, so a card drawn without its fonts
-// stays until the next deploy: try three times before giving up on them.
-async function loadFonts(display: string, mono: string): Promise<Font[]> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const [chakra, plexMono] = await Promise.all([
-        loadGoogleFont('Chakra+Petch', 700, display),
-        loadGoogleFont('IBM+Plex+Mono', 500, mono),
-      ]);
-      return [
-        { name: 'Chakra Petch', data: chakra, weight: 700, style: 'normal' },
-        { name: 'IBM Plex Mono', data: plexMono, weight: 500, style: 'normal' },
-      ];
-    } catch {
-      // Google Fonts didn't answer, or not with a TTF.
-    }
-  }
-  // Offline build: fall back to ImageResponse's bundled sans.
-  return [];
+async function loadFonts(): Promise<Font[]> {
+  const [chakra, plexMono] = await Promise.all([readFont('ChakraPetch-Bold.ttf'), readFont('IBMPlexMono-Medium.ttf')]);
+  return [
+    { name: 'Chakra Petch', data: chakra, weight: 700, style: 'normal' },
+    { name: 'IBM Plex Mono', data: plexMono, weight: 500, style: 'normal' },
+  ];
 }
 
 function Raven() {
@@ -137,11 +122,9 @@ export async function ogCard({
   accent: string;
   sub: string;
 }) {
-  const display = `BYOKY ${headline} ${accent}_`;
-  const mono = `${badge} > byoky.com_ ${sub}`;
-  const fonts = await loadFonts(display, mono);
-  const displayFont = fonts.length ? 'Chakra Petch' : 'sans-serif';
-  const monoFont = fonts.length ? 'IBM Plex Mono' : 'monospace';
+  const fonts = await loadFonts();
+  const displayFont = 'Chakra Petch';
+  const monoFont = 'IBM Plex Mono';
 
   return new ImageResponse(
     (
@@ -205,6 +188,6 @@ export async function ogCard({
     // Without fonts of ours the option is left out: an empty list would take
     // ImageResponse's bundled face away too ("No fonts are loaded"), and the
     // build would fail on a hiccup at Google Fonts.
-    { ...ogSize, ...(fonts.length ? { fonts } : {}) },
+    { ...ogSize, fonts },
   );
 }

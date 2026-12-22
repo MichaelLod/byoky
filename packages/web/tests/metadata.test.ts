@@ -1,11 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Metadata } from 'next';
 
-// next/font/google only works through Next's compiler.
-vi.mock('next/font/google', () => {
-  const font = () => ({ className: '', variable: '', style: { fontFamily: '' } });
-  return { Chakra_Petch: font, IBM_Plex_Mono: font, IBM_Plex_Sans: font };
-});
+// next/font/local only works through Next's compiler.
+vi.mock('next/font/local', () => ({ default: () => ({ className: '', variable: '', style: { fontFamily: '' } }) }));
 
 let root: Metadata;
 beforeAll(async () => {

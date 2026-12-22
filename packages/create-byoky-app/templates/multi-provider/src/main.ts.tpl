@@ -14,7 +14,8 @@ const PROVIDER_CONFIG: Record<
     buildBody: () =>
       JSON.stringify({
         model: 'claude-sonnet-5-5',
-        max_tokens: 128,
+        // Claude may think before it answers, and that counts against max_tokens.
+        max_tokens: 1024,
         messages: [{ role: 'user', content: 'Say hello in one sentence.' }],
       }),
   },
@@ -180,7 +181,10 @@ async function handleTest(providerId: ProviderId): Promise<void> {
 
     let content: string;
     if (providerId === 'anthropic') {
-      content = data.content?.[0]?.text ?? JSON.stringify(data);
+      // Not simply the first block: a thinking block can come before the text.
+      content =
+        data.content?.find((block: { type: string }) => block.type === 'text')?.text ??
+        JSON.stringify(data);
     } else if (providerId === 'openai') {
       content = data.choices?.[0]?.message?.content ?? JSON.stringify(data);
     } else {

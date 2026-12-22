@@ -92,7 +92,8 @@ app.post('/api/generate', async (req, res) => {
       };
       body = JSON.stringify({
         model: 'claude-sonnet-5-5',
-        max_tokens: 256,
+        // Claude may think before it answers, and that counts against max_tokens.
+        max_tokens: 1024,
         messages: [{ role: 'user', content: prompt }],
       });
     } else if (providerId === 'openai') {
@@ -130,7 +131,8 @@ app.post('/api/generate', async (req, res) => {
 
     let content: string;
     if (providerId === 'anthropic') {
-      content = data.content?.[0]?.text ?? '';
+      // Not simply the first block: a thinking block can come before the text.
+      content = data.content?.find((block: { type: string }) => block.type === 'text')?.text ?? '';
     } else if (providerId === 'openai') {
       content = data.choices?.[0]?.message?.content ?? '';
     } else {
