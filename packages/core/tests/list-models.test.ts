@@ -3,7 +3,9 @@ import {
   getListModelsEndpoint,
   getStaticModelsList,
   parseModelsList,
+  chatModels,
 } from '../src/list-models.js';
+import { MODELS } from '../src/models.js';
 
 describe('getListModelsEndpoint', () => {
   it('maps each non-perplexity provider to a path', () => {
@@ -181,6 +183,18 @@ describe('parseModelsList — Anthropic', () => {
     expect(haiku.capabilities?.reasoning).toBe(false);
   });
 
+  it('reads capabilities given as {supported}, as the API sends them since late 2026', () => {
+    // GET /v1/models/claude-sonnet-5-6, 2026-12-22 (shortened).
+    const [m] = parseModelsList('anthropic', { data: [{
+      type: 'model', id: 'claude-sonnet-5-6', display_name: 'Claude Sonnet 5.6', max_input_tokens: 1_000_000,
+      capabilities: {
+        image_input: { supported: true }, structured_outputs: { supported: true },
+        thinking: { supported: true, types: { adaptive: { supported: true }, disabled: { supported: false } } },
+      },
+    }] });
+    expect(m.capabilities).toEqual({ vision: true, structuredOutput: true, reasoning: true });
+  });
+
   it('preserves raw payload', () => {
     const out = parseModelsList('anthropic', fixture);
     expect(out[0].raw).toEqual(fixture.data[0]);
@@ -346,5 +360,65 @@ describe('parseModelsList — error / edge cases', () => {
     expect(parseModelsList('openai', null)).toEqual([]);
     expect(parseModelsList('openai', undefined)).toEqual([]);
     expect(parseModelsList('openai', 'unexpected string')).toEqual([]);
+  });
+});
+
+// What the providers listed on 2026-12-22 (ids only).
+const LISTED: Record<string, string> = {
+  openai: `chat-latest gpt-5-search-api gpt-5-search-api-2025-10-14 gpt-5.1 gpt-5.1-2025-11-13 gpt-5.2 gpt-5.2-2025-12-11 gpt-5.2-pro
+    gpt-5.3-codex gpt-5.4 gpt-5.4-2026-03-05 gpt-5.4-mini gpt-5.4-mini-2026-03-17 gpt-5.4-nano gpt-5.4-nano-2026-03-17 gpt-5.4-pro
+    gpt-5.5 gpt-5.5-2026-04-23 gpt-5.5-pro gpt-5.6-luna gpt-5.6-sol gpt-5.6-terra gpt-6-astra gpt-6-luna gpt-6-sol gpt-6.1-sol
+    gpt-6.1-terra gpt-6.2-astra gpt-6.2-sol gpt-6.3-astra text-embedding-3-small whisper-1 tts-1-hd omni-moderation-latest
+    gpt-4o-transcribe gpt-4o-mini-tts gpt-image-2 gpt-realtime gpt-audio dall-e-3 sora-2 gpt-3.5-turbo-instruct babbage-002`,
+  gemini: `gemini-2.5-flash-preview-tts gemma-4-31b-it gemini-flash-latest gemini-pro-latest gemini-2.5-pro gemini-2.5-flash
+    gemini-2.5-flash-lite gemini-2.5-flash-image gemini-3.1-pro-preview gemini-3-pro-image nano-banana-pro-preview gemini-3.5-flash
+    gemini-omni-1.2-flash gemini-3.5-transcribe gemini-3.6-flash gemini-3.8-flash gemini-4-argon gemini-4-carbon lyria-4
+    gemini-3.8-flash-tts gemini-robotics-er-2-preview gemini-2.5-computer-use-preview-10-2025 gemini-transcribe-1
+    antigravity-preview-latest deep-research-preview-04-2026`,
+  anthropic: `claude-sonnet-5-6 claude-opus-5-6 claude-fable-5-2 claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5 claude-fable-5-1
+    claude-opus-5 claude-sonnet-5 claude-fable-5 claude-opus-4-8 claude-opus-4-7 claude-sonnet-4-6 claude-opus-4-6
+    claude-opus-4-5-20251101 claude-haiku-4-5-20251001`,
+};
+const listed = (providerId: string) => LISTED[providerId].split(/\s+/).map((id) => ({ id, providerId, raw: { id } }));
+
+describe('chatModels — what a group can be pinned to', () => {
+  const ids = (providerId: string) => chatModels(listed(providerId)).map((m) => m.id);
+
+  it('OpenAI: GPT chat models, without snapshots, Pro, Codex, search, audio, images', () => {
+    expect(ids('openai').slice(0, 2)).toEqual(['gpt-5.5', 'gpt-6.3-astra']);
+    expect([...ids('openai')].sort()).toEqual([
+      'chat-latest', 'gpt-5.1', 'gpt-5.2', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-5.5', 'gpt-5.6-luna', 'gpt-5.6-sol',
+      'gpt-5.6-terra', 'gpt-6-astra', 'gpt-6-luna', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra',
+    ]);
+  });
+
+  it('Gemini: models that answer in text', () => {
+    expect([...ids('gemini')].sort()).toEqual([
+      'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-3.1-pro-preview', 'gemini-3.5-flash', 'gemini-3.6-flash',
+      'gemini-3.8-flash', 'gemini-4-argon', 'gemini-4-carbon', 'gemini-flash-latest', 'gemini-pro-latest', 'gemma-4-31b-it',
+    ]);
+  });
+
+  it('Anthropic: all of them, the ones Byoky knows first', () => {
+    const known = MODELS.filter((m) => m.providerId === 'anthropic').map((m) => m.id);
+    expect(ids('anthropic')).toHaveLength(16);
+    expect(ids('anthropic').slice(0, known.length)).toEqual(known);
+    // Known by its dated id: kept.
+    expect(ids('anthropic')).toContain('claude-haiku-4-5-20251001');
+  });
+
+  it('reads the provider\'s own fields where it has them', () => {
+    const pick = (providerId: string, entries: Array<Record<string, unknown>>) =>
+      chatModels(entries.map((raw) => ({ id: String(raw.id), providerId, raw }))).map((m) => m.id);
+    expect(pick('mistral', [{ id: 'mistral-large-latest', capabilities: { completion_chat: true } }, { id: 'codestral-x', capabilities: { completion_chat: false } }]))
+      .toEqual(['mistral-large-latest']);
+    expect(pick('together', [{ id: 'a/chat', type: 'chat' }, { id: 'b/pic', type: 'image' }])).toEqual(['a/chat']);
+    expect(pick('openrouter', [
+      { id: 'x/text', architecture: { output_modalities: ['text'] } }, { id: 'x/pic', architecture: { output_modalities: ['image'] } },
+    ])).toEqual(['x/text']);
+    expect(pick('groq', [{ id: 'llama-3.3-70b-versatile' }, { id: 'whisper-large-v3' }, { id: 'meta-llama/llama-guard-4-12b' }]))
+      .toEqual(['llama-3.3-70b-versatile']);
+    // A local server: whatever the user installed.
+    expect(pick('ollama', [{ id: 'llama3:8b' }, { id: 'nomic-embed-text:latest' }])).toEqual(['llama3:8b']);
   });
 });

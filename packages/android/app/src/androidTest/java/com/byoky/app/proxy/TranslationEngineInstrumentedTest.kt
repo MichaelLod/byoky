@@ -228,7 +228,7 @@ class TranslationEngineInstrumentedTest {
     @Test
     fun autoRouteModelsComeFromCore() {
         assertEquals("gpt-5.5", engine.autoRouteModelFor("openai"))
-        assertEquals("claude-sonnet-4-6", engine.autoRouteModelFor("anthropic"))
+        assertEquals("claude-sonnet-5-5", engine.autoRouteModelFor("anthropic"))
         assertEquals("openai/gpt-5.5", engine.autoRouteModelFor("openrouter"))
         for (skipped in listOf("deepseek", "groq", "azure_openai", "ollama", "lm_studio", "not-a-provider")) {
             assertNull(skipped, engine.autoRouteModelFor(skipped))

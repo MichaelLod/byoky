@@ -2,8 +2,10 @@ import { defineConfig } from 'tsup';
 
 export default defineConfig([
   // Main package: ESM + CJS for Node, extension, and SDK consumers.
+  // `@byoky/core/models` is the model list alone, for code that only names
+  // models (the website, the OpenClaw plugin) and shouldn't carry the rest.
   {
-    entry: ['src/index.ts'],
+    entry: ['src/index.ts', 'src/models.ts'],
     format: ['esm', 'cjs'],
     dts: true,
     clean: true,

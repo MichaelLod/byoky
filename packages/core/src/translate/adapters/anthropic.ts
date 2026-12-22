@@ -718,9 +718,10 @@ function parseClaudeId(model: string): ClaudeId | null {
  *    a forced tool choice with a 400. Haiku 5.5 and the earlier models
  *    accept one.
  *  - Thinking can't be turned off on Opus 5.5, Fable and Mythos (from 5);
- *    `{type:'disabled'}` is a 400 there. Sonnet 5.5 turns it off with
- *    `{type:'between_tools'}` and answers `disabled` with a 400; every other
- *    model answers `between_tools` with a 400. Sonnet 5.5's
+ *    `{type:'disabled'}` is a 400 there, and so it is on Sonnet from 5.6
+ *    on. Sonnet 5.5 alone turns it off with `{type:'between_tools'}` and
+ *    answers `disabled` with a 400; every other model answers
+ *    `between_tools` with a 400. Sonnet 5.5's
  *    `between_tools` and Opus 5's and Haiku 5.5's `disabled` hold only at
  *    effort `high` or below.
  *  - `output_config.effort`: Opus 4.5 takes low/medium/high, Claude 4.6
@@ -732,7 +733,9 @@ function parseClaudeId(model: string): ClaudeId | null {
  * (platform.claude.com/docs/en/api/errors, "Thinking cannot be disabled".
  * Checked live on 2026-11-01: disabled on Opus 5.5, Sonnet 5.5 and Fable
  * 5.1, between_tools on Sonnet 5.5, disabled at xhigh on Opus 5, effort on
- * Haiku 4.5, Sonnet 4.5, Opus 4.6 and Opus 4.5.)
+ * Haiku 4.5, Sonnet 4.5, Opus 4.6 and Opus 4.5; and on 2026-12-22 every
+ * rule on Opus 5.6 and Sonnet 5.6.) A version Byoky hasn't seen follows the
+ * newest one of its line.
  * An id that doesn't parse is treated like a current model on sampling and
  * gets adaptive thinking; its thinking-off form and effort levels are left
  * as the request has them.
@@ -770,7 +773,7 @@ function claudeRequestRules(model: string): ClaudeRequestRules {
       thinkingOff = atLeast(5, 5) ? 'never' : 'disabled';
       thinkingOffUpToHigh = true;
     } else if (line === 'sonnet' && atLeast(5, 5)) {
-      thinkingOff = 'between_tools';
+      thinkingOff = atLeast(5, 6) ? 'never' : 'between_tools';
       thinkingOffUpToHigh = true;
     } else if (line === 'haiku' && atLeast(5, 5)) {
       thinkingOffUpToHigh = true;

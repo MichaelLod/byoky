@@ -41,6 +41,7 @@ import {
 } from './families.js';
 import { installURLFallback } from './url-fallback.js';
 import { modelsForProvider, getModel } from '../models.js';
+import { chatModels, modelListRequest as _modelListRequest, parseModelsList } from '../list-models.js';
 import { autoRouteModelFor as _autoRouteModelFor } from '../routing.js';
 import {
   detectRequestCapabilities as _detectRequestCapabilities,
@@ -156,6 +157,22 @@ interface MobileBridge {
    * capability footer beneath the destination model field.
    */
   describeModel(modelId: string): string | null;
+
+  /**
+   * How to ask a provider which models a key can use, for the group editor:
+   * JSON `{path, headers}`, the path relative to the provider's base URL (or
+   * the credential's own). null when there is nothing to ask: Perplexity has
+   * no list, and an Azure model names a deployment, which its list doesn't.
+   */
+  modelListRequest(providerId: string): string | null;
+
+  /**
+   * The chat models in the provider's answer, as a JSON array of
+   * `{id, displayName}`, the ones Byoky knows first (see chatModels in
+   * list-models.ts); null when it has none or isn't such a list, and the
+   * built-in list (getModelsForProvider) is what to show.
+   */
+  parseModelList(providerId: string, body: string): string | null;
 
   /**
    * Inspect a request body and return the JSON-encoded CapabilitySet it uses
@@ -336,6 +353,20 @@ const bridge: MobileBridge = {
       maxOutput: m.maxOutput,
       capabilities: m.capabilities,
     });
+  },
+  modelListRequest(providerId) {
+    const request = _modelListRequest(providerId);
+    return request && JSON.stringify(request);
+  },
+  parseModelList(providerId, body) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      return null;
+    }
+    const models = chatModels(parseModelsList(providerId, parsed));
+    return models.length > 0 ? JSON.stringify(models.map(({ id, displayName }) => ({ id, displayName: displayName ?? id }))) : null;
   },
   detectRequestCapabilities(body) {
     return JSON.stringify(_detectRequestCapabilities(body));

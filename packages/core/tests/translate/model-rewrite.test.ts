@@ -243,7 +243,12 @@ describe('rewriteRequestModel — Claude thinking off and effort', () => {
   it('leaves thinking out for a model that always thinks', () => {
     // Opus 5.5 and Fable 5.1: 400 ""thinking.type.disabled" is not supported for this model."
     // Fable 5.2 answers the same (live, 2026-12-08).
-    for (const model of ['claude-opus-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-fable-5', 'claude-mythos-5-1']) {
+    // Opus 5.6 and Sonnet 5.6 too, and between_tools as well (live, 2026-12-22);
+    // the versions after them are taken to follow.
+    for (const model of [
+      'claude-opus-5-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-fable-5', 'claude-mythos-5-1',
+      'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-sonnet-5-7', 'claude-sonnet-6',
+    ]) {
       const out = rewrite('anthropic', model, { model: 'claude-opus-4-7', max_tokens: 64, messages: USER, thinking: { type: 'disabled' } });
       expect(out, model).toEqual({ model, max_tokens: 64, messages: USER });
     }
@@ -260,8 +265,10 @@ describe('rewriteRequestModel — Claude thinking off and effort', () => {
       const out = rewrite('anthropic', model, { model: 'claude-sonnet-5-5', max_tokens: 64, messages: USER, thinking: { type: 'between_tools' } });
       expect(out.thinking, model).toEqual({ type: 'disabled' });
     }
-    const always = rewrite('anthropic', 'claude-opus-5-5', { model: 'claude-sonnet-5-5', max_tokens: 64, messages: USER, thinking: { type: 'between_tools' } });
-    expect(always).not.toHaveProperty('thinking');
+    for (const model of ['claude-opus-5-5', 'claude-sonnet-5-6']) {
+      const always = rewrite('anthropic', model, { model: 'claude-sonnet-5-5', max_tokens: 64, messages: USER, thinking: { type: 'between_tools' } });
+      expect(always, model).not.toHaveProperty('thinking');
+    }
   });
 
   it('keeps thinking off as it is where the model takes it', () => {

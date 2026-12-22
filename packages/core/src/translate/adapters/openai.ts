@@ -586,28 +586,25 @@ function isOpenAIReasoningModel(model: string): boolean {
 }
 
 /**
- * OpenAI models with no reasoning_effort 'none' ("GPT-6 Astra and GPT-6.1
- * Sol do not support the none reasoning effort", OpenAI's latest-model
- * guide, checked 2026-11-01; both answer 400 to it). GPT-6.2 Astra and Sol
- * answer the same 400 ("The API rejects requests that set reasoning effort
- * to none", their model pages; checked live 2026-12-08, when every other
- * GPT-5.5..6.1 model took 'none').
- */
-const ALWAYS_REASONING = [
-  /^gpt-6-astra(?![a-z0-9])/i,
-  /^gpt-6\.1-sol(?![a-z0-9])/i,
-  /^gpt-6\.2-(?:astra|sol)(?![a-z0-9])/i,
-];
-
-/**
- * Whether `model` is one of ALWAYS_REASONING where that rule holds: on
+ * Whether `model` has no reasoning_effort 'none', where that rule holds: on
  * OpenAI's own API, Azure's and unknown hosts. Other hosts serve these
  * models their own way.
+ *
+ * It goes by line: Astra from GPT-6 on and Sol from GPT-6.1 on ("GPT-6 Astra
+ * and GPT-6.1 Sol do not support the none reasoning effort", OpenAI's
+ * latest-model guide, 2026-11-01). Live, 'none' is a 400 on 6 Astra, 6.1
+ * Sol, 6.2 Astra and Sol (2026-12-08) and 6.3 Astra (2026-12-22), and taken
+ * by 6 Sol, 6.1 Terra, 6 Luna and every GPT-5.x. A newer Astra or Sol is
+ * taken to follow, since listing versions missed each new one.
  */
 function alwaysReasons(model: string, providerId: string | undefined): boolean {
   if (providerId != null && providerId !== 'openai' && providerId !== 'azure_openai') return false;
   const id = model.replace(/^openai\//i, '');
-  return ALWAYS_REASONING.some((re) => re.test(id));
+  const m = /^gpt-(\d+)(?:\.(\d+))?-(astra|sol)(?![a-z0-9])/i.exec(id);
+  if (!m) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2] ?? 0);
+  return major > 6 || (major === 6 && (m[3].toLowerCase() === 'astra' || minor >= 1));
 }
 
 /**

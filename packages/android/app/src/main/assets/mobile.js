@@ -535,8 +535,28 @@ ${systemText}
   };
   var MODELS = [
     // ─── Anthropic ───────────────────────────────────────────────────────────
-    // Opus 5.5, Sonnet 5.5 and Fable 5.1 and 5.2 reject a forced tool_choice
-    // (`any` / `tool`) with a 400; Haiku 5.5 accepts one.
+    // Opus and Sonnet 5.5 and 5.6 and Fable 5.1 and 5.2 reject a forced
+    // tool_choice (`any` / `tool`) with a 400; Haiku 5.5 accepts one.
+    {
+      id: "claude-opus-5-6",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Opus 5.6",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 8 }]
+    },
+    {
+      id: "claude-sonnet-5-6",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Sonnet 5.6",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 4 }]
+    },
     {
       id: "claude-opus-5-5",
       providerId: "anthropic",
@@ -544,7 +564,8 @@ ${systemText}
       displayName: "Claude Opus 5.5",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false }
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 8 }]
     },
     {
       id: "claude-sonnet-5-5",
@@ -553,7 +574,8 @@ ${systemText}
       displayName: "Claude Sonnet 5.5",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false }
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 4 }]
     },
     {
       id: "claude-haiku-5-5",
@@ -562,7 +584,11 @@ ${systemText}
       displayName: "Claude Haiku 5.5",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [
+        { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.2 },
+        { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625, cacheWriteLong: 1, abovePromptTokens: 1e5 }
+      ]
     },
     {
       id: "claude-fable-5-2",
@@ -571,7 +597,8 @@ ${systemText}
       displayName: "Claude Fable 5.2",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false }
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10, cacheWriteLong: 16 }]
     },
     {
       id: "claude-fable-5-1",
@@ -580,7 +607,8 @@ ${systemText}
       displayName: "Claude Fable 5.1",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false }
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5, cacheWriteLong: 20 }]
     },
     {
       id: "claude-opus-4-7",
@@ -589,7 +617,8 @@ ${systemText}
       displayName: "Claude Opus 4.7",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [{ input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWriteLong: 10 }]
     },
     {
       id: "claude-sonnet-4-6",
@@ -598,7 +627,8 @@ ${systemText}
       displayName: "Claude Sonnet 4.6",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [{ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWriteLong: 6 }]
     },
     {
       id: "claude-haiku-4-5-20251001",
@@ -607,7 +637,8 @@ ${systemText}
       displayName: "Claude Haiku 4.5",
       contextWindow: 2e5,
       maxOutput: 64e3,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [{ input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheWriteLong: 2 }]
     },
     // ─── OpenAI ──────────────────────────────────────────────────────────────
     {
@@ -617,15 +648,44 @@ ${systemText}
       displayName: "GPT-5.5",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [
+        { input: 5, output: 30, cacheRead: 0.5 },
+        { input: 10, output: 45, cacheRead: 1, abovePromptTokens: 272e3 }
+      ]
     },
-    // GPT-6 (model pages checked 2026-11-01, live calls again 2026-12-08):
-    // Astra can't turn reasoning off; Luna can. On Chat Completions, the only
-    // OpenAI API Byoky speaks, Luna calls tools with reasoning off and Astra
-    // not at all ("tool calling requires Responses"; see the OpenAI adapter's
-    // ALWAYS_REASONING), so Astra is marked without tools. GPT-6.2 Astra and
-    // Sol (model pages and live calls 2026-12-08) are like GPT-6 Astra in
-    // this: no reasoning_effort 'none', so no tools on Chat Completions.
+    // GPT-6 (model pages and live calls 2026-11-01, 2026-12-08, 2026-12-22):
+    // the Astras and 6.2 Sol can't turn reasoning off; Terra and Luna can. On
+    // Chat Completions, the only OpenAI API Byoky translates to, Terra and
+    // Luna call tools with reasoning off, the others not at all (see the
+    // OpenAI adapter's alwaysReasons), so those are marked without tools.
+    {
+      id: "gpt-6.3-astra",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6.3 Astra",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+      prices: [
+        { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
+        { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272e3 }
+      ]
+    },
+    {
+      id: "gpt-6.1-terra",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6.1 Terra",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      toolsNeedReasoningOff: true,
+      prices: [
+        { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25, cacheWriteLong: 2.5 },
+        { input: 2, output: 7.5, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5, abovePromptTokens: 272e3 }
+      ]
+    },
     {
       id: "gpt-6.2-astra",
       providerId: "openai",
@@ -633,7 +693,11 @@ ${systemText}
       displayName: "GPT-6.2 Astra",
       contextWindow: 105e4,
       maxOutput: 128e3,
-      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false }
+      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+      prices: [
+        { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
+        { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272e3 }
+      ]
     },
     {
       id: "gpt-6.2-sol",
@@ -642,7 +706,11 @@ ${systemText}
       displayName: "GPT-6.2 Sol",
       contextWindow: 105e4,
       maxOutput: 128e3,
-      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false }
+      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+      prices: [
+        { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5 },
+        { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 10, abovePromptTokens: 272e3 }
+      ]
     },
     {
       id: "gpt-6-astra",
@@ -651,7 +719,11 @@ ${systemText}
       displayName: "GPT-6 Astra",
       contextWindow: 105e4,
       maxOutput: 128e3,
-      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false }
+      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+      prices: [
+        { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, cacheWriteLong: 25 },
+        { input: 20, output: 75, cacheRead: 2, cacheWrite: 25, cacheWriteLong: 50, abovePromptTokens: 272e3 }
+      ]
     },
     {
       id: "gpt-6-luna",
@@ -660,7 +732,12 @@ ${systemText}
       displayName: "GPT-6 Luna",
       contextWindow: 105e4,
       maxOutput: 128e3,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      toolsNeedReasoningOff: true,
+      prices: [
+        { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.25 },
+        { input: 0.2, output: 0.75, cacheRead: 0.02, cacheWrite: 0.25, cacheWriteLong: 0.5, abovePromptTokens: 272e3 }
+      ]
     },
     {
       id: "gpt-5.4",
@@ -669,7 +746,11 @@ ${systemText}
       displayName: "GPT-5.4",
       contextWindow: 1e6,
       maxOutput: 128e3,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [
+        { input: 2.5, output: 15, cacheRead: 0.25 },
+        { input: 5, output: 22.5, cacheRead: 0.5, abovePromptTokens: 272e3 }
+      ]
     },
     {
       id: "gpt-5.4-mini",
@@ -678,7 +759,8 @@ ${systemText}
       displayName: "GPT-5.4 mini",
       contextWindow: 4e5,
       maxOutput: 128e3,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [{ input: 0.75, output: 4.5, cacheRead: 0.075 }]
     },
     {
       id: "gpt-5.4-nano",
@@ -690,7 +772,8 @@ ${systemText}
       // Takes image input on Chat Completions too (OpenAI's model page lists
       // text and image input; checked live 2026-11-01).
       capabilities: FRONTIER,
-      deprecated: { shutdown: "2027-04-01", replacement: "gpt-6-luna" }
+      deprecated: { shutdown: "2027-04-01", replacement: "gpt-6-luna" },
+      prices: [{ input: 0.2, output: 1.25, cacheRead: 0.02 }]
     },
     // ─── Google Gemini ───────────────────────────────────────────────────────
     // 3.6 Flash is the default (see DEFAULT_MODELS): 3.8 Flash, the newer
@@ -702,7 +785,11 @@ ${systemText}
       displayName: "Gemini 3.6 Flash",
       contextWindow: 1048576,
       maxOutput: 65536,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [
+        { input: 0.75, output: 3.75, cacheRead: 0.075 },
+        { input: 1.5, output: 7.5, cacheRead: 0.15, from: "2027-01-01" }
+      ]
     },
     {
       id: "gemini-3.8-flash",
@@ -711,11 +798,16 @@ ${systemText}
       displayName: "Gemini 3.8 Flash",
       contextWindow: 1048576,
       maxOutput: 65536,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [
+        { input: 0.75, output: 3.75, cacheRead: 0.075 },
+        { input: 1.5, output: 7.5, cacheRead: 0.15, from: "2027-01-01" }
+      ]
     },
     // Google serves the 2.5 models only to projects that used them before;
     // they are not deprecated, but new projects get an error and should use
-    // a 3.x Flash.
+    // a 3.x Flash. Their prices are from 2026-11-01: the pricing page has
+    // stopped listing them (2026-12-22).
     {
       id: "gemini-2.5-pro",
       providerId: "gemini",
@@ -723,7 +815,11 @@ ${systemText}
       displayName: "Gemini 2.5 Pro",
       contextWindow: 1048576,
       maxOutput: 65536,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [
+        { input: 1.25, output: 10, cacheRead: 0.125 },
+        { input: 2.5, output: 15, cacheRead: 0.25, abovePromptTokens: 2e5 }
+      ]
     },
     {
       id: "gemini-2.5-flash",
@@ -732,7 +828,8 @@ ${systemText}
       displayName: "Gemini 2.5 Flash",
       contextWindow: 1048576,
       maxOutput: 65536,
-      capabilities: FRONTIER
+      capabilities: FRONTIER,
+      prices: [{ input: 0.3, output: 2.5, cacheRead: 0.03 }]
     },
     // ─── Cohere ──────────────────────────────────────────────────────────────
     {
@@ -750,7 +847,7 @@ ${systemText}
     }
   ];
   var DEFAULT_MODELS = {
-    anthropic: "claude-sonnet-4-6",
+    anthropic: "claude-sonnet-5-5",
     openai: "gpt-5.5",
     gemini: "gemini-3.6-flash",
     cohere: "command-a-03-2025"
@@ -1350,7 +1447,7 @@ ${note}` : note;
         thinkingOff = atLeast(5, 5) ? "never" : "disabled";
         thinkingOffUpToHigh = true;
       } else if (line === "sonnet" && atLeast(5, 5)) {
-        thinkingOff = "between_tools";
+        thinkingOff = atLeast(5, 6) ? "never" : "between_tools";
         thinkingOffUpToHigh = true;
       } else if (line === "haiku" && atLeast(5, 5)) {
         thinkingOffUpToHigh = true;
@@ -2291,15 +2388,14 @@ data: ${JSON.stringify(data)}
     const gpt = /^gpt-(\d+)/i.exec(id);
     return !!gpt && Number(gpt[1]) >= 5;
   }
-  var ALWAYS_REASONING = [
-    /^gpt-6-astra(?![a-z0-9])/i,
-    /^gpt-6\.1-sol(?![a-z0-9])/i,
-    /^gpt-6\.2-(?:astra|sol)(?![a-z0-9])/i
-  ];
   function alwaysReasons(model, providerId) {
     if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
     const id = model.replace(/^openai\//i, "");
-    return ALWAYS_REASONING.some((re) => re.test(id));
+    const m = /^gpt-(\d+)(?:\.(\d+))?-(astra|sol)(?![a-z0-9])/i.exec(id);
+    if (!m) return false;
+    const major = Number(m[1]);
+    const minor = Number(m[2] ?? 0);
+    return major > 6 || major === 6 && (m[3].toLowerCase() === "astra" || minor >= 1);
   }
   function reasoningOffForTools(model, providerId) {
     if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
@@ -5024,6 +5120,243 @@ data: [DONE]
     return true;
   }
 
+  // src/list-models.ts
+  var ENDPOINTS = {
+    openai: { path: "/v1/models", method: "GET" },
+    anthropic: {
+      path: "/v1/models",
+      method: "GET",
+      headers: { "anthropic-version": "2023-06-01" }
+    },
+    gemini: { path: "/v1beta/models", method: "GET" },
+    mistral: { path: "/v1/models", method: "GET" },
+    cohere: { path: "/v1/models", method: "GET" },
+    xai: { path: "/v1/models", method: "GET" },
+    deepseek: { path: "/models", method: "GET" },
+    groq: { path: "/openai/v1/models", method: "GET" },
+    together: { path: "/v1/models", method: "GET" },
+    fireworks: { path: "/inference/v1/models", method: "GET" },
+    openrouter: { path: "/v1/models", method: "GET" },
+    azure_openai: { path: "/openai/models?api-version=2024-10-21", method: "GET" },
+    ollama: { path: "/api/tags", method: "GET" },
+    lm_studio: { path: "/v1/models", method: "GET" }
+  };
+  function getListModelsEndpoint(providerId) {
+    return ENDPOINTS[providerId] ?? null;
+  }
+  function asArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
+  function asRecord(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  }
+  function asString(value) {
+    return typeof value === "string" && value.length > 0 ? value : void 0;
+  }
+  function asNumber(value) {
+    return typeof value === "number" && Number.isFinite(value) ? value : void 0;
+  }
+  function asBool(value) {
+    return typeof value === "boolean" ? value : void 0;
+  }
+  function supported(value) {
+    return asBool(value) ?? asBool(asRecord(value)?.supported);
+  }
+  function parseOpenAiData(providerId, body) {
+    const root = asRecord(body);
+    const data = root ? asArray(root.data) : asArray(body);
+    const out = [];
+    for (const entry of data) {
+      const m = asRecord(entry);
+      if (!m) continue;
+      const id = asString(m.id);
+      if (!id) continue;
+      out.push({
+        id,
+        providerId,
+        displayName: asString(m.display_name) ?? asString(m.name),
+        contextWindow: asNumber(m.context_length) ?? asNumber(m.context_window) ?? asNumber(m.max_context_length),
+        raw: entry
+      });
+    }
+    return out;
+  }
+  function parseAnthropic(providerId, body) {
+    const root = asRecord(body);
+    if (!root) return [];
+    const out = [];
+    for (const entry of asArray(root.data)) {
+      const m = asRecord(entry);
+      if (!m) continue;
+      const id = asString(m.id);
+      if (!id) continue;
+      const caps = asRecord(m.capabilities);
+      const capabilities = {};
+      if (caps) {
+        const vision = supported(caps.vision) ?? supported(caps.image_input);
+        if (vision !== void 0) capabilities.vision = vision;
+        const thinking = supported(caps.thinking) ?? supported(caps.reasoning);
+        if (thinking !== void 0) capabilities.reasoning = thinking;
+        const structured = supported(caps.structured_outputs);
+        if (structured !== void 0) capabilities.structuredOutput = structured;
+      }
+      out.push({
+        id,
+        providerId,
+        displayName: asString(m.display_name),
+        contextWindow: asNumber(m.max_input_tokens),
+        capabilities: Object.keys(capabilities).length > 0 ? capabilities : void 0,
+        raw: entry
+      });
+    }
+    return out;
+  }
+  function parseGemini(providerId, body) {
+    const root = asRecord(body);
+    if (!root) return [];
+    const out = [];
+    for (const entry of asArray(root.models)) {
+      const m = asRecord(entry);
+      if (!m) continue;
+      const fullName = asString(m.name);
+      if (!fullName) continue;
+      const id = fullName.startsWith("models/") ? fullName.slice("models/".length) : fullName;
+      const methods = asArray(m.supportedGenerationMethods).filter((s) => typeof s === "string");
+      if (methods.length > 0 && !methods.includes("generateContent")) continue;
+      const capabilities = {};
+      const thinking = asBool(m.thinking);
+      if (thinking !== void 0) capabilities.reasoning = thinking;
+      out.push({
+        id,
+        providerId,
+        displayName: asString(m.displayName),
+        contextWindow: asNumber(m.inputTokenLimit),
+        capabilities: Object.keys(capabilities).length > 0 ? capabilities : void 0,
+        raw: entry
+      });
+    }
+    return out;
+  }
+  function parseCohere(providerId, body) {
+    const root = asRecord(body);
+    if (!root) return [];
+    const out = [];
+    for (const entry of asArray(root.models)) {
+      const m = asRecord(entry);
+      if (!m) continue;
+      const id = asString(m.name);
+      if (!id) continue;
+      const endpoints = asArray(m.endpoints).filter((s) => typeof s === "string");
+      if (endpoints.length > 0 && !endpoints.includes("chat")) continue;
+      const features = asArray(m.features).filter((s) => typeof s === "string");
+      const capabilities = {};
+      if (features.includes("tools")) capabilities.tools = true;
+      if (features.includes("vision") || features.includes("image_input")) capabilities.vision = true;
+      out.push({
+        id,
+        providerId,
+        contextWindow: asNumber(m.context_length),
+        capabilities: Object.keys(capabilities).length > 0 ? capabilities : void 0,
+        raw: entry
+      });
+    }
+    return out;
+  }
+  function parseOllama(providerId, body) {
+    const root = asRecord(body);
+    if (!root) return [];
+    const out = [];
+    for (const entry of asArray(root.models)) {
+      const m = asRecord(entry);
+      if (!m) continue;
+      const id = asString(m.name) ?? asString(m.model);
+      if (!id) continue;
+      const details = asRecord(m.details);
+      out.push({
+        id,
+        providerId,
+        displayName: id,
+        // Ollama's tags endpoint doesn't return context length — left undefined.
+        raw: entry,
+        ...details && asString(details.parameter_size) ? {} : {}
+      });
+    }
+    return out;
+  }
+  var PARSERS = {
+    // OpenAI-compatible {data: [...]} shape (also covers plain-array providers
+    // like Together — parseOpenAiData falls back to treating the body as an
+    // array when no .data wrapper is present).
+    openai: parseOpenAiData,
+    mistral: parseOpenAiData,
+    xai: parseOpenAiData,
+    deepseek: parseOpenAiData,
+    groq: parseOpenAiData,
+    together: parseOpenAiData,
+    fireworks: parseOpenAiData,
+    openrouter: parseOpenAiData,
+    azure_openai: parseOpenAiData,
+    lm_studio: parseOpenAiData,
+    // Custom shapes
+    anthropic: parseAnthropic,
+    gemini: parseGemini,
+    cohere: parseCohere,
+    ollama: parseOllama
+  };
+  function parseModelsList(providerId, body) {
+    const parser = PARSERS[providerId];
+    if (!parser) return [];
+    return parser(providerId, body);
+  }
+  function modelListRequest(providerId) {
+    if (providerId === "azure_openai") return null;
+    const endpoint = getListModelsEndpoint(providerId);
+    if (!endpoint) return null;
+    const page = providerId === "anthropic" ? "?limit=1000" : providerId === "gemini" ? "?pageSize=1000" : "";
+    return { path: endpoint.path + page, headers: endpoint.headers ?? {} };
+  }
+  var NOT_CHAT = /embed|rerank|moderation|whisper|transcri|(?:^|[-_/])tts|speech|audio|realtime|(?:^|[-_/])(?:image|video|guard|ocr)|safeguard|-image|-guard|-ocr|diffusion|flux|sora|dall-e/i;
+  var OPENAI_CHAT = /^(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
+  var OPENAI_NOT_CHAT = /-pro\b|codex|search|deep-research|instruct/i;
+  var GEMINI_NOT_CHAT = /omni|lyria|banana|robotics|computer-use|antigravity|deep-research|live/i;
+  function isChatModel(model) {
+    const { id, providerId } = model;
+    if (getModel(id)?.providerId === providerId) return true;
+    if (NOT_CHAT.test(id)) return false;
+    const raw = asRecord(model.raw);
+    switch (providerId) {
+      case "openai":
+        return OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id);
+      case "gemini":
+        return !GEMINI_NOT_CHAT.test(id);
+      case "mistral":
+        return asBool(asRecord(raw?.capabilities)?.completion_chat) !== false;
+      case "fireworks":
+        return asBool(raw?.supports_chat) !== false;
+      case "together": {
+        const type = asString(raw?.type);
+        return type === void 0 || type === "chat" || type === "language";
+      }
+      case "openrouter": {
+        const out = asRecord(raw?.architecture)?.output_modalities;
+        return !Array.isArray(out) || out.includes("text");
+      }
+      default:
+        return true;
+    }
+  }
+  function chatModels(list) {
+    const ids = new Set(list.map((m) => m.id));
+    const rank = new Map(MODELS.map((m, i) => [m.id, i]));
+    const chat = list.filter((m) => {
+      if (!isChatModel(m)) return false;
+      const undated = m.id.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");
+      return undated === m.id || !ids.has(undated) || rank.has(m.id);
+    });
+    const known = chat.filter((m) => rank.has(m.id)).sort((a, b) => rank.get(a.id) - rank.get(b.id));
+    return [...known, ...chat.filter((m) => !rank.has(m.id))];
+  }
+
   // src/routing.ts
   var AUTO_ROUTE_MODELS = {
     anthropic: DEFAULT_MODELS.anthropic,
@@ -5124,6 +5457,20 @@ data: [DONE]
         maxOutput: m.maxOutput,
         capabilities: m.capabilities
       });
+    },
+    modelListRequest(providerId) {
+      const request = modelListRequest(providerId);
+      return request && JSON.stringify(request);
+    },
+    parseModelList(providerId, body) {
+      let parsed;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        return null;
+      }
+      const models = chatModels(parseModelsList(providerId, parsed));
+      return models.length > 0 ? JSON.stringify(models.map(({ id, displayName }) => ({ id, displayName: displayName ?? id }))) : null;
     },
     detectRequestCapabilities(body) {
       return JSON.stringify(detectRequestCapabilities(body));

@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   MODELS,
   DEFAULT_MODELS,
+  PRICES_CHECKED,
   getModel,
+  priceFor,
   maxOutputFor,
   capMaxTokens,
   modelsForProvider,
@@ -17,6 +19,7 @@ import {
 import type { RequestLogEntry } from '../../src/types.js';
 import type { IRRequest } from '../../src/translate/ir.js';
 import { anthropicAdapter } from '../../src/translate/adapters/anthropic.js';
+import { openaiAdapter } from '../../src/translate/adapters/openai.js';
 
 describe('MODELS', () => {
   it('contains the documented Anthropic frontier models', () => {
@@ -93,6 +96,39 @@ describe('MODELS', () => {
         tools: false, toolChoice: false, parallelToolCalls: false,
       });
       expect(capabilityGaps({ ...EMPTY_CAPABILITY_SET, tools: true }, m!), id).toEqual(['tools']);
+    }
+  });
+
+  it('has GPT-6.3 Astra and GPT-6.1 Terra as OpenAI documents them', () => {
+    // Model pages and live calls 2026-12-22. Astra: like 6.2 Astra, no
+    // reasoning_effort 'none', so no tools on Chat Completions. Terra takes
+    // them with reasoning off, like Luna.
+    for (const id of ['gpt-6.3-astra', 'gpt-6.1-terra']) {
+      expect(getModel(id), id).toMatchObject({ providerId: 'openai', family: 'openai', contextWindow: 1_050_000, maxOutput: 128_000 });
+    }
+    expect(getModel('gpt-6.3-astra')?.capabilities).toMatchObject({ reasoning: true, vision: true, structuredOutput: true, tools: false, toolChoice: false });
+    expect(getModel('gpt-6.1-terra')?.capabilities.tools).toBe(true);
+  });
+
+  it('marks the models that take tools only with reasoning off, as the OpenAI serializer does', () => {
+    const ir: IRRequest = {
+      system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }] }], maxTokens: 100,
+      tools: [{ name: 'f', parameters: { type: 'object', properties: {} } }],
+    };
+    for (const m of modelsForFamily('openai').filter((m) => m.capabilities.tools)) {
+      const out = JSON.parse(openaiAdapter.serializeRequest(
+        { srcFamily: 'anthropic', dstFamily: 'openai', dstModel: m.id, dstProviderId: 'openai', isStreaming: false, requestId: 'r' }, ir,
+      )) as { reasoning_effort?: string };
+      expect(out.reasoning_effort === 'none', m.id).toBe(m.toolsNeedReasoningOff === true);
+    }
+  });
+
+  it('has Claude Opus 5.6 and Sonnet 5.6 as Anthropic\'s models API describes them', () => {
+    // GET /v1/models/<id> on 2026-12-22: max_input_tokens 1000000, max_tokens
+    // 128000. Live the same day: a forced tool choice is a 400 on both.
+    for (const id of ['claude-opus-5-6', 'claude-sonnet-5-6']) {
+      expect(getModel(id), id).toMatchObject({ providerId: 'anthropic', family: 'anthropic', contextWindow: 1_000_000, maxOutput: 128_000 });
+      expect(getModel(id)?.capabilities.toolChoice, id).toBe(false);
     }
   });
 
@@ -176,6 +212,43 @@ describe('DEFAULT_MODELS', () => {
     expect(getModel(DEFAULT_MODELS.openai)?.family).toBe('openai');
     expect(getModel(DEFAULT_MODELS.gemini)?.family).toBe('gemini');
     expect(getModel(DEFAULT_MODELS.cohere)?.family).toBe('cohere');
+  });
+});
+
+describe('priceFor', () => {
+  const day = (iso: string) => new Date(`${iso}T12:00:00Z`);
+
+  it('follows a price that changes on a date', () => {
+    // "$0.75 through December 31, 2026. $1.50 starting January 1, 2027."
+    expect(priceFor('gemini-3.6-flash', day('2026-12-31'))).toMatchObject({ input: 0.75, output: 3.75, cacheRead: 0.075 });
+    expect(priceFor('gemini-3.6-flash', day('2027-01-01'))).toMatchObject({ input: 1.5, output: 7.5, cacheRead: 0.15 });
+  });
+
+  it('follows a price that depends on the prompt\'s size', () => {
+    // Haiku 5.5: "for prompts up to 100,000 tokens" and "over 100,000 tokens".
+    expect(priceFor('claude-haiku-5-5', day('2026-12-22'), 100_000)).toMatchObject({ input: 0.1, output: 0.5 });
+    expect(priceFor('claude-haiku-5-5', day('2026-12-22'), 100_001)).toMatchObject({ input: 0.5, output: 2.5 });
+    expect(priceFor('gpt-6.3-astra', day('2026-12-22'), 272_001)).toMatchObject({ input: 16, cacheRead: 0.8, output: 60 });
+  });
+
+  it('has none for a model it doesn\'t know or whose price isn\'t published', () => {
+    expect(priceFor('claude-galaxy-9000', day('2026-12-22'))).toBeUndefined();
+    expect(priceFor('command-a-03-2025', day('2026-12-22'))).toBeUndefined();
+  });
+
+  it('every listed price is complete, and its first row holds from any date and prompt size', () => {
+    for (const m of MODELS.filter((m) => m.prices)) {
+      expect(m.prices![0].from, m.id).toBeUndefined();
+      expect(m.prices![0].abovePromptTokens, m.id).toBeUndefined();
+      for (const p of m.prices!) {
+        expect(p.input, m.id).toBeGreaterThan(0);
+        expect(p.output, m.id).toBeGreaterThan(p.input);
+        expect(p.cacheRead, m.id).toBeLessThan(p.input);
+        if (p.from) expect(p.from, m.id).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      }
+    }
+    expect(MODELS.filter((m) => !m.prices).map((m) => m.id)).toEqual(['command-a-03-2025']);
+    for (const date of Object.values(PRICES_CHECKED)) expect(date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });
 

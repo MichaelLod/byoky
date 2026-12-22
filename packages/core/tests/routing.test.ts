@@ -65,7 +65,7 @@ describe('resolveRoute', () => {
       expect(decision!.translation).toEqual({
         srcProviderId: 'openai',
         dstProviderId: 'anthropic',
-        dstModel: 'claude-sonnet-4-6',
+        dstModel: 'claude-sonnet-5-5',
       });
     });
 
@@ -373,7 +373,7 @@ describe('auto cross-family translation', () => {
     expect(decision!.translation).toEqual({
       srcProviderId: 'openai',
       dstProviderId: 'anthropic',
-      dstModel: 'claude-sonnet-4-6',
+      dstModel: 'claude-sonnet-5-5',
     });
     expect(decision!.swap).toBeUndefined();
   });
@@ -482,7 +482,7 @@ describe('auto cross-family translation', () => {
 
 describe('autoRouteModelFor (F015)', () => {
   it('names only models each provider serves', () => {
-    expect(autoRouteModelFor('anthropic')).toBe('claude-sonnet-4-6');
+    expect(autoRouteModelFor('anthropic')).toBe('claude-sonnet-5-5');
     expect(autoRouteModelFor('openai')).toBe('gpt-5.5');
     expect(autoRouteModelFor('gemini')).toBe('gemini-3.6-flash');
     expect(autoRouteModelFor('cohere')).toBe('command-a-03-2025');
@@ -566,7 +566,7 @@ describe('local OpenAI-compatible servers (F032)', () => {
     expect(decision!.translation).toEqual({
       srcProviderId: 'ollama',
       dstProviderId: 'anthropic',
-      dstModel: 'claude-sonnet-4-6',
+      dstModel: 'claude-sonnet-5-5',
     });
   });
 });

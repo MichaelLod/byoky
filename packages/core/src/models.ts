@@ -18,8 +18,11 @@ export type { CapabilitySet } from './types.js';
  * still work for pass-through (no translation) requests; they just can't be
  * the *destination* of a translated request.
  *
- * last verified: 2026-11-01; Claude Fable 5.2 and GPT-6.2 Sol and Astra added
- * on 2026-12-08 from the providers' model pages and live calls.
+ * It is also the one list of models for the rest of Byoky: the website, the
+ * bridge, the templates and the OpenClaw plugin take theirs from here.
+ *
+ * last verified: 2026-12-22, from the providers' model pages, model lists and
+ * live calls. `pnpm models:check` compares it with what they offer now.
  *  - Anthropic: platform.claude.com/docs/en/about-claude/models/overview
  *               platform.claude.com/docs/en/about-claude/model-deprecations
  *  - OpenAI:    developers.openai.com/api/docs/models (and /models/<id>)
@@ -61,6 +64,27 @@ export interface ModelCapabilities {
   reasoning: boolean;
 }
 
+/**
+ * A list price in US dollars per million tokens. The first row of a model
+ * always applies; later ones take over from a date, above a prompt size, or
+ * both, and then hold for the whole request.
+ */
+export interface ModelPrice {
+  input: number;
+  output: number;
+  /** Prompt tokens read from the provider's cache. */
+  cacheRead: number;
+  /** Prompt tokens written to it for the short time (Anthropic 5 minutes,
+   *  OpenAI 30 minutes). Absent: no charge beyond `input`. */
+  cacheWrite?: number;
+  /** ... and for the long one (Anthropic 1 hour, OpenAI 12 hours). */
+  cacheWriteLong?: number;
+  /** The row applies from this ISO date on (UTC). */
+  from?: string;
+  /** The row applies to requests with more prompt tokens than this. */
+  abovePromptTokens?: number;
+}
+
 export interface ModelEntry {
   /** Exact API model id. */
   id: string;
@@ -75,6 +99,18 @@ export interface ModelEntry {
   /** Maximum tokens the model can produce in a single response. */
   maxOutput: number;
   capabilities: ModelCapabilities;
+  /**
+   * Takes tools on Chat Completions only with `reasoning_effort: 'none'`:
+   * OpenAI's models from GPT-5.6 on (see reasoningOffForTools in the OpenAI
+   * adapter, which sets it). A client that can't send that can't use tools
+   * with this model.
+   */
+  toolsNeedReasoningOff?: boolean;
+  /**
+   * What the provider charges, from its pricing page (see PRICES_CHECKED);
+   * absent when it publishes no price. Look one up with `priceFor`.
+   */
+  prices?: ModelPrice[];
   /**
    * Set once the provider has announced a shutdown. The model works until
    * `shutdown` (an ISO date); `replacement` is the provider's recommended
@@ -100,8 +136,28 @@ const FRONTIER: ModelCapabilities = {
 
 export const MODELS: ModelEntry[] = [
   // ─── Anthropic ───────────────────────────────────────────────────────────
-  // Opus 5.5, Sonnet 5.5 and Fable 5.1 and 5.2 reject a forced tool_choice
-  // (`any` / `tool`) with a 400; Haiku 5.5 accepts one.
+  // Opus and Sonnet 5.5 and 5.6 and Fable 5.1 and 5.2 reject a forced
+  // tool_choice (`any` / `tool`) with a 400; Haiku 5.5 accepts one.
+  {
+    id: 'claude-opus-5-6',
+    providerId: 'anthropic',
+    family: 'anthropic',
+    displayName: 'Claude Opus 5.6',
+    contextWindow: 1_000_000,
+    maxOutput: 128_000,
+    capabilities: { ...FRONTIER, toolChoice: false },
+    prices: [{ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 8 }],
+  },
+  {
+    id: 'claude-sonnet-5-6',
+    providerId: 'anthropic',
+    family: 'anthropic',
+    displayName: 'Claude Sonnet 5.6',
+    contextWindow: 1_000_000,
+    maxOutput: 128_000,
+    capabilities: { ...FRONTIER, toolChoice: false },
+    prices: [{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 4 }],
+  },
   {
     id: 'claude-opus-5-5',
     providerId: 'anthropic',
@@ -110,6 +166,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: { ...FRONTIER, toolChoice: false },
+    prices: [{ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 8 }],
   },
   {
     id: 'claude-sonnet-5-5',
@@ -119,6 +176,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: { ...FRONTIER, toolChoice: false },
+    prices: [{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 4 }],
   },
   {
     id: 'claude-haiku-5-5',
@@ -128,6 +186,10 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
+    prices: [
+      { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.2 },
+      { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625, cacheWriteLong: 1, abovePromptTokens: 100_000 },
+    ],
   },
   {
     id: 'claude-fable-5-2',
@@ -137,6 +199,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: { ...FRONTIER, toolChoice: false },
+    prices: [{ input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10, cacheWriteLong: 16 }],
   },
   {
     id: 'claude-fable-5-1',
@@ -146,6 +209,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: { ...FRONTIER, toolChoice: false },
+    prices: [{ input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5, cacheWriteLong: 20 }],
   },
   {
     id: 'claude-opus-4-7',
@@ -155,6 +219,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
+    prices: [{ input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWriteLong: 10 }],
   },
   {
     id: 'claude-sonnet-4-6',
@@ -164,6 +229,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
+    prices: [{ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWriteLong: 6 }],
   },
   {
     id: 'claude-haiku-4-5-20251001',
@@ -173,6 +239,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 200_000,
     maxOutput: 64_000,
     capabilities: FRONTIER,
+    prices: [{ input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheWriteLong: 2 }],
   },
 
   // ─── OpenAI ──────────────────────────────────────────────────────────────
@@ -184,14 +251,43 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
+    prices: [
+      { input: 5, output: 30, cacheRead: 0.5 },
+      { input: 10, output: 45, cacheRead: 1, abovePromptTokens: 272_000 },
+    ],
   },
-  // GPT-6 (model pages checked 2026-11-01, live calls again 2026-12-08):
-  // Astra can't turn reasoning off; Luna can. On Chat Completions, the only
-  // OpenAI API Byoky speaks, Luna calls tools with reasoning off and Astra
-  // not at all ("tool calling requires Responses"; see the OpenAI adapter's
-  // ALWAYS_REASONING), so Astra is marked without tools. GPT-6.2 Astra and
-  // Sol (model pages and live calls 2026-12-08) are like GPT-6 Astra in
-  // this: no reasoning_effort 'none', so no tools on Chat Completions.
+  // GPT-6 (model pages and live calls 2026-11-01, 2026-12-08, 2026-12-22):
+  // the Astras and 6.2 Sol can't turn reasoning off; Terra and Luna can. On
+  // Chat Completions, the only OpenAI API Byoky translates to, Terra and
+  // Luna call tools with reasoning off, the others not at all (see the
+  // OpenAI adapter's alwaysReasons), so those are marked without tools.
+  {
+    id: 'gpt-6.3-astra',
+    providerId: 'openai',
+    family: 'openai',
+    displayName: 'GPT-6.3 Astra',
+    contextWindow: 1_050_000,
+    maxOutput: 128_000,
+    capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+    prices: [
+      { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
+      { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272_000 },
+    ],
+  },
+  {
+    id: 'gpt-6.1-terra',
+    providerId: 'openai',
+    family: 'openai',
+    displayName: 'GPT-6.1 Terra',
+    contextWindow: 1_050_000,
+    maxOutput: 128_000,
+    capabilities: FRONTIER,
+    toolsNeedReasoningOff: true,
+    prices: [
+      { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25, cacheWriteLong: 2.5 },
+      { input: 2, output: 7.5, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5, abovePromptTokens: 272_000 },
+    ],
+  },
   {
     id: 'gpt-6.2-astra',
     providerId: 'openai',
@@ -200,6 +296,10 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+    prices: [
+      { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
+      { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272_000 },
+    ],
   },
   {
     id: 'gpt-6.2-sol',
@@ -209,6 +309,10 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+    prices: [
+      { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5 },
+      { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 10, abovePromptTokens: 272_000 },
+    ],
   },
   {
     id: 'gpt-6-astra',
@@ -218,6 +322,10 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+    prices: [
+      { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, cacheWriteLong: 25 },
+      { input: 20, output: 75, cacheRead: 2, cacheWrite: 25, cacheWriteLong: 50, abovePromptTokens: 272_000 },
+    ],
   },
   {
     id: 'gpt-6-luna',
@@ -227,6 +335,11 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
+    toolsNeedReasoningOff: true,
+    prices: [
+      { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.25 },
+      { input: 0.2, output: 0.75, cacheRead: 0.02, cacheWrite: 0.25, cacheWriteLong: 0.5, abovePromptTokens: 272_000 },
+    ],
   },
   {
     id: 'gpt-5.4',
@@ -236,6 +349,10 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
+    prices: [
+      { input: 2.5, output: 15, cacheRead: 0.25 },
+      { input: 5, output: 22.5, cacheRead: 0.5, abovePromptTokens: 272_000 },
+    ],
   },
   {
     id: 'gpt-5.4-mini',
@@ -245,6 +362,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 400_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
+    prices: [{ input: 0.75, output: 4.5, cacheRead: 0.075 }],
   },
   {
     id: 'gpt-5.4-nano',
@@ -257,6 +375,7 @@ export const MODELS: ModelEntry[] = [
     // text and image input; checked live 2026-11-01).
     capabilities: FRONTIER,
     deprecated: { shutdown: '2027-04-01', replacement: 'gpt-6-luna' },
+    prices: [{ input: 0.2, output: 1.25, cacheRead: 0.02 }],
   },
 
   // ─── Google Gemini ───────────────────────────────────────────────────────
@@ -270,6 +389,10 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_048_576,
     maxOutput: 65_536,
     capabilities: FRONTIER,
+    prices: [
+      { input: 0.75, output: 3.75, cacheRead: 0.075 },
+      { input: 1.5, output: 7.5, cacheRead: 0.15, from: '2027-01-01' },
+    ],
   },
   {
     id: 'gemini-3.8-flash',
@@ -279,10 +402,15 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_048_576,
     maxOutput: 65_536,
     capabilities: FRONTIER,
+    prices: [
+      { input: 0.75, output: 3.75, cacheRead: 0.075 },
+      { input: 1.5, output: 7.5, cacheRead: 0.15, from: '2027-01-01' },
+    ],
   },
   // Google serves the 2.5 models only to projects that used them before;
   // they are not deprecated, but new projects get an error and should use
-  // a 3.x Flash.
+  // a 3.x Flash. Their prices are from 2026-11-01: the pricing page has
+  // stopped listing them (2026-12-22).
   {
     id: 'gemini-2.5-pro',
     providerId: 'gemini',
@@ -291,6 +419,10 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_048_576,
     maxOutput: 65_536,
     capabilities: FRONTIER,
+    prices: [
+      { input: 1.25, output: 10, cacheRead: 0.125 },
+      { input: 2.5, output: 15, cacheRead: 0.25, abovePromptTokens: 200_000 },
+    ],
   },
   {
     id: 'gemini-2.5-flash',
@@ -300,6 +432,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_048_576,
     maxOutput: 65_536,
     capabilities: FRONTIER,
+    prices: [{ input: 0.3, output: 2.5, cacheRead: 0.03 }],
   },
 
   // ─── Cohere ──────────────────────────────────────────────────────────────
@@ -324,7 +457,11 @@ export const MODELS: ModelEntry[] = [
  *
  * Pick the family flagship: highest-capability, broadest context, full feature
  * set, and callable by every account. The mini/nano variants are not
- * defaults — users can opt in explicitly. Gemini's is 3.6 Flash, a stable
+ * defaults — users can opt in explicitly. Claude's is Sonnet 5.5 and not
+ * 5.6: apps routed here bring their own output limits, and 5.6 always
+ * thinks. Of 60 translated calls each with limits of 5 to 50 tokens (live,
+ * 2026-12-22), 4.6 and 5.5 answered all, 5.6 left 5 empty, all at 10 tokens
+ * or less; 5.5 costs a third less than 4.6. Gemini's is 3.6 Flash, a stable
  * model with no shutdown announced (ai.google.dev/gemini-api/docs/
  * deprecations, checked 2026-11-02): 3.8 Flash, the one Google points new
  * projects to, failed every call on 2 Nov 2026 (503 "high demand" or no
@@ -333,11 +470,44 @@ export const MODELS: ModelEntry[] = [
  * checked against Gemini 4 Argon's request rules.
  */
 export const DEFAULT_MODELS: Record<ModelFamily, string> = {
-  anthropic: 'claude-sonnet-4-6',
+  anthropic: 'claude-sonnet-5-5',
   openai: 'gpt-5.5',
   gemini: 'gemini-3.6-flash',
   cohere: 'command-a-03-2025',
 };
+
+/**
+ * When each provider's prices above were last compared with its pricing
+ * page. `pnpm models:check` asks for a look after 90 days.
+ *  - platform.claude.com/docs/en/about-claude/pricing
+ *  - developers.openai.com/api/docs/pricing (Standard tier)
+ *  - ai.google.dev/gemini-api/docs/pricing (paid Standard tier; storage of
+ *    cached tokens is billed by the hour and not listed here)
+ *  - cohere.com/pricing (names no price for Command A)
+ */
+export const PRICES_CHECKED: Record<ModelFamily, string> = {
+  anthropic: '2026-12-22',
+  openai: '2026-12-22',
+  gemini: '2026-12-22',
+  cohere: '2026-12-22',
+};
+
+/**
+ * The list price of a request to `model` at `at` with `promptTokens` tokens
+ * in its prompt (cached ones included), or undefined when the registry has
+ * no price for it. Never a guess: an unknown price is not zero.
+ */
+export function priceFor(model: string, at: Date, promptTokens = 0): ModelPrice | undefined {
+  const day = at.toISOString().slice(0, 10);
+  const rows = (getModel(model)?.prices ?? []).filter(
+    (p) => (p.from ?? '') <= day && promptTokens > (p.abovePromptTokens ?? -1),
+  );
+  // The newest price first, then the highest prompt size it has a row for.
+  const newest = rows.reduce((d, p) => ((p.from ?? '') > d ? p.from! : d), '');
+  return rows
+    .filter((p) => (p.from ?? '') === newest)
+    .sort((a, b) => (b.abovePromptTokens ?? -1) - (a.abovePromptTokens ?? -1))[0];
+}
 
 /**
  * Look up a model by its exact API id. Returns undefined for unknown ids

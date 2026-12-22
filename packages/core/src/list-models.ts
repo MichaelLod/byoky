@@ -18,7 +18,7 @@
  *  - perplexity:     no endpoint — hardcoded list (see PERPLEXITY_MODELS)
  */
 
-import type { ModelCapabilities } from './models.js';
+import { MODELS, getModel, type ModelCapabilities } from './models.js';
 
 export interface ModelInfo {
   /** Exact model ID to use in the API call. */
@@ -159,6 +159,11 @@ function asBool(value: unknown): boolean | undefined {
   return typeof value === 'boolean' ? value : undefined;
 }
 
+/** A capability as Anthropic lists it: `{ supported: true, ... }`, or a plain boolean. */
+function supported(value: unknown): boolean | undefined {
+  return asBool(value) ?? asBool(asRecord(value)?.supported);
+}
+
 function parseOpenAiData(providerId: string, body: unknown): ModelInfo[] {
   const root = asRecord(body);
   const data = root ? asArray(root.data) : asArray(body);
@@ -192,11 +197,11 @@ function parseAnthropic(providerId: string, body: unknown): ModelInfo[] {
     const caps = asRecord(m.capabilities);
     const capabilities: Partial<ModelCapabilities> = {};
     if (caps) {
-      const vision = asBool(caps.vision) ?? asBool(caps.image_input);
+      const vision = supported(caps.vision) ?? supported(caps.image_input);
       if (vision !== undefined) capabilities.vision = vision;
-      const thinking = asBool(caps.thinking) ?? asBool(caps.reasoning);
+      const thinking = supported(caps.thinking) ?? supported(caps.reasoning);
       if (thinking !== undefined) capabilities.reasoning = thinking;
-      const structured = asBool(caps.structured_outputs);
+      const structured = supported(caps.structured_outputs);
       if (structured !== undefined) capabilities.structuredOutput = structured;
     }
     out.push({
@@ -323,4 +328,86 @@ export function parseModelsList(providerId: string, body: unknown): ModelInfo[] 
   const parser = PARSERS[providerId];
   if (!parser) return [];
   return parser(providerId, body);
+}
+
+// ─── Choosing a model ──────────────────────────────────────────────────────
+
+/**
+ * How the wallet asks a provider which models a key can use, for the group
+ * editor: a path relative to the provider's base URL (or the credential's
+ * own) and headers besides the key. null when there is nothing to ask:
+ * Perplexity has no list, and an Azure model names a deployment, which
+ * Azure's list doesn't.
+ */
+export function modelListRequest(providerId: string): { path: string; headers: Record<string, string> } | null {
+  if (providerId === 'azure_openai') return null;
+  const endpoint = getListModelsEndpoint(providerId);
+  if (!endpoint) return null;
+  // All of them on one page: Anthropic sends 20 and Gemini 50 unless asked.
+  const page = providerId === 'anthropic' ? '?limit=1000' : providerId === 'gemini' ? '?pageSize=1000' : '';
+  return { path: endpoint.path + page, headers: endpoint.headers ?? {} };
+}
+
+/** Names of models that don't hold a chat, whatever the provider. */
+const NOT_CHAT =
+  /embed|rerank|moderation|whisper|transcri|(?:^|[-_/])tts|speech|audio|realtime|(?:^|[-_/])(?:image|video|guard|ocr)|safeguard|-image|-guard|-ocr|diffusion|flux|sora|dall-e/i;
+
+/**
+ * OpenAI lists every model it has, by id alone. Chat Completions serves the
+ * GPT and o-series models, but not the Pro, Codex, search and deep research
+ * ones (Responses API only) or the old instruct models.
+ */
+const OPENAI_CHAT = /^(?:gpt-\d|o\d|chatgpt-|chat-latest)/i;
+const OPENAI_NOT_CHAT = /-pro\b|codex|search|deep-research|instruct/i;
+
+/** Gemini models that answer generateContent with something else than text, or only as part of a product. */
+const GEMINI_NOT_CHAT = /omni|lyria|banana|robotics|computer-use|antigravity|deep-research|live/i;
+
+/**
+ * Whether a listed model can answer a chat request, as far as the list
+ * tells: from the provider's own fields where it has them, else by name.
+ */
+export function isChatModel(model: ModelInfo): boolean {
+  const { id, providerId } = model;
+  if (getModel(id)?.providerId === providerId) return true;
+  if (NOT_CHAT.test(id)) return false;
+  const raw = asRecord(model.raw);
+  switch (providerId) {
+    case 'openai':
+      return OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id);
+    case 'gemini':
+      return !GEMINI_NOT_CHAT.test(id);
+    case 'mistral':
+      return asBool(asRecord(raw?.capabilities)?.completion_chat) !== false;
+    case 'fireworks':
+      return asBool(raw?.supports_chat) !== false;
+    case 'together': {
+      const type = asString(raw?.type);
+      return type === undefined || type === 'chat' || type === 'language';
+    }
+    case 'openrouter': {
+      const out = asRecord(raw?.architecture)?.output_modalities;
+      return !Array.isArray(out) || out.includes('text');
+    }
+    default:
+      return true;
+  }
+}
+
+/**
+ * The chat models of a provider's list, for choosing one: those Byoky knows
+ * first, in the registry's order, then the others as the
+ * provider lists them. A dated snapshot is left out when its undated name is
+ * there too, unless it is the name Byoky knows.
+ */
+export function chatModels(list: ModelInfo[]): ModelInfo[] {
+  const ids = new Set(list.map((m) => m.id));
+  const rank = new Map(MODELS.map((m, i) => [m.id, i]));
+  const chat = list.filter((m) => {
+    if (!isChatModel(m)) return false;
+    const undated = m.id.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, '');
+    return undated === m.id || !ids.has(undated) || rank.has(m.id);
+  });
+  const known = chat.filter((m) => rank.has(m.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  return [...known, ...chat.filter((m) => !rank.has(m.id))];
 }
