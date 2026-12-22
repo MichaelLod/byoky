@@ -107,12 +107,10 @@ final class ByokyMarketingTests: XCTestCase {
         }
         let urlField = app.textFields["addApp.url"]
         XCTAssertTrue(urlField.waitForExistence(timeout: 5.0), "Add app sheet missing")
-        urlField.tap()
-        urlField.typeText("byoky.com/chat")
+        urlField.tapAndType("byoky.com/chat")
         let nameField = app.textFields["addApp.name"]
         if nameField.waitForExistence(timeout: 2.0) {
-            nameField.tap()
-            nameField.typeText("Byoky Chat")
+            nameField.tapAndType("Byoky Chat")
         }
         phase("05-add-app-form", sleep: 1.5)
 

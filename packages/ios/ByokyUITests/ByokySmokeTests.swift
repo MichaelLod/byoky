@@ -1,5 +1,22 @@
 import XCTest
 
+extension XCUIElement {
+    /// Tap a text field, and type once it has the keyboard. On a busy
+    /// simulator a tap gets lost now and then, and no waiting brings the
+    /// focus: tap again. Use it instead of `tap()` and `typeText()`.
+    func tapAndType(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<3 {
+            tap()
+            let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: self)
+            if XCTWaiter().wait(for: [focused], timeout: 5) == .completed {
+                typeText(text)
+                return
+            }
+        }
+        XCTFail("\(self) never got the keyboard", file: file, line: line)
+    }
+}
+
 /// Smoke test — proves the XCUITest target boots and the Byoky app launches
 /// to a known entry screen. This is deliberately minimal; the screen walk
 /// (wallet, apps, connected apps) lives in ByokyMarketingTests.
@@ -60,23 +77,9 @@ final class ByokyWalletUITests: XCTestCase {
         XCTAssertTrue(password.waitForExistence(timeout: 5))
         // Return moves on to Confirm and then creates the wallet; on a
         // smaller phone the keyboard covers both Confirm and the button.
-        type("CorrectHorse12!\n", into: password)
+        password.tapAndType("CorrectHorse12!\n")
         app.secureTextFields["onboarding.confirmPassword"].typeText("CorrectHorse12!\n")
         XCTAssertTrue(app.buttons["wallet.settings"].waitForExistence(timeout: 30))
-    }
-
-    /// Tap `field`, and type once it has the keyboard. On a busy simulator a
-    /// tap gets lost now and then, and no waiting brings the focus: tap again.
-    private func type(_ text: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<3 {
-            field.tap()
-            let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
-            if XCTWaiter().wait(for: [focused], timeout: 5) == .completed {
-                field.typeText(text)
-                return
-            }
-        }
-        XCTFail("\(field) never got the keyboard", file: file, line: line)
     }
 
     private func addOpenAIKey() {
@@ -89,7 +92,7 @@ final class ByokyWalletUITests: XCTestCase {
         openai.tap()
         let key = app.secureTextFields["credentialEntry.apiKey"]
         XCTAssertTrue(key.waitForExistence(timeout: 5))
-        type("sk-test-not-a-real-key", into: key)
+        key.tapAndType("sk-test-not-a-real-key")
         app.buttons["credentialEntry.save"].tap()
         XCTAssertTrue(app.buttons["wallet.credential.rename"].waitForExistence(timeout: 10))
     }
@@ -100,8 +103,8 @@ final class ByokyWalletUITests: XCTestCase {
         if empty.waitForExistence(timeout: 2) { empty.tap() } else { app.buttons["apps.addApp"].tap() }
         let url = app.textFields["addApp.url"]
         XCTAssertTrue(url.waitForExistence(timeout: 5))
-        type(address, into: url)
-        type(name, into: app.textFields["addApp.name"])
+        url.tapAndType(address)
+        app.textFields["addApp.name"].tapAndType(name)
         app.buttons["addApp.submit"].tap()
     }
 
@@ -119,7 +122,7 @@ final class ByokyWalletUITests: XCTestCase {
         app.buttons["addCredential.provider.openai"].tap()
         let key = app.secureTextFields["credentialEntry.apiKey"]
         XCTAssertTrue(key.waitForExistence(timeout: 5))
-        type("sk-test-not-a-real-key", into: key)
+        key.tapAndType("sk-test-not-a-real-key")
         app.buttons["credentialEntry.save"].tap()
 
         let usage = app.buttons["wallet.credential.usage"]
@@ -187,7 +190,7 @@ final class ByokyWalletUITests: XCTestCase {
         create.tap()
         let name = app.textFields["groupEditor.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
-        type("Coding", into: name)
+        name.tapAndType("Coding")
         app.buttons["groupEditor.save"].tap()
 
         let options = app.buttons["Options for Coding"]
@@ -257,8 +260,7 @@ final class ByokyWalletUITests: XCTestCase {
         XCTAssertTrue(setupToken.waitForExistence(timeout: 5))
         setupToken.tap()
         let key = app.secureTextFields["credentialEntry.apiKey"]
-        key.tap()
-        key.typeText("sk-ant-oat01-not-a-real-token")
+        key.tapAndType("sk-ant-oat01-not-a-real-token")
         app.buttons["credentialEntry.save"].tap()
         XCTAssertTrue(app.buttons["wallet.credential.rename"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Setup Token"].exists)
@@ -353,11 +355,9 @@ final class ConnectedAppsUITests: XCTestCase {
         app.buttons["groups.create"].tap()
         let name = app.textFields["groupEditor.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.tap()
-        name.typeText("Coding assistants for work")
+        name.tapAndType("Coding assistants for work")
         let model = app.textFields["groupEditor.model"]
-        model.tap()
-        model.typeText("claude-haiku-4-5-20251001")
+        model.tapAndType("claude-haiku-4-5-20251001")
         app.buttons["groupEditor.save"].tap()
 
         let modelPill = app.staticTexts["claude-haiku-4-5-20251001"]

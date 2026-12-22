@@ -23,8 +23,7 @@ final class OnboardingPasswordTests: XCTestCase {
     private func typePasswords(_ password: String, confirm: String) {
         let field = app.secureTextFields["onboarding.password"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText(password + "\n")
+        field.tapAndType(password + "\n")
         app.secureTextFields["onboarding.confirmPassword"].typeText(confirm)
     }
 

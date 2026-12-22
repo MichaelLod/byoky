@@ -28,7 +28,7 @@ The phones' log entries hold `actualProviderId` and `actualModel`, but no key id
 
 **Name at most two asked-for models.** "asked for a, b and 2 more" under the model that answered, worded the same in all three wallets. The extension's statistics get it too; its request history already shows both models.
 
-**A lost tap needs a second tap.** The nightly UI test failed because the tap on the name field had no effect while the simulator was busy, and focus never came, 13 seconds later either. Waiting longer wouldn't have helped, so the helper taps again, up to three times.
+**A lost tap needs a second tap.** The nightly UI test failed because the tap on the name field had no effect while the simulator was busy, and focus never came, 13 seconds later either. Waiting longer wouldn't have helped, so the helper taps again, up to three times. All UI test classes share it. Checked by dropping every first tap: 20 fields needed the second one, and all 15 tests passed.
 
 ## Risks / Trade-offs
 
