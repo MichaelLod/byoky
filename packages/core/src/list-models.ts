@@ -375,8 +375,11 @@ export function isChatModel(model: ModelInfo): boolean {
   switch (providerId) {
     case 'openai':
       return OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id);
-    case 'gemini':
-      return !GEMINI_NOT_CHAT.test(id);
+    case 'gemini': {
+      // Google also lists models it names no method for (genie-4).
+      const methods = raw?.supportedGenerationMethods;
+      return Array.isArray(methods) && methods.includes('generateContent') && !GEMINI_NOT_CHAT.test(id);
+    }
     case 'mistral':
       return asBool(asRecord(raw?.capabilities)?.completion_chat) !== false;
     case 'fireworks':

@@ -483,17 +483,15 @@ private struct MoveToGroupSheet: View {
     let session: Session
 
     /// Pending capability-gap confirmation. When set, the user has tapped a
-    /// group whose model lacks features the app has been using; we surface
-    /// a confirmation alert before committing the move so a misroute doesn't
-    /// silently start failing requests.
+    /// group whose model lacks features the app has been using, or may lack
+    /// them; we surface a confirmation alert before committing the move so a
+    /// misroute doesn't silently start failing requests.
     @State private var pendingMove: PendingMove?
 
     private struct PendingMove: Identifiable {
         let id = UUID()
         let groupId: String
-        let groupName: String
-        let model: String
-        let gapLabels: [String]
+        let warning: CapabilityWarning
     }
 
     private var orderedGroups: [Group] {
@@ -520,22 +518,13 @@ private struct MoveToGroupSheet: View {
     /// model — pass-through groups can't introduce a capability mismatch.
     private func gapsFor(group: Group) -> PendingMove? {
         guard let model = group.model, !model.isEmpty else { return nil }
-        guard let json = TranslationEngine.shared.describeModel(model),
-              let data = json.data(using: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let caps = parsed["capabilities"] as? [String: Bool] else {
-            return nil
-        }
+        let described = TranslationEngine.shared.describeModel(model)
+            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
         let appEntries = wallet.requestLogs.filter { $0.appOrigin == session.appOrigin }
-        let used = detectAppCapabilities(appEntries)
-        let gaps = capabilityGaps(used: used, modelCapabilities: caps)
-        guard !gaps.isEmpty else { return nil }
-        return PendingMove(
-            groupId: group.id,
-            groupName: group.name,
-            model: model,
-            gapLabels: gaps.map(capabilityLabel),
-        )
+        return CapabilityWarning(
+            host: displayHost, groupName: group.name, model: model,
+            used: detectAppCapabilities(appEntries), capabilities: described?["capabilities"] as? [String: Bool]
+        ).map { PendingMove(groupId: group.id, warning: $0) }
     }
 
     private func commitMove(to groupId: String) {
@@ -614,17 +603,11 @@ private struct MoveToGroupSheet: View {
             }
             .alert(item: $pendingMove) { pending in
                 Alert(
-                    title: Text("Capability mismatch"),
-                    message: Text(
-                        "\(displayHost) has used \(pending.gapLabels.joined(separator: ", ")) in past requests, but \(pending.model) in \(pending.groupName) does not support "
-                        + (pending.gapLabels.count == 1 ? "it" : "one or more of these")
-                        + ". Requests using "
-                        + (pending.gapLabels.count == 1 ? "that feature" : "those features")
-                        + " will fail until you switch back."
-                    ),
-                    primaryButton: .destructive(Text("Move anyway")) {
-                        commitMove(to: pending.groupId)
-                    },
+                    title: Text(pending.warning.title),
+                    message: Text(pending.warning.message),
+                    primaryButton: pending.warning.isUnknownModel
+                        ? .default(Text("Move anyway")) { commitMove(to: pending.groupId) }
+                        : .destructive(Text("Move anyway")) { commitMove(to: pending.groupId) },
                     secondaryButton: .cancel()
                 )
             }
@@ -664,11 +647,21 @@ struct GroupEditorSheet: View {
     @State private var pinValue: String = ""
     @State private var model: String = ""
     @State private var error: String?
-    @State private var suggestedModels: [(id: String, displayName: String)] = []
+    /// Byoky's own list for the provider, and the provider's for the key
+    /// this group would use, once it is there.
+    @State private var suggestedModels: [OfferedModel] = []
+    @State private var keyModels: [OfferedModel]?
     @State private var selectedModelInfo: String?
 
     private var matchingCredentials: [Credential] {
         wallet.credentials.filter { $0.providerId == providerId }
+    }
+
+    /// A provider can list hundreds; typing finds the rest.
+    private static let shownModels = 50
+
+    private var offeredModels: [OfferedModel] {
+        OfferedModel.matching(model, in: keyModels ?? suggestedModels)
     }
 
     private var navTitle: String {
@@ -758,8 +751,8 @@ struct GroupEditorSheet: View {
                         }
                         .accessibilityIdentifier("groupEditor.model")
 
-                    if !suggestedModels.isEmpty {
-                        ForEach(suggestedModels, id: \.id) { entry in
+                    if !offeredModels.isEmpty {
+                        ForEach(offeredModels.prefix(Self.shownModels), id: \.id) { entry in
                             Button {
                                 model = entry.id
                                 updateModelInfo(for: entry.id)
@@ -774,6 +767,12 @@ struct GroupEditorSheet: View {
                                         .foregroundStyle(Theme.dim)
                                 }
                             }
+                            .accessibilityIdentifier("groupEditor.offered.\(entry.id)")
+                        }
+                        if offeredModels.count > Self.shownModels {
+                            Text("\(offeredModels.count - Self.shownModels) more. Type part of a name to find them.")
+                                .font(.caption)
+                                .foregroundStyle(Theme.fog)
                         }
                     }
                 } header: {
@@ -782,6 +781,8 @@ struct GroupEditorSheet: View {
                     ListFooter {
                         if let info = selectedModelInfo {
                             Text(info).font(.mono(11, relativeTo: .caption))
+                        } else if !model.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Text("Byoky doesn’t know this model yet, so it can’t tell whether it supports tools or images. You can use it anyway.")
                         } else {
                             Text("Leave empty to pass through whatever model the app requested. Apps routed here from another provider family then get the provider's default model (Anthropic, OpenAI, Gemini, Cohere and OpenRouter have one); other providers need a model set here.")
                         }
@@ -821,6 +822,11 @@ struct GroupEditorSheet: View {
                 loadSuggestedModels(for: providerId)
                 if !model.isEmpty { updateModelInfo(for: model) }
             }
+            .task(id: "\(providerId) \(pinValue)") {
+                keyModels = nil
+                let listed = await KeyModels.shared.list(providerId: providerId, pin: pinValue.nilIfEmpty, wallet: wallet)
+                if !Task.isCancelled { keyModels = listed }
+            }
         }
     }
 
@@ -828,17 +834,7 @@ struct GroupEditorSheet: View {
     /// the JS bridge. Empty list means the registry has no entries — the
     /// user can still type a custom model name.
     private func loadSuggestedModels(for provider: String) {
-        let json = TranslationEngine.shared.getModelsForProvider(provider)
-        guard let data = json.data(using: .utf8),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            suggestedModels = []
-            return
-        }
-        suggestedModels = arr.compactMap { entry in
-            guard let id = entry["id"] as? String,
-                  let displayName = entry["displayName"] as? String else { return nil }
-            return (id: id, displayName: displayName)
-        }
+        suggestedModels = OfferedModel.decode(TranslationEngine.shared.getModelsForProvider(provider))
     }
 
     /// Look up the chosen model in the registry and produce a one-line

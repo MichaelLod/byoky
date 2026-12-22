@@ -224,6 +224,11 @@ final class ProxyURLSession: NSObject, URLSessionTaskDelegate {
         try await session.bytes(for: request, delegate: self)
     }
 
+    /// The whole response for `request`: for the wallet's own short calls.
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await session.data(for: request, delegate: self)
+    }
+
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,

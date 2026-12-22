@@ -35,10 +35,12 @@ import com.byoky.app.data.RequestLog
 import com.byoky.app.data.Session
 import com.byoky.app.data.TokenAllowance
 import com.byoky.app.data.WalletStore
-import com.byoky.app.data.capabilityGaps
-import com.byoky.app.data.capabilityLabel
+import com.byoky.app.data.CapabilityWarning
+import com.byoky.app.data.capabilityWarning
 import com.byoky.app.data.detectAppCapabilities
 import com.byoky.app.data.formatTokens
+import com.byoky.app.proxy.KeyModels
+import com.byoky.app.proxy.OfferedModel
 import com.byoky.app.proxy.TranslationEngine
 import com.byoky.app.ui.components.CapsText
 import com.byoky.app.ui.components.DialogButton
@@ -68,17 +70,14 @@ import kotlinx.coroutines.withContext
  */
 /**
  * Pending capability-gap confirmation. Set when the user has tapped a target
- * group whose model lacks features the app has been using; we surface a
- * confirmation dialog before committing the move so a misroute doesn't
- * silently start failing requests.
+ * group whose model lacks features the app has been using, or may lack them;
+ * we surface a confirmation dialog before committing the move so a misroute
+ * doesn't silently start failing requests.
  */
 private data class PendingCapabilityMove(
     val origin: String,
-    val displayHost: String,
     val groupId: String,
-    val groupName: String,
-    val model: String,
-    val gapLabels: List<String>,
+    val warning: CapabilityWarning,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -239,18 +238,8 @@ fun AppsScreen(wallet: WalletStore) {
     pendingMove?.let { pending ->
         RetroDialog(
             onDismissRequest = { pendingMove = null },
-            title = "Capability mismatch",
-            text = {
-                val singular = pending.gapLabels.size == 1
-                Text(
-                    "${pending.displayHost} has used ${pending.gapLabels.joinToString(", ")} in past requests, " +
-                        "but ${pending.model} in ${pending.groupName} does not support " +
-                        (if (singular) "it" else "one or more of these") +
-                        ". Requests using " +
-                        (if (singular) "that feature" else "those features") +
-                        " will fail until you switch back.",
-                )
-            },
+            title = pending.warning.title,
+            text = { Text(pending.warning.message) },
             confirmButton = {
                 DialogButton(
                     "Move anyway",
@@ -258,7 +247,7 @@ fun AppsScreen(wallet: WalletStore) {
                         try { wallet.setAppGroup(pending.origin, pending.groupId) } catch (_: Throwable) {}
                         pendingMove = null
                     },
-                    color = Alarm,
+                    color = if (pending.warning.isUnknownModel) Violet else Alarm,
                 )
             },
             dismissButton = {
@@ -676,30 +665,17 @@ private fun capabilityPendingMove(
     val model = target.model
     if (model.isNullOrEmpty()) return null
     if (!engine.isSupported) return null
-    val raw = try { engine.describeModel(model) } catch (_: Throwable) { null } ?: return null
-    val caps: Map<String, Boolean> = try {
-        val parsed = org.json.JSONObject(raw).getJSONObject("capabilities")
-        mapOf(
-            "tools" to parsed.optBoolean("tools"),
-            "vision" to parsed.optBoolean("vision"),
-            "structuredOutput" to parsed.optBoolean("structuredOutput"),
-            "reasoning" to parsed.optBoolean("reasoning"),
-        )
-    } catch (_: Throwable) { return null }
+    // Null: a model Byoky doesn't know.
+    val caps: Map<String, Boolean>? = try {
+        engine.describeModel(model)?.let { org.json.JSONObject(it).getJSONObject("capabilities") }?.let { parsed ->
+            listOf("tools", "vision", "structuredOutput", "reasoning").associateWith { parsed.optBoolean(it) }
+        }
+    } catch (_: Throwable) { null }
     val appEntries = requestLogs.filter { it.appOrigin == session.appOrigin }
-    val used = detectAppCapabilities(appEntries)
-    val gaps = capabilityGaps(used, caps)
-    if (gaps.isEmpty()) return null
     val displayHost = try { java.net.URL(session.appOrigin).host ?: session.appOrigin }
         catch (_: Exception) { session.appOrigin }
-    return PendingCapabilityMove(
-        origin = session.appOrigin,
-        displayHost = displayHost,
-        groupId = target.id,
-        groupName = target.name,
-        model = model,
-        gapLabels = gaps.map(::capabilityLabel),
-    )
+    val warning = capabilityWarning(displayHost, target.name, model, detectAppCapabilities(appEntries), caps) ?: return null
+    return PendingCapabilityMove(session.appOrigin, target.id, warning)
 }
 
 /**
@@ -848,10 +824,11 @@ private fun RoutingUnsupportedNotice() {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GroupEditorDialog(
+internal fun GroupEditorDialog(
     wallet: WalletStore,
     existing: Group?,
     onDismiss: () -> Unit,
+    keyModels: KeyModels = KeyModels.shared,
 ) {
     val context = LocalContext.current
     val credentials by wallet.credentials.collectAsState()
@@ -878,19 +855,14 @@ private fun GroupEditorDialog(
     // Engine calls block on the JS sandbox, whose first connect is delivered
     // on the main thread: they run on IO, and the results show up when ready.
     val engine = remember { TranslationEngine.get(context) }
-    var suggestedModels by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
-    LaunchedEffect(providerId, engine.isSupported) {
+    // Byoky's own list, until the provider has sent its list for the key this
+    // group would use.
+    var suggestedModels by remember { mutableStateOf(emptyList<OfferedModel>()) }
+    LaunchedEffect(providerId, pinnedCredentialId, engine.isSupported) {
         suggestedModels = emptyList()
         if (!engine.isSupported) return@LaunchedEffect
-        suggestedModels = withContext(Dispatchers.IO) {
-            try {
-                val json = org.json.JSONArray(engine.getModelsForProvider(providerId))
-                (0 until json.length()).map { i ->
-                    val obj = json.getJSONObject(i)
-                    obj.getString("id") to obj.getString("displayName")
-                }
-            } catch (_: Throwable) { emptyList() }
-        }
+        suggestedModels = withContext(Dispatchers.IO) { OfferedModel.decode(engine.getModelsForProvider(providerId)) }
+        keyModels.list(providerId, pinnedCredentialId, wallet, engine)?.let { suggestedModels = it }
     }
     var modelInfo by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(model, engine.isSupported) {
@@ -1053,6 +1025,12 @@ private fun GroupEditorDialog(
                     RoutingUnsupportedNotice()
                 } else if (info != null) {
                     Text(info, color = Dim, style = MonoStyle.copy(fontSize = 11.sp))
+                } else if (model.isNotBlank()) {
+                    Text(
+                        "Byoky doesn’t know this model yet, so it can’t tell whether it supports tools or images. You can use it anyway.",
+                        color = Dim,
+                        fontSize = 11.sp,
+                    )
                 } else {
                     Text(
                         "Leave empty to pass through. Cross-family routing then uses the provider's default model (Anthropic, OpenAI, Gemini, Cohere, OpenRouter); other providers need one set here.",
@@ -1062,8 +1040,9 @@ private fun GroupEditorDialog(
                 }
 
                 if (suggestedModels.isNotEmpty()) {
+                    val offered = OfferedModel.matching(model, suggestedModels)
                     SectionLabel("Suggested models")
-                    suggestedModels.forEach { (id, displayName) ->
+                    offered.take(SHOWN_MODELS).forEach { (id, displayName) ->
                         Surface(
                             onClick = { model = id },
                             color = Void,
@@ -1084,6 +1063,13 @@ private fun GroupEditorDialog(
                                 )
                             }
                         }
+                    }
+                    if (offered.size > SHOWN_MODELS) {
+                        Text(
+                            "${offered.size - SHOWN_MODELS} more. Type part of a name to find them.",
+                            color = Fog,
+                            fontSize = 11.sp,
+                        )
                     }
                 }
 
@@ -1129,6 +1115,9 @@ private fun GroupEditorDialog(
         },
     )
 }
+
+/** A provider can list hundreds of models; typing finds the rest. */
+private const val SHOWN_MODELS = 50
 
 /**
  * Per-app token allowance editor (ported from old SessionsScreen). Total cap

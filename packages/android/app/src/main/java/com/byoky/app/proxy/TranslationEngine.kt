@@ -334,18 +334,30 @@ class TranslationEngine private constructor(private val appContext: Context) {
     }
 
     /**
+     * How to ask a provider which models a key can use: `{path, headers}` as
+     * JSON, or null when there is nothing to ask. See mobile-entry.ts.
+     */
+    fun modelListRequest(providerId: String): String? =
+        optionalString("modelListRequest(${jsLiteral(providerId)})")
+
+    /**
+     * The chat models in a provider's answer as a JSON array of
+     * `{id, displayName}`, or null when it holds none.
+     */
+    fun parseModelList(providerId: String, body: String): String? =
+        optionalString("parseModelList(${jsLiteral(providerId)},${jsLiteral(body)})")
+
+    /**
      * Return a JSON-encoded summary for a single model id, or null if the
      * registry doesn't have it.
      */
-    fun describeModel(modelId: String): String? {
-        return try {
-            val expr =
-                "(function(){var d=BYOKY_TRANSLATE.describeModel(${jsLiteral(modelId)});return d==null?'':String(d);})()"
-            val result = evalSync(expr)
-            result.ifEmpty { null }
-        } catch (_: Throwable) {
-            null
-        }
+    fun describeModel(modelId: String): String? = optionalString("describeModel(${jsLiteral(modelId)})")
+
+    /** Evaluate a bundle call that returns a string or null. */
+    private fun optionalString(call: String): String? = try {
+        evalSync("(function(){var d=BYOKY_TRANSLATE.$call;return d==null?'':String(d);})()").ifEmpty { null }
+    } catch (_: Throwable) {
+        null
     }
 
     /**

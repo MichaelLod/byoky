@@ -442,14 +442,31 @@ final class TranslationEngine {
         }
     }
 
+    /// How to ask a provider which models a key can use: `{path, headers}` as
+    /// JSON, or nil when there is nothing to ask. See mobile-entry.ts.
+    func modelListRequest(_ providerId: String) -> String? {
+        optionalString("modelListRequest", args: [providerId])
+    }
+
+    /// The chat models in a provider's answer as a JSON array of
+    /// `{id, displayName}`, or nil when it holds none.
+    func parseModelList(_ providerId: String, body: String) -> String? {
+        optionalString("parseModelList", args: [providerId, body])
+    }
+
     /// Return a JSON-encoded summary for a single model id, or nil if the
     /// registry doesn't have it.
     func describeModel(_ modelId: String) -> String? {
+        optionalString("describeModel", args: [modelId])
+    }
+
+    /// Call a bundle function that returns a string or null.
+    private func optionalString(_ method: String, args: [Any]) -> String? {
         do {
             return try queue.sync {
                 try ensureLoadedLocked()
                 guard let bridge = self.bridge else { return nil }
-                guard let result = bridge.invokeMethod("describeModel", withArguments: [modelId]) else {
+                guard let result = bridge.invokeMethod(method, withArguments: args) else {
                     return nil
                 }
                 if pendingException() != nil { return nil }

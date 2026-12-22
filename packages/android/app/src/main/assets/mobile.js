@@ -5327,8 +5327,10 @@ data: [DONE]
     switch (providerId) {
       case "openai":
         return OPENAI_CHAT.test(id) && !OPENAI_NOT_CHAT.test(id);
-      case "gemini":
-        return !GEMINI_NOT_CHAT.test(id);
+      case "gemini": {
+        const methods = raw?.supportedGenerationMethods;
+        return Array.isArray(methods) && methods.includes("generateContent") && !GEMINI_NOT_CHAT.test(id);
+      }
       case "mistral":
         return asBool(asRecord(raw?.capabilities)?.completion_chat) !== false;
       case "fireworks":

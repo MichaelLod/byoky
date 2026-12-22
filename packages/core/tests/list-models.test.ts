@@ -374,12 +374,16 @@ const LISTED: Record<string, string> = {
     gemini-2.5-flash-lite gemini-2.5-flash-image gemini-3.1-pro-preview gemini-3-pro-image nano-banana-pro-preview gemini-3.5-flash
     gemini-omni-1.2-flash gemini-3.5-transcribe gemini-3.6-flash gemini-3.8-flash gemini-4-argon gemini-4-carbon lyria-4
     gemini-3.8-flash-tts gemini-robotics-er-2-preview gemini-2.5-computer-use-preview-10-2025 gemini-transcribe-1
-    antigravity-preview-latest deep-research-preview-04-2026`,
+    antigravity-preview-latest deep-research-preview-04-2026 genie-4`,
   anthropic: `claude-sonnet-5-6 claude-opus-5-6 claude-fable-5-2 claude-haiku-5-5 claude-sonnet-5-5 claude-opus-5-5 claude-fable-5-1
     claude-opus-5 claude-sonnet-5 claude-fable-5 claude-opus-4-8 claude-opus-4-7 claude-sonnet-4-6 claude-opus-4-6
     claude-opus-4-5-20251101 claude-haiku-4-5-20251001`,
 };
-const listed = (providerId: string) => LISTED[providerId].split(/\s+/).map((id) => ({ id, providerId, raw: { id } }));
+const listed = (providerId: string) => LISTED[providerId].split(/\s+/).map((id) => ({
+  id,
+  providerId,
+  raw: { id, ...(providerId === 'gemini' && id !== 'genie-4' ? { supportedGenerationMethods: ['generateContent', 'countTokens'] } : {}) },
+}));
 
 describe('chatModels — what a group can be pinned to', () => {
   const ids = (providerId: string) => chatModels(listed(providerId)).map((m) => m.id);

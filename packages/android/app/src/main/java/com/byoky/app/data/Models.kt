@@ -241,6 +241,50 @@ fun capabilityGaps(used: CapabilitySet, modelCapabilities: Map<String, Boolean>)
 }
 
 /**
+ * What to ask before an app moves to a group with a pinned model: the app has
+ * used something the model lacks, or something Byoky can't tell about because
+ * it doesn't know the model. The extension and iOS say the same.
+ */
+data class CapabilityWarning(
+    val title: String,
+    val message: String,
+    /** The model isn't in Byoky's list: a gap is possible, not certain. */
+    val isUnknownModel: Boolean,
+)
+
+/**
+ * Null when there is nothing to ask. [capabilities] are the model's, or null
+ * for a model Byoky doesn't know.
+ */
+fun capabilityWarning(
+    host: String,
+    groupName: String,
+    model: String,
+    used: CapabilitySet,
+    capabilities: Map<String, Boolean>?,
+): CapabilityWarning? {
+    val gaps = capabilityGaps(used, capabilities.orEmpty()).map(::capabilityLabel)
+    if (gaps.isEmpty()) return null
+    val one = gaps.size == 1
+    val usedText = "$host has used ${gaps.joinToString(", ")} in past requests"
+    return if (capabilities == null) {
+        CapabilityWarning(
+            "Unknown model",
+            "$usedText. Byoky doesn’t know $model in $groupName yet, so it can’t tell whether the model supports " +
+                "${if (one) "that" else "those"}. If it doesn’t, those requests fail until you switch back.",
+            isUnknownModel = true,
+        )
+    } else {
+        CapabilityWarning(
+            "Capability mismatch",
+            "$usedText, but $model in $groupName does not support ${if (one) "it" else "one or more of these"}. " +
+                "Requests using ${if (one) "that feature" else "those features"} will fail until you switch back.",
+            isUnknownModel = false,
+        )
+    }
+}
+
+/**
  * Human label for a capability key. Used in warning messages. Mirrors
  * `capabilityLabel` in `packages/core/src/models.ts`.
  */

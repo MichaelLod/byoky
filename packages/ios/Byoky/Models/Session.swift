@@ -165,6 +165,33 @@ func capabilityGaps(used: CapabilitySet, modelCapabilities caps: [String: Bool])
     return gaps
 }
 
+/// What to ask before an app moves to a group with a pinned model: the app
+/// has used something the model lacks, or something Byoky can't tell about
+/// because it doesn't know the model. The extension and Android say the same.
+struct CapabilityWarning: Equatable {
+    let title: String
+    let message: String
+    /// The model isn't in Byoky's list: a gap is possible, not certain.
+    let isUnknownModel: Bool
+
+    /// Nil when there is nothing to ask. `capabilities` are the model's, or
+    /// nil for a model Byoky doesn't know.
+    init?(host: String, groupName: String, model: String, used: CapabilitySet, capabilities: [String: Bool]?) {
+        let gaps = capabilityGaps(used: used, modelCapabilities: capabilities ?? [:]).map(capabilityLabel)
+        guard !gaps.isEmpty else { return nil }
+        let one = gaps.count == 1
+        let usedText = "\(host) has used \(gaps.joined(separator: ", ")) in past requests"
+        isUnknownModel = capabilities == nil
+        if isUnknownModel {
+            title = "Unknown model"
+            message = "\(usedText). Byoky doesn’t know \(model) in \(groupName) yet, so it can’t tell whether the model supports \(one ? "that" : "those"). If it doesn’t, those requests fail until you switch back."
+        } else {
+            title = "Capability mismatch"
+            message = "\(usedText), but \(model) in \(groupName) does not support \(one ? "it" : "one or more of these"). Requests using \(one ? "that feature" : "those features") will fail until you switch back."
+        }
+    }
+}
+
 /// Human label for a capability key. Used in warning messages. Mirrors
 /// `capabilityLabel` in `packages/core/src/models.ts`.
 func capabilityLabel(_ key: String) -> String {
