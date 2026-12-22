@@ -33,3 +33,11 @@
 ## Migration Plan
 
 Nothing stored changes. Groups that name a model keep it. Users without a pinned model get the new default with the update; the release notes say so.
+
+## Outcome
+
+- **Default for Claude: Sonnet 5.5** (2026-12-22). 60 translated calls per model with output limits of 5 to 50 tokens: 4.6 and 5.5 answered all, 5.6 left 5 empty, all with limits of 10 tokens or less, because it always thinks. 5.5 also passed every case with tools, forced tools and a JSON schema, and costs a third less than 4.6.
+- **Sonnet 5.6 and thinking off.** The rules were already by line for Claude, but Sonnet from 5.5 on got `between_tools`, which 5.6 refuses. Found by the live calls for this change.
+- **Setup tokens** get the list too, in all three wallets: Anthropic refuses such a token only for requests that carry an `Origin`, and the extension's GET carries none.
+- **No list for Azure and Perplexity.** Azure's names models where the wallet needs deployments; Perplexity has none.
+- **Still open:** Gemini 4 and Command A Plus are not in the built-in list, because their request rules weren't checked. `pnpm models:check` names them each time. A key that lists them can pick them.
