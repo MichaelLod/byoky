@@ -1,0 +1,32 @@
+# Byoky improvement plan
+
+Written 2026-12-22 against v1.1.3. Each item is an OpenSpec change under `changes/`.
+
+| # | Change | What users get | Size | Needs |
+|---|--------|----------------|------|-------|
+| 1 | [fix-known-gaps](changes/fix-known-gaps/proposal.md) | Correct usage numbers in every wallet, no button over the app list | S | – |
+| 2 | [keep-models-current](changes/keep-models-current/proposal.md) | New models usable the day they appear, one list instead of about twenty copies | M | – |
+| 3 | [add-openai-responses](changes/add-openai-responses/proposal.md) | OpenAI's newest models with tools, and Responses apps that can be routed | L | 2 |
+| 4 | [ease-wallet-unlock](changes/ease-wallet-unlock/proposal.md) | Face ID and fingerprint unlock, a choice of auto-lock time | M | – |
+| 5 | [add-key-fallback](changes/add-key-fallback/proposal.md) | A backup key takes over when the first is out of quota or down | L | 1 |
+| 6 | [add-cost-tracking](changes/add-cost-tracking/proposal.md) | Usage in dollars and a monthly dollar cap per app | M | 1, 2 |
+
+## Suggested releases
+
+- **1.1.4**: changes 1 and 2. Gemini Flash prices double on 2027-01-01, so the price list should ship around then.
+- **1.2.0**: changes 3 and 4.
+- **1.3.0**: changes 5 and 6.
+
+## Why this order
+
+- 1 comes first because 5 and 6 build on the usage numbers it corrects.
+- 2 comes before 3 and 6: both read model rules and prices from the list it cleans up.
+- 3 is the most valuable feature. Moving an app between providers is Byoky's main promise, and it
+  fails today for apps on the API that OpenAI recommends for new projects.
+
+## Left out on purpose
+
+- Anything that needs a Byoky server, and any payment feature.
+- New providers (Replicate, Hugging Face): nobody has asked for them. See `TODO.md`.
+- Splitting `background.ts` (4,609 lines) as a project of its own. Change 5 moves the part it touches
+  into a module; the rest can follow the same way when a feature needs it.

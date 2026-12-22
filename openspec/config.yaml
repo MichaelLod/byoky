@@ -1,0 +1,33 @@
+schema: spec-driven
+
+context: |
+  Hard limits, whatever a change is about:
+  - Local only. No Byoky-hosted service: no accounts, sync, relay, registry, telemetry or remote config.
+    The wallets talk only to the AI providers the user added.
+  - API keys never leave the wallet. The one exception is a Claude setup token, which the extension
+    hands to the local bridge process per request.
+  - No billing, payments or payouts.
+  - When a limit, a signature or a routing rule can't be checked, refuse the request. Never fall back
+    to something the user didn't choose.
+  Three wallets, one behaviour:
+  - The extension (Chrome, Firefox, Safari), iOS and Android must behave the same. A change to
+    routing, limits, usage or endpoint rules covers all three, and its shared cases go into
+    packages/core/tests/vectors, which the Swift and Kotlin tests read too.
+  - The phones run core's translation code as an embedded bundle: run scripts/sync-mobile-bundle.sh
+    after changing packages/core/src/translate or models.ts.
+  - There are real users. Stored wallets and .byoky backups from 1.1.2 on must keep working.
+  Public text:
+  - Store listings, manifests and release notes never name other brands. Release notes stay under
+    500 characters (the Google Play limit).
+
+rules:
+  proposal:
+    - Say what is out of scope.
+    - Name the evidence for the problem (file, provider document or test), not only the wish.
+  specs:
+    - Write scenarios so that each can become a test on every wallet it applies to.
+  design:
+    - Say how wallets and backups from the released version are read after the change.
+  tasks:
+    - Run `pnpm typecheck` and `pnpm test` at the repo root before a group counts as done, not only in the changed package.
+    - Changes to provider behaviour need a check against the live API, with the date noted in the code.
