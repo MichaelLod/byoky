@@ -8,6 +8,7 @@
     "start": "next start"
   },
   "dependencies": {
+    "@byoky/core": "workspace:*",
     "@byoky/sdk": "workspace:*",
     "next": "^15.5.29",
     "react": "^19.0.0",

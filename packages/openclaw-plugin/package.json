@@ -44,6 +44,7 @@
     "@byoky/sdk": "workspace:*"
   },
   "devDependencies": {
+    "@byoky/core": "workspace:*",
     "@types/node": "25.5.0",
     "openclaw": "^2026.3.23",
     "tsup": "^8.0.0",

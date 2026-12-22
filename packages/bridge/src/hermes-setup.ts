@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { existsSync, readFileSync, writeFileSync, copyFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
+import { DEFAULT_MODELS } from '@byoky/core/models';
 import { loadOrCreateToken } from './token.js';
 
 export interface HermesSetupOptions {
@@ -16,7 +17,7 @@ export interface HermesSetupResult {
   alreadyConfigured: boolean;
 }
 
-const DEFAULT_MODEL = 'claude-sonnet-4-6';
+const DEFAULT_MODEL = DEFAULT_MODELS.anthropic;
 
 export function runHermesSetup(opts: HermesSetupOptions = {}): HermesSetupResult {
   const port = opts.port ?? 19280;

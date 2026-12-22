@@ -20,7 +20,7 @@ Your job — run these commands on my machine and report each step:
    If I'd rather connect only one specific provider, substitute e.g. \`--provider byoky-anthropic\` (other ids: byoky-openai, byoky-gemini, byoky-xai, byoky-deepseek, byoky-mistral, byoky-groq, byoky-cohere, byoky-perplexity, byoky-together, byoky-fireworks, byoky-openrouter, byoky-azure_openai).
 
 3. Set the OpenClaw agent's default model to a Byoky one. The onboarding wizard picks \`openai/gpt-5.4\` (the direct \`openai\` plugin, which has no key) — that causes "No API key found for provider openai" errors on every run. Ask me which provider I want as the default, then run:
-     openclaw models set byoky-anthropic/claude-sonnet-4-6
+     openclaw models set byoky-anthropic/claude-sonnet-5-5
    (or byoky-openai/gpt-5.5, byoky-gemini/gemini-3.6-flash — \`openclaw models list --all\` shows every option.)
 
 4. Verify the bridge is up and lists the connected providers (the token is passed via substitution, not pasted):

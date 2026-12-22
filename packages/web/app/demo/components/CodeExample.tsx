@@ -24,7 +24,7 @@ const client = new Anthropic({
 });
 
 const message = await client.messages.create({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   messages: [{ role: 'user', content: 'Hello!' }],
 });`,
@@ -98,7 +98,7 @@ const client = new Anthropic({
 });
 
 const stream = client.messages.stream({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   messages: [{ role: 'user', content: 'Write a haiku about security.' }],
 });
@@ -132,7 +132,7 @@ const client = new Anthropic({
 });
 
 const response = await client.messages.create({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   tools: [{
     name: 'get_weather',
@@ -185,7 +185,7 @@ for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
 const base64 = btoa(binary);
 
 const response = await client.messages.create({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   messages: [{
     role: 'user',
@@ -241,7 +241,7 @@ wss.on('connection', async (ws) => {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-6',
+        model: 'claude-sonnet-5-5',
         max_tokens: 1024,
         messages: [{ role: 'user', content: 'Hello!' }],
       }),
@@ -288,7 +288,7 @@ async function ask(provider: string, prompt: string) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-6',
+        model: 'claude-sonnet-5-5',
         max_tokens: 1024,
         messages: [{ role: 'user', content: prompt }],
       }),
@@ -348,7 +348,7 @@ curl http://127.0.0.1:19280/anthropic/v1/messages \\
   -H "content-type: application/json" \\
   -H "anthropic-version: 2023-06-01" \\
   -d '{
-    "model": "claude-sonnet-4-6",
+    "model": "claude-sonnet-5-5",
     "max_tokens": 1024,
     "messages": [{"role": "user", "content": "Hello!"}]
   }'`,

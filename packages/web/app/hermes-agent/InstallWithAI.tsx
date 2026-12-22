@@ -35,7 +35,7 @@ Your job — run these commands on my machine and report each step:
      byoky-bridge hermes-setup
    Expected output: "Patched ~/.hermes/config.yaml: model.provider: anthropic → byoky-anthropic ..." or "already routes through the bridge. Nothing to do."
 
-   What it does (in case you're auditing): sets model.provider to byoky-anthropic, ensures model.default is a Claude model (claude-sonnet-4-6 by default; override with --model), and writes a custom_providers entry whose api_key is the bridge token:
+   What it does (in case you're auditing): sets model.provider to byoky-anthropic, ensures model.default is a Claude model (claude-sonnet-5-5 by default; override with --model), and writes a custom_providers entry whose api_key is the bridge token:
      - name: byoky-anthropic
        base_url: http://127.0.0.1:19280/anthropic
        api_key: '<bridge token>'

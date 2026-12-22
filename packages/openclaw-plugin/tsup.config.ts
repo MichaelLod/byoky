@@ -9,8 +9,9 @@ export default defineConfig([
     external: ['openclaw'],
     // Inline the bridge's token and manifest modules so the plugin shares
     // their code with `byoky-bridge` without a runtime import of a package
-    // version that may lag behind.
-    noExternal: [/^@byoky\/bridge\//],
+    // version that may lag behind. The model list (names, limits, prices) is
+    // inlined too.
+    noExternal: [/^@byoky\/bridge\//, /^@byoky\/core\/models$/],
   },
   {
     entry: { 'auth-sdk': 'src/auth-sdk.ts' },

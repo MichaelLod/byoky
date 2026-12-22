@@ -80,7 +80,7 @@ export default function Home() {
       setMessages([...updatedMessages, assistantMessage]);
 
       const stream = client.messages.stream({
-        model: 'claude-sonnet-4-6',
+        model: 'claude-sonnet-5-5',
         max_tokens: 1024,
         messages: updatedMessages.map((m) => ({
           role: m.role,

@@ -29,7 +29,7 @@ const client = new Anthropic({
 });
 
 const msg = await client.messages.create({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   messages: [{ role: 'user', content: 'Hello!' }],
 });
@@ -159,7 +159,7 @@ including local models the user has installed in Ollama or LM Studio.
 
 ```typescript
 const models = await session.listModels('anthropic');
-// → [{ id: 'claude-sonnet-4-6', displayName: 'Claude Sonnet 4.6', contextWindow: 1_000_000, ... }]
+// → [{ id: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5', contextWindow: 1_000_000, ... }]
 
 const local = await session.listModels('ollama');
 // → [{ id: 'llama3.2:3b', displayName: 'llama3.2:3b', ... }]

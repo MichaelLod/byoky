@@ -13,7 +13,7 @@ const PROVIDER_CONFIG: Record<
     testUrl: 'https://api.anthropic.com/v1/messages',
     buildBody: () =>
       JSON.stringify({
-        model: 'claude-sonnet-4-6',
+        model: 'claude-sonnet-5-5',
         max_tokens: 128,
         messages: [{ role: 'user', content: 'Say hello in one sentence.' }],
       }),

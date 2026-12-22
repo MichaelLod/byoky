@@ -96,7 +96,7 @@ curl http://127.0.0.1:19280/anthropic/v1/messages \
   -H "x-api-key: $(byoky-bridge token)" \
   -H "anthropic-version: 2023-06-01" \
   -d '{
-    "model": "claude-sonnet-4-6",
+    "model": "claude-sonnet-5-5",
     "max_tokens": 1024,
     "messages": [{"role": "user", "content": "Hello!"}]
   }'

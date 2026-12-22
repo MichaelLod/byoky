@@ -38,8 +38,8 @@ The plugin registers all 15 Byoky providers with OpenClaw:
 
 | Provider | OpenClaw ID | Models |
 |----------|-------------|--------|
-| Anthropic | `byoky-anthropic` | Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Opus 4.7, Sonnet 4.6, Haiku 4.5 |
-| OpenAI | `byoky-openai` | GPT-5.5, GPT-5.4, GPT-5.4 Mini, GPT-5.4 Nano |
+| Anthropic | `byoky-anthropic` | Claude Opus 5.6, Sonnet 5.6, Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Opus 4.7, Sonnet 4.6, Haiku 4.5 |
+| OpenAI | `byoky-openai` | GPT-5.5, GPT-5.4, GPT-5.4 mini, GPT-5.4 nano |
 | Google Gemini | `byoky-gemini` | Gemini 3.6 Flash, 3.8 Flash (2.5 Pro and 2.5 Flash for past users) |
 | xAI | `byoky-xai` | Grok 3, Grok 3 Mini |
 | DeepSeek | `byoky-deepseek` | DeepSeek V3, R1 |

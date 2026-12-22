@@ -129,6 +129,9 @@ importers:
         specifier: workspace:*
         version: link:../sdk
     devDependencies:
+      '@byoky/core':
+        specifier: workspace:*
+        version: link:../core
       '@types/node':
         specifier: 25.5.0
         version: 25.5.0
@@ -157,6 +160,9 @@ importers:
 
   packages/web:
     dependencies:
+      '@byoky/core':
+        specifier: workspace:*
+        version: link:../core
       '@byoky/sdk':
         specifier: workspace:*
         version: link:../sdk

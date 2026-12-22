@@ -15,6 +15,7 @@ export default defineConfig({
     // and the extension's background harness can import what it imports.
     alias: [
       { find: /^@byoky\/core$/, replacement: fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)) },
+      { find: /^@byoky\/core\/models$/, replacement: fileURLToPath(new URL('./packages/core/src/models.ts', import.meta.url)) },
     ],
   },
   test: {

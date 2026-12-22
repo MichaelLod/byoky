@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { catalog as pluginCatalog } from '../../openclaw-plugin/src/catalog.js';
 
 // The OpenClaw guide tells people to run `openclaw models set
 // byoky-<provider>/<model>`. That only works for a model the plugin puts in
@@ -36,8 +37,8 @@ function catalogNames(): Map<string, string[]> {
     lists.set(list, [...body.matchAll(/\bname: '([^']+)'/g)].map(([, name]) => name));
   }
   const byProvider = new Map<string, string[]>();
-  for (const [, id, list] of pluginSource.matchAll(/\{ id: '(\w+)', name: '[^']+', api: '[^']+', basePath: '[^']*', models: (\w+) \}/g)) {
-    byProvider.set(`byoky-${id}`, lists.get(list) ?? []);
+  for (const [, id, list, shared] of pluginSource.matchAll(/\{ id: '(\w+)', name: '[^']+', api: '[^']+', basePath: '[^']*', models: (?:(\w+)|catalog\('(\w+)'\)) \}/g)) {
+    byProvider.set(`byoky-${id}`, shared ? pluginCatalog(shared).map((m) => m.name) : (lists.get(list) ?? []));
   }
   return byProvider;
 }
@@ -71,7 +72,9 @@ describe('the OpenClaw guide', () => {
   });
 
   it('suggests only models the plugin configures', () => {
-    const missing = guideModels().filter(({ model }) => !pluginSource.includes(`id: '${model}'`));
+    const configured = (provider: string, model: string) =>
+      pluginSource.includes(`id: '${model}'`) || pluginCatalog(provider.replace('byoky-', '')).some((m) => m.id === model);
+    const missing = guideModels().filter(({ provider, model }) => !configured(provider, model));
     expect(missing).toEqual([]);
   });
 

@@ -131,7 +131,7 @@ export default function OpenClawTutorial() {
           title="Pick your default model"
           subtitle="OpenClaw's onboarding picks a non-Byoky default. Point it at a Byoky model so chat works out of the box."
         >
-          <Code>{`openclaw models set byoky-anthropic/claude-sonnet-4-6`}</Code>
+          <Code>{`openclaw models set byoky-anthropic/claude-sonnet-5-5`}</Code>
           <p>
             Swap the model for whichever you actually have a key for:{' '}
             <code>byoky-openai/gpt-5.5</code>, <code>byoky-gemini/gemini-3.6-flash</code>,{' '}
@@ -302,7 +302,7 @@ function Troubleshooting() {
       '"No API key found for provider \\"openai\\""',
       <>
         OpenClaw is still pointing at the direct <code>openai</code> plugin's
-        default. Run <code>openclaw models set byoky-anthropic/claude-sonnet-4-6</code>{' '}
+        default. Run <code>openclaw models set byoky-anthropic/claude-sonnet-5-5</code>{' '}
         (or another Byoky model) to fix. Optionally{' '}
         <code>openclaw plugins disable openai</code> if you never plan to use
         it directly.
@@ -363,8 +363,8 @@ function Troubleshooting() {
 
 function Providers() {
   const rows: [string, string, string, string][] = [
-    ['Anthropic', 'byoky-anthropic', 'Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Opus 4.7, Sonnet 4.6, Haiku 4.5', 'claude'],
-    ['OpenAI', 'byoky-openai', 'GPT-5.5, GPT-5.4, GPT-5.4 Mini, GPT-5.4 Nano', 'openai'],
+    ['Anthropic', 'byoky-anthropic', 'Claude Opus 5.6, Sonnet 5.6, Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Opus 4.7, Sonnet 4.6, Haiku 4.5', 'claude'],
+    ['OpenAI', 'byoky-openai', 'GPT-5.5, GPT-5.4, GPT-5.4 mini, GPT-5.4 nano', 'openai'],
     ['Google Gemini', 'byoky-gemini', 'Gemini 3.6 Flash, 3.8 Flash (2.5 Pro and 2.5 Flash for past users)', 'gemini'],
     ['xAI', 'byoky-xai', 'Grok 3, Grok 3 Mini', 'grok'],
     ['DeepSeek', 'byoky-deepseek', 'DeepSeek V3, R1', 'deepseek'],

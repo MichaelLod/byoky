@@ -155,8 +155,9 @@ describe('login', () => {
       // OpenAI API) takes none for GPT-6 Astra and takes them for GPT-6 Luna
       // only with reasoning_effort 'none', which OpenClaw never sends (both
       // 400, checked live 2026-11-01). GPT-6.2 Astra and Sol take none
-      // either (2026-12-08). The catalog leaves them out.
-      const leftOut = ['gpt-6-astra', 'gpt-6-luna', 'gpt-6.2-astra', 'gpt-6.2-sol'];
+      // either (2026-12-08), nor does 6.3 Astra, and 6.1 Terra is like Luna
+      // (2026-12-22). The catalog leaves them out.
+      const leftOut = ['gpt-6-astra', 'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra'];
       const registry = modelsForProvider(providerId).filter((m) => !leftOut.includes(m.id));
       // The registry drops shut-down models, so nothing here is one.
       expect(catalog.map((m) => m.id).sort(), providerId).toEqual(registry.map((m) => m.id).sort());
@@ -172,7 +173,7 @@ describe('login', () => {
     }
     // A model new projects can call, not one limited to past users.
     expect(providers['byoky-gemini'].models[0].id).toBe(DEFAULT_MODELS.gemini);
-    expect(result.defaultModel).toBe('byoky-anthropic/claude-opus-5-5');
+    expect(result.defaultModel).toBe('byoky-anthropic/claude-opus-5-6');
   });
 
   it('fails with the error the page reported, not "not in your wallet"', async () => {

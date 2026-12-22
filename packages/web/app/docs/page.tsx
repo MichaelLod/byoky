@@ -41,7 +41,7 @@ const client = new Anthropic({
 });
 
 const msg = await client.messages.create({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   messages: [{ role: 'user', content: 'Hello!' }],
 });
@@ -395,7 +395,7 @@ const client = new Anthropic({
 });
 
 const message = await client.messages.create({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   messages: [{ role: 'user', content: 'Hello!' }],
 });`}</Code>
@@ -647,7 +647,7 @@ const fetch = session.createFetch('anthropic');
 const res = await fetch('https://api.anthropic.com/v1/messages', {
   method: 'POST',
   headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01' },
-  body: JSON.stringify({ model: 'claude-sonnet-4-6', max_tokens: 1024, messages: [...] }),
+  body: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 1024, messages: [...] }),
 });`}</Code>
       <p>
         It takes an <code>AbortSignal</code> like the real <code>fetch</code>: aborting before the
@@ -881,7 +881,7 @@ const client = new Anthropic({
 });
 
 const stream = client.messages.stream({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   messages: [{ role: 'user', content: 'Write a haiku.' }],
 });
@@ -907,7 +907,7 @@ const res = await fetch('https://api.anthropic.com/v1/messages', {
     'anthropic-version': '2023-06-01',
   },
   body: JSON.stringify({
-    model: 'claude-sonnet-4-6',
+    model: 'claude-sonnet-5-5',
     max_tokens: 1024,
     stream: true,
     messages: [{ role: 'user', content: 'Hello!' }],
@@ -976,7 +976,7 @@ for (let round = 0; round < 5; round++) {
       'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify({
-      model: 'claude-sonnet-4-6',
+      model: 'claude-sonnet-5-5',
       max_tokens: 1024,
       tools,
       messages,
@@ -1105,7 +1105,7 @@ const contact = JSON.parse(data.choices[0].message.content);`}</Code>
     'anthropic-version': '2023-06-01',
   },
   body: JSON.stringify({
-    model: 'claude-sonnet-4-6',
+    model: 'claude-sonnet-5-5',
     max_tokens: 1024,
     messages: [{ role: 'user', content: 'Extract: "Jane, jane@acme.co"' }],
     output_config: {
@@ -1147,7 +1147,7 @@ function Vision() {
 
       <h3>Anthropic</h3>
       <Code lang="typescript">{`body: JSON.stringify({
-  model: 'claude-sonnet-4-6',
+  model: 'claude-sonnet-5-5',
   max_tokens: 1024,
   messages: [{
     role: 'user',
@@ -1202,9 +1202,9 @@ function ListModels() {
 
       <Code lang="typescript">{`const models = await session.listModels('anthropic');
 // → [
-//     { id: 'claude-sonnet-4-6', displayName: 'Claude Sonnet 4.6',
+//     { id: 'claude-sonnet-5-5', displayName: 'Claude Sonnet 5.5',
 //       contextWindow: 1_000_000, capabilities: { vision: true, reasoning: true }, raw: {...} },
-//     { id: 'claude-haiku-4-5', ... },
+//     { id: 'claude-haiku-5-5', ... },
 //   ]
 
 // Build a <select> from it
@@ -1529,7 +1529,7 @@ wss.on('connection', async (ws) => {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-6',
+        model: 'claude-sonnet-5-5',
         max_tokens: 1024,
         messages: [{ role: 'user', content: 'Hello!' }],
       }),

@@ -3,6 +3,7 @@ import type { ByokySession } from '@byoky/sdk';
 import { ByokyServer } from '@byoky/sdk/server';
 import { createMockWebSocketPair } from './mock-ws';
 import { CHAT_ENDPOINTS, cohereResponseText } from '../../components/chat-providers';
+import { demoModels } from '../../components/demo-models';
 
 // Every id here needs an entry in CHAT_ENDPOINTS.
 const PROVIDER_NAMES: Record<string, string> = {
@@ -11,17 +12,9 @@ const PROVIDER_NAMES: Record<string, string> = {
   deepseek: 'DeepSeek', groq: 'Groq', perplexity: 'Perplexity',
 };
 
-const PROVIDER_MODELS: Record<string, string[]> = {
-  anthropic:  ['claude-sonnet-4-6', 'claude-opus-4-7', 'claude-haiku-4-5'],
-  openai:     ['gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini'],                                                       
-  gemini:     ['gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-3.1-pro-preview', 'gemini-2.5-pro', 'gemini-2.5-flash'],             
-  mistral:    ['mistral-large-latest', 'mistral-small-latest'],
-  cohere:     ['command-a-03-2025', 'command-r-plus-08-2024', 'command-r7b-12-2024'], 
-  xai:        ['grok-4-fast-non-reasoning', 'grok-4-fast-reasoning', 'grok-4', 'grok-3-mini'],
-  deepseek:   ['deepseek-chat', 'deepseek-reasoner'],
-  groq:       ['llama-3.3-70b-versatile', 'meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.1-8b-instant'],
-  perplexity: ['sonar', 'sonar-pro', 'sonar-deep-research'],
-};
+const PROVIDER_MODELS: Record<string, string[]> = Object.fromEntries(
+  Object.keys(PROVIDER_NAMES).map((id) => [id, demoModels(id)]),
+);
 
 // Static list of providers the backend-relay tab knows how to call. The
 // dropdown shows all of them — even when the wallet has no credential — so
