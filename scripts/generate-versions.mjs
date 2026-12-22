@@ -77,17 +77,19 @@ async function getFirefoxVersion() {
   const p = Buffer.from(JSON.stringify({ iss: AMO_API_KEY, jti: Math.random().toString(36), iat: now, exp: now + 60 })).toString('base64url')
   const s = createHmac('sha256', AMO_API_SECRET).update(`${h}.${p}`).digest('base64url')
   const res = await fetchSafe(
-    'https://addons.mozilla.org/api/v5/addons/addon/byoky%40byoky.com/versions/?page_size=10',
+    'https://addons.mozilla.org/api/v5/addons/addon/byoky%40byoky.com/versions/?filter=all_without_unlisted&page_size=10',
     { headers: { Authorization: `JWT ${h}.${p}.${s}` } }
   )
   if (!res) return { platform: 'Firefox', version: null, status: 'unknown' }
   const data = await res.json().catch(() => ({}))
   const latest = data.results?.[0]
   if (!latest) return { platform: 'Firefox', version: null, status: 'unknown' }
-  // Newest first: a version in review sits above the one users get.
+  // Newest first: a version in review sits above the one users get. (Without
+  // the filter the API lists approved versions only.)
   const live = data.results.find((v) => v.file?.status === 'public')
   if (!live) return { platform: 'Firefox', version: latest.version, status: 'pending' }
-  return { platform: 'Firefox', version: live.version, status: 'live' }
+  const inReview = latest.file?.status === 'unreviewed' ? latest.version : undefined
+  return { platform: 'Firefox', version: live.version, status: 'live', inReview }
 }
 
 async function getIOSVersion() {
@@ -173,11 +175,11 @@ const [chrome, firefox, ios, android, npm] = (await Promise.all([
 ])).map(orPrevious)
 
 // Mark platforms as pending if their version is behind the local version
-for (const p of [chrome, firefox]) {
-  if (p.version && p.version !== localVersion) {
-    p.pending = localVersion
-  }
-}
+if (chrome.version && chrome.version !== localVersion) chrome.pending = localVersion
+// Firefox only when Mozilla has the version: it can refuse an upload (1.1.3
+// and 1.1.4, until its new agreement is accepted), and nothing is on its way.
+if (firefox.status === 'live' && firefox.inReview) firefox.pending = firefox.inReview
+delete firefox.inReview
 for (const p of [ios, android]) {
   if (p.version && p.version !== nativeVersion) {
     p.pending = nativeVersion

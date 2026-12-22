@@ -14,7 +14,7 @@ and waiting for its release or out.
 
 ## Suggested releases
 
-- **1.1.4**: changes 1 and 2. Gemini Flash prices double on 2027-01-01, so the price list should ship around then.
+- **1.1.4**: changes 1 and 2, released 2026-12-22 (Firefox and the Mac app follow: Mozilla's agreement has to be accepted, Apple is reviewing the Mac app's 1.1.3).
 - **1.2.0**: changes 3 and 4.
 - **1.3.0**: changes 5 and 6.
 
