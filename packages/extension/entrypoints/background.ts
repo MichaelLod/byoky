@@ -963,6 +963,10 @@ export default defineBackground(() => {
       let responseChunks: string[] | undefined;
       let streamComplete = false;
       let fetchSent = false;
+      // Counts the reply, once, however often it is asked to.
+      let usageRecorded: Promise<void> | undefined;
+      const recordUsage = (entryId: string, chunks: string[]) =>
+        (usageRecorded ??= recordProxyUsage(session.appOrigin, appRequest, effectiveProviderId, entryId, responseStatus, responseContentType, chunks.join(''), streamComplete));
       // Until the response is through and counted: a slow upstream (a
       // reasoning model, a long non-streamed answer) sends nothing for a while.
       const releaseWorker = holdWorker();
@@ -1235,6 +1239,9 @@ export default defineBackground(() => {
           }
         }
 
+        // Counted before the app hears the reply is complete, so its usage
+        // read right after (session.getUsage()) includes it.
+        await settledWithin(recordUsage(logEntryId, chunks), USAGE_WRITE_WAIT_MS);
         send({
           type: 'BYOKY_PROXY_RESPONSE_DONE',
           requestId: msg.requestId,
@@ -1250,11 +1257,12 @@ export default defineBackground(() => {
         // Usage is read from the *destination* format (effectiveProviderId),
         // since the chunks hold the untranslated upstream body. Recorded even
         // when the stream was cut off or a later step failed: the provider
-        // billed it either way. The reservation is released only once the
-        // usage is counted, so the tokens are never counted nowhere.
+        // billed it either way (a complete reply is counted already, above).
+        // The reservation is released only once the usage is counted, so the
+        // tokens are never counted nowhere.
         try {
           if (logEntryId && responseChunks) {
-            await recordProxyUsage(session.appOrigin, appRequest, effectiveProviderId, logEntryId, responseStatus, responseContentType, responseChunks.join(''), streamComplete);
+            await recordUsage(logEntryId, responseChunks);
           } else if (fetchSent && upstreamAbort.signal.aborted) {
             // Cancelled before the response headers (for a non-streaming
             // reply that's until generation ends): the provider still bills.
@@ -2357,6 +2365,16 @@ export default defineBackground(() => {
     const chunks: string[] = [];
     let isStreamingResponse = false;
 
+    // Counts the reply, once, however often it is asked to. The log entry is
+    // written when the response headers arrive; waiting for it here (not in
+    // the message handler) means a fast reply can't finish before the entry
+    // exists. Usage is parsed in the upstream format (msg.providerId is the
+    // destination) and charged to the provider the app asked for.
+    let usageRecorded: Promise<void> | undefined;
+    const recordUsage = (entry: Promise<string>) =>
+      (usageRecorded ??= entry.then((logEntryId) =>
+        recordProxyUsage(session.appOrigin, appRequest, msg.providerId, logEntryId, status, contentType, chunks.join(''), complete)));
+
     // Resolves once the request is over, however it ended, so the caller's
     // allowance reservation lasts as long as the request does.
     await new Promise<void>((resolve) => {
@@ -2458,11 +2476,15 @@ export default defineBackground(() => {
               }
             }
           }
-          send({
-            type: 'BYOKY_PROXY_RESPONSE_DONE',
-            requestId: msg.requestId,
+          // Counted before the app hears the reply is complete, as on the
+          // page path.
+          void settledWithin(logEntry ? recordUsage(logEntry) : Promise.resolve(), USAGE_WRITE_WAIT_MS).then(() => {
+            send({
+              type: 'BYOKY_PROXY_RESPONSE_DONE',
+              requestId: msg.requestId,
+            });
+            finish();
           });
-          finish();
         } else if (response.type === 'proxy_error') {
           bridgeResponded = true;
           send({
@@ -2479,8 +2501,10 @@ export default defineBackground(() => {
       });
 
       // The host died. Before the response ended, the app must hear of it:
-      // after the headers its body would otherwise never end.
+      // after the headers its body would otherwise never end. After it, the
+      // reply is only being counted, and ends as usual.
       nativePort.onDisconnect.addListener(() => {
+        if (complete) return;
         if (!finished) {
           send({
             type: 'BYOKY_PROXY_RESPONSE_ERROR',
@@ -2504,15 +2528,8 @@ export default defineBackground(() => {
       nativePort.postMessage(request);
     });
 
-    // The log entry is written when the response headers arrive; waiting for
-    // it here (not in the message handler) means a fast reply can't finish
-    // before the entry exists. Usage is parsed in the upstream format
-    // (msg.providerId is the destination) and charged to the provider the
-    // app asked for.
     if (logEntry) {
-      const logEntryId = await logEntry;
-      await recordProxyUsage(session.appOrigin, appRequest, msg.providerId, logEntryId, status, contentType, chunks.join(''), complete)
-        .catch(() => {});
+      await recordUsage(logEntry).catch(() => {});
     } else if (appCancelled) {
       await chargeCancelledRequest(session, appRequest).catch(() => {});
     }
@@ -3917,6 +3934,22 @@ export default defineBackground(() => {
       }
     } catch { /* not JSON: count the prompt only */ }
     return Math.ceil(req.body.length / 4) + maxOutput;
+  }
+
+  // How long the end of a reply waits for its usage to be written. Storage
+  // answers in milliseconds; one that hangs must not leave the app waiting.
+  const USAGE_WRITE_WAIT_MS = 1_000;
+
+  /** Resolves once `work` has settled, either way, or after `ms`. */
+  function settledWithin(work: Promise<unknown>, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      const settled = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      work.then(settled, settled);
+    });
   }
 
   async function recordProxyUsage(
