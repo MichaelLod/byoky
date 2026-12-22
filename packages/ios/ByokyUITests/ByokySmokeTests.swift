@@ -15,6 +15,34 @@ extension XCUIElement {
         }
         XCTFail("\(self) never got the keyboard", file: file, line: line)
     }
+
+    /// Tap until `next` is there, for the same reason. Use it for every tap
+    /// that leads somewhere. A tap that arrived takes this element away or
+    /// covers it, so it isn't tapped twice.
+    func tap(toShow next: XCUIElement, within timeout: TimeInterval = 5, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<3 {
+            tap()
+            if next.waitForExistence(timeout: timeout) { return }
+            guard exists && isHittable else { break }
+        }
+        XCTAssertTrue(next.waitForExistence(timeout: timeout), "\(next) didn't show. \(message)", file: file, line: line)
+    }
+
+    /// Tap until this element is gone, as a sheet's Save is once it saved.
+    func tapAway(within timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) {
+        tap(toHide: self, within: timeout, file: file, line: line)
+    }
+
+    /// Tap until `leaving` is gone. Not for something in a list: a row that
+    /// is only scrolled away counts as gone.
+    func tap(toHide leaving: XCUIElement, within timeout: TimeInterval = 5, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<3 {
+            tap()
+            if leaving.waitForNonExistence(timeout: timeout) { return }
+            guard exists && isHittable else { break }
+        }
+        XCTAssertTrue(leaving.waitForNonExistence(timeout: timeout), "\(leaving) didn't go. \(message)", file: file, line: line)
+    }
 }
 
 /// Smoke test — proves the XCUITest target boots and the Byoky app launches
@@ -72,9 +100,8 @@ final class ByokyWalletUITests: XCTestCase {
     private func createWallet() {
         let getStarted = app.buttons["onboarding.getStarted"]
         XCTAssertTrue(getStarted.waitForExistence(timeout: 10), "a reset wallet starts at onboarding")
-        getStarted.tap()
         let password = app.secureTextFields["onboarding.password"]
-        XCTAssertTrue(password.waitForExistence(timeout: 5))
+        getStarted.tap(toShow: password)
         // Return moves on to Confirm and then creates the wallet; on a
         // smaller phone the keyboard covers both Confirm and the button.
         password.tapAndType("CorrectHorse12!\n")
@@ -83,69 +110,59 @@ final class ByokyWalletUITests: XCTestCase {
     }
 
     private func addOpenAIKey() {
-        app.buttons["fab.button"].tap()
         let addCredential = app.buttons["fab.menu.addCredential"]
-        XCTAssertTrue(addCredential.waitForExistence(timeout: 5))
-        addCredential.tap()
+        app.buttons["fab.button"].tap(toShow: addCredential)
         let openai = app.buttons["addCredential.provider.openai"]
-        XCTAssertTrue(openai.waitForExistence(timeout: 5))
-        openai.tap()
+        addCredential.tap(toShow: openai)
         let key = app.secureTextFields["credentialEntry.apiKey"]
-        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        openai.tap(toShow: key)
         key.tapAndType("sk-test-not-a-real-key")
-        app.buttons["credentialEntry.save"].tap()
-        XCTAssertTrue(app.buttons["wallet.credential.rename"].waitForExistence(timeout: 10))
+        app.buttons["credentialEntry.save"].tap(toShow: app.buttons["wallet.credential.rename"], within: 10)
     }
 
     private func addApp(_ address: String, name: String) {
-        app.tabBars.buttons["Apps"].tap()
+        // The wallet these tests start from has no apps.
         let empty = app.buttons["apps.addAppEmpty"]
-        if empty.waitForExistence(timeout: 2) { empty.tap() } else { app.buttons["apps.addApp"].tap() }
+        app.tabBars.buttons["Apps"].tap(toShow: empty)
         let url = app.textFields["addApp.url"]
-        XCTAssertTrue(url.waitForExistence(timeout: 5))
+        empty.tap(toShow: url)
         url.tapAndType(address)
         app.textFields["addApp.name"].tapAndType(name)
-        app.buttons["addApp.submit"].tap()
+        app.buttons["addApp.submit"].tapAway()
     }
 
     /// Controls read their purpose, not SF Symbol or asset names.
     func testVoiceOverLabels() {
         XCTAssertEqual(app.buttons["wallet.settings"].label, "Settings")
 
-        app.buttons["fab.button"].tap()
         let addApp = app.buttons["fab.menu.addApp"]
-        XCTAssertTrue(addApp.waitForExistence(timeout: 5))
+        app.buttons["fab.button"].tap(toShow: addApp)
         XCTAssertEqual(addApp.label, "Add app")
-        app.buttons["fab.menu.addCredential"].tap()
-        XCTAssertTrue(app.buttons["addCredential.provider.openai"].waitForExistence(timeout: 5))
+        let openai = app.buttons["addCredential.provider.openai"]
+        app.buttons["fab.menu.addCredential"].tap(toShow: openai)
         XCTAssertFalse(app.images["provider-openai"].exists, "provider mark exposed by its asset name")
-        app.buttons["addCredential.provider.openai"].tap()
         let key = app.secureTextFields["credentialEntry.apiKey"]
-        XCTAssertTrue(key.waitForExistence(timeout: 5))
+        openai.tap(toShow: key)
         key.tapAndType("sk-test-not-a-real-key")
-        app.buttons["credentialEntry.save"].tap()
-
         let usage = app.buttons["wallet.credential.usage"]
-        XCTAssertTrue(usage.waitForExistence(timeout: 10))
+        app.buttons["credentialEntry.save"].tap(toShow: usage, within: 10)
         XCTAssertTrue(usage.label.contains("0 requests"), usage.label)
         XCTAssertTrue(usage.label.contains("0 input tokens"), usage.label)
-        usage.tap()
         let week = app.buttons["walletStats.range.7d"]
-        XCTAssertTrue(week.waitForExistence(timeout: 5))
+        usage.tap(toShow: week)
         XCTAssertEqual(week.label, "Last 7 days")
         XCTAssertTrue(week.isSelected)
-        XCTAssertFalse(app.buttons["walletStats.range.24h"].isSelected)
-        app.buttons["walletStats.range.24h"].tap()
-        XCTAssertTrue(app.buttons["walletStats.range.24h"].isSelected)
+        let day = app.buttons["walletStats.range.24h"]
+        XCTAssertFalse(day.isSelected)
+        day.tap(toShow: app.buttons.matching(NSPredicate(format: "identifier == 'walletStats.range.24h' AND selected == true")).firstMatch)
     }
 
     /// A blank label can't be saved.
     func testRenameToBlankCannotBeSaved() {
         addOpenAIKey()
-        app.buttons["wallet.credential.rename"].tap()
         // Alert text fields don't carry SwiftUI identifiers.
         let field = app.alerts.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        app.buttons["wallet.credential.rename"].tap(toShow: field)
         let current = field.value as? String ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2))
         let save = app.alerts.buttons["wallet.renameCredential.save"].firstMatch
@@ -153,7 +170,7 @@ final class ByokyWalletUITests: XCTestCase {
         XCTAssertFalse(save.isEnabled)
         field.typeText("Work key")
         XCTAssertTrue(save.isEnabled)
-        save.tap()
+        save.tap(toHide: field)
         XCTAssertTrue(app.staticTexts["Work key"].waitForExistence(timeout: 5))
     }
 
@@ -165,8 +182,7 @@ final class ByokyWalletUITests: XCTestCase {
             tile.press(forDuration: 1.2)
             if item.waitForExistence(timeout: 5) { return true }
             let close = app.buttons["appRuntime.close"]
-            if close.exists { close.tap() }
-            guard close.waitForNonExistence(timeout: 5) else { return false }
+            if close.exists { close.tapAway() }
         }
         return false
     }
@@ -176,52 +192,47 @@ final class ByokyWalletUITests: XCTestCase {
         addApp("disabled-app.invalid", name: "Sleepy")
         let close = app.buttons["appRuntime.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
-        close.tap()
-
         let tile = app.buttons["Sleepy"]
+        close.tapAway()
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
         let disable = app.buttons["Disable"]
         XCTAssertTrue(longPress(tile, until: disable), "a long press showed no menu")
-        disable.tap()
+        disable.tapAway()
 
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
         XCTAssertEqual(tile.value as? String, "Disabled")
-        tile.tap()
         let enable = app.buttons["Enable"]
-        XCTAssertTrue(enable.waitForExistence(timeout: 5), "disabled app tap showed no options")
+        tile.tap(toShow: enable, "disabled app tap showed no options")
         XCTAssertTrue(app.buttons["Enable and Open"].exists)
-        enable.tap()
+        enable.tapAway()
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
         XCTAssertNotEqual(tile.value as? String, "Disabled")
     }
 
     /// Deleting a group asks first.
     func testDeletingAGroupAsksFirst() {
-        app.tabBars.buttons["Connected"].tap()
         let create = app.buttons["groups.create"]
-        XCTAssertTrue(create.waitForExistence(timeout: 5))
-        create.tap()
+        app.tabBars.buttons["Connected"].tap(toShow: create)
         let name = app.textFields["groupEditor.name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        create.tap(toShow: name)
         name.tapAndType("Coding")
-        app.buttons["groupEditor.save"].tap()
+        app.buttons["groupEditor.save"].tapAway()
 
         let options = app.buttons["Options for Coding"]
         XCTAssertTrue(options.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(options.frame.width, 44)
         XCTAssertGreaterThanOrEqual(options.frame.height, 44)
-        options.tap()
-        app.buttons["Delete"].tap()
+        let delete = app.buttons["Delete"]
         let alert = app.alerts["Delete group \"Coding\"?"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 5), "group deleted without asking")
-        alert.buttons["Cancel"].tap()
+        options.tap(toShow: delete)
+        delete.tap(toShow: alert, "group deleted without asking")
+        alert.buttons["Cancel"].tap(toHide: alert)
         XCTAssertTrue(options.waitForExistence(timeout: 5))
 
-        options.tap()
-        app.buttons["Delete"].tap()
-        XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons["Delete"].tap()
-        XCTAssertFalse(options.waitForExistence(timeout: 2))
+        options.tap(toShow: delete)
+        delete.tap(toShow: alert)
+        alert.buttons["Delete"].tap(toHide: alert)
+        XCTAssertTrue(options.waitForNonExistence(timeout: 5))
     }
 
     /// Small icon buttons have a 44pt hit area.
@@ -231,12 +242,10 @@ final class ByokyWalletUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(rename.frame.width, 44)
         XCTAssertGreaterThanOrEqual(rename.frame.height, 44)
 
-        app.buttons["wallet.settings"].tap()
         let lock = app.buttons["settings.lock"]
-        XCTAssertTrue(lock.waitForExistence(timeout: 5))
-        lock.tap()
+        app.buttons["wallet.settings"].tap(toShow: lock)
         let eye = app.buttons["Show password"]
-        XCTAssertTrue(eye.waitForExistence(timeout: 10))
+        lock.tap(toShow: eye, within: 10)
         XCTAssertGreaterThanOrEqual(eye.frame.width, 44)
         XCTAssertGreaterThanOrEqual(eye.frame.height, 44)
     }
@@ -244,8 +253,10 @@ final class ByokyWalletUITests: XCTestCase {
     /// No http://localhost prefill for a server that can't run on the
     /// phone, and a setup token is badged "Setup Token".
     func testCredentialForms() {
-        app.buttons["fab.button"].tap()
-        app.buttons["fab.menu.addCredential"].tap()
+        let addCredential = app.buttons["fab.menu.addCredential"]
+        app.buttons["fab.button"].tap(toShow: addCredential)
+        let anthropic = app.buttons["addCredential.provider.anthropic"]
+        addCredential.tap(toShow: anthropic)
         let ollama = app.buttons["addCredential.provider.ollama"]
         // Ollama sits near the end of the provider list: on a small phone
         // (iPhone SE) it is several screens down, and a lazy list only
@@ -257,32 +268,28 @@ final class ByokyWalletUITests: XCTestCase {
             swipes += 1
         }
         XCTAssertTrue(ollama.exists && ollama.isHittable, "Ollama not reachable after \(swipes) swipes")
-        ollama.tap()
         let server = app.textFields["credentialEntry.baseUrl"]
-        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        ollama.tap(toShow: server)
         let shown = server.value as? String ?? ""
         XCTAssertFalse(shown.contains("localhost"), "server URL prefilled with \(shown)")
         XCTAssertTrue(shown.hasPrefix("https://"), "placeholder \(shown)")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap(toHide: server)
 
-        let anthropic = app.buttons["addCredential.provider.anthropic"]
         if !anthropic.isHittable { app.swipeDown() }
         XCTAssertTrue(anthropic.waitForExistence(timeout: 5))
-        anthropic.tap()
         let setupToken = app.buttons["credentialEntry.authMethod.setupToken"]
-        XCTAssertTrue(setupToken.waitForExistence(timeout: 5))
-        setupToken.tap()
+        anthropic.tap(toShow: setupToken)
+        setupToken.tap(toShow: app.buttons.matching(NSPredicate(format: "identifier == 'credentialEntry.authMethod.setupToken' AND selected == true")).firstMatch)
         let key = app.secureTextFields["credentialEntry.apiKey"]
         key.tapAndType("sk-ant-oat01-not-a-real-token")
-        app.buttons["credentialEntry.save"].tap()
-        XCTAssertTrue(app.buttons["wallet.credential.rename"].waitForExistence(timeout: 10))
+        app.buttons["credentialEntry.save"].tap(toShow: app.buttons["wallet.credential.rename"], within: 10)
         XCTAssertTrue(app.staticTexts["Setup Token"].exists)
         XCTAssertFalse(app.staticTexts["OAuth"].exists)
     }
 
     /// Settings explains the Safari extension.
     func testSettingsExplainsTheSafariExtension() {
-        app.buttons["wallet.settings"].tap()
+        app.buttons["wallet.settings"].tap(toShow: app.buttons["settings.done"])
         let section = app.descendants(matching: .any)["settings.safariExtension"]
         if !section.waitForExistence(timeout: 3) { app.swipeUp() }
         XCTAssertTrue(section.waitForExistence(timeout: 5))
@@ -297,7 +304,8 @@ final class ByokyWalletUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["unreachable-byoky-ui-test.invalid"].exists)
         reload.tap()
         XCTAssertTrue(reload.waitForExistence(timeout: 20))
-        app.buttons["appRuntime.close"].tap()
+        let close = app.buttons["appRuntime.close"]
+        close.tapAway()
     }
 }
 
@@ -319,7 +327,7 @@ final class ConnectedAppsUITests: XCTestCase {
         app.launch()
         let connected = app.tabBars.buttons["Connected"]
         XCTAssertTrue(connected.waitForExistence(timeout: 10), "the wallet was not set up at launch")
-        connected.tap()
+        connected.tap(toShow: app.buttons["groups.create"])
     }
 
     private func assertTapTarget(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -331,47 +339,40 @@ final class ConnectedAppsUITests: XCTestCase {
         let row = app.buttons["session.move"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the app's row is not a button")
         XCTAssertTrue(row.label.contains("chat.example.com"), row.label)
-        row.tap()
         let defaultGroup = app.staticTexts["moveApp.group.default"]
-        XCTAssertTrue(defaultGroup.waitForExistence(timeout: 5), "tapping the app did not open Move to group")
-        app.navigationBars.buttons["Cancel"].tap()
-        XCTAssertFalse(defaultGroup.waitForExistence(timeout: 2))
+        row.tap(toShow: defaultGroup, "tapping the app did not open Move to group")
+        app.navigationBars.buttons["Cancel"].tap(toHide: defaultGroup)
 
         let setLimit = app.buttons["session.setLimit"]
         XCTAssertTrue(setLimit.waitForExistence(timeout: 5))
         XCTAssertEqual(setLimit.label, "Set token limit for chat.example.com")
         assertTapTarget(setLimit)
-        setLimit.tap()
         let limitForm = app.staticTexts["Total token limit"]
-        XCTAssertTrue(limitForm.waitForExistence(timeout: 5), "Set limit did not open the token limit form")
-        app.navigationBars.buttons["Cancel"].tap()
-        XCTAssertFalse(limitForm.waitForExistence(timeout: 2))
+        setLimit.tap(toShow: limitForm, "Set limit did not open the token limit form")
+        app.navigationBars.buttons["Cancel"].tap(toHide: limitForm)
 
         let disconnect = app.buttons["session.disconnect"]
         XCTAssertEqual(disconnect.label, "Disconnect chat.example.com")
         assertTapTarget(disconnect)
-        disconnect.tap()
         let alert = app.alerts["Disconnect chat.example.com?"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 5), "disconnected without asking")
-        alert.buttons["Cancel"].tap()
+        disconnect.tap(toShow: alert, "disconnected without asking")
+        alert.buttons["Cancel"].tap(toHide: alert)
         XCTAssertTrue(row.waitForExistence(timeout: 5), "Cancel disconnected the app")
 
-        disconnect.tap()
-        XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons["Disconnect"].tap()
-        XCTAssertFalse(row.waitForExistence(timeout: 2), "the app is still connected")
+        disconnect.tap(toShow: alert)
+        alert.buttons["Disconnect"].tap(toHide: alert)
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5), "the app is still connected")
     }
 
     /// A pinned dated model id stays on one line instead of breaking
     /// mid-token ("claude-" / "haiku-4-5-2025100" / "1").
     func testAGroupHeaderKeepsItsModelIdOnOneLine() {
-        app.buttons["groups.create"].tap()
         let name = app.textFields["groupEditor.name"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        app.buttons["groups.create"].tap(toShow: name)
         name.tapAndType("Coding assistants for work")
         let model = app.textFields["groupEditor.model"]
         model.tapAndType("claude-haiku-4-5-20251001")
-        app.buttons["groupEditor.save"].tap()
+        app.buttons["groupEditor.save"].tapAway()
 
         let modelPill = app.staticTexts["claude-haiku-4-5-20251001"]
         let providerPill = app.staticTexts["Anthropic"]

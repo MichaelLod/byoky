@@ -15,7 +15,7 @@ final class OnboardingPasswordTests: XCTestCase {
 
         let getStarted = app.buttons["onboarding.getStarted"]
         XCTAssertTrue(getStarted.waitForExistence(timeout: 10))
-        getStarted.tap()
+        getStarted.tap(toShow: app.secureTextFields["onboarding.password"])
     }
 
     /// Both fields the way they're typed on a smaller phone, where the
