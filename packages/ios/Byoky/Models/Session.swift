@@ -40,6 +40,47 @@ struct RequestLog: Identifiable, Codable {
     /// The session the request ran in, for `session.getUsage()`. Nil for
     /// entries logged before it was recorded.
     var sessionId: String?
+
+    /// The provider that answered: where routing sent the request, or else
+    /// the one the app asked for. What a key's statistics count by.
+    var servedProviderId: String { actualProviderId ?? providerId }
+    /// The model that answered: the one routing or a group's pin chose, or
+    /// else the one the app asked for.
+    var servedModel: String? { actualModel ?? model }
+}
+
+/// One line of a key's "By Model" statistics: a model that answered, and
+/// the models apps had asked for when it stood in for them. Mirrors the
+/// extension's `modelUsage` and Android's `ModelUsage`.
+struct ModelUsage: Equatable {
+    let model: String
+    var requests = 0
+    var tokens = 0
+    /// In the order of the log (newest first), without `model` itself.
+    var askedFor: [String] = []
+
+    /// "asked for a", "asked for a, b", "asked for a, b and 2 more".
+    var askedForText: String? {
+        guard !askedFor.isEmpty else { return nil }
+        let named = askedFor.prefix(2).joined(separator: ", ")
+        return "asked for \(named)" + (askedFor.count > 2 ? " and \(askedFor.count - 2) more" : "")
+    }
+
+    /// The models in `logs`, most tokens first.
+    static func from(_ logs: [RequestLog]) -> [ModelUsage] {
+        var byModel: [String: ModelUsage] = [:]
+        for entry in logs {
+            guard let served = entry.servedModel else { continue }
+            var usage = byModel[served] ?? ModelUsage(model: served)
+            usage.requests += 1
+            usage.tokens += (entry.inputTokens ?? 0) + (entry.outputTokens ?? 0)
+            if let asked = entry.model, asked != served, !usage.askedFor.contains(asked) {
+                usage.askedFor.append(asked)
+            }
+            byModel[served] = usage
+        }
+        return byModel.values.sorted { ($0.tokens, $1.model) > ($1.tokens, $0.model) }
+    }
 }
 
 /// What `session.getUsage()` reports: a session's successful requests and

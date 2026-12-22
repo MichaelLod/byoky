@@ -107,7 +107,58 @@ data class RequestLog(
      * bridge) and for entries logged before this field existed.
      */
     val sessionId: String? = null,
-)
+) {
+    /**
+     * The provider that answered: where routing sent the request, or else the
+     * one the app asked for. What a key's statistics count by.
+     */
+    val servedProviderId: String get() = actualProviderId ?: providerId
+
+    /**
+     * The model that answered: the one routing or a group's pin chose, or
+     * else the one the app asked for.
+     */
+    val servedModel: String? get() = actualModel ?: model
+}
+
+/**
+ * One line of a key's "By Model" statistics: a model that answered, and the
+ * models apps had asked for when it stood in for them ([askedFor], in the
+ * order of the log, without [model] itself). Mirrors the extension's
+ * `modelUsage` and iOS's `ModelUsage`.
+ */
+data class ModelUsage(
+    val model: String,
+    val requests: Int = 0,
+    val tokens: Int = 0,
+    val askedFor: List<String> = emptyList(),
+) {
+    /** "asked for a", "asked for a, b", "asked for a, b and 2 more". */
+    val askedForText: String?
+        get() {
+            if (askedFor.isEmpty()) return null
+            val more = if (askedFor.size > 2) " and ${askedFor.size - 2} more" else ""
+            return "asked for ${askedFor.take(2).joinToString(", ")}$more"
+        }
+
+    companion object {
+        /** The models in [logs], most tokens first. */
+        fun from(logs: List<RequestLog>): List<ModelUsage> {
+            val byModel = LinkedHashMap<String, ModelUsage>()
+            for (entry in logs) {
+                val served = entry.servedModel ?: continue
+                val usage = byModel[served] ?: ModelUsage(served)
+                val asked = entry.model?.takeIf { it != served && it !in usage.askedFor }
+                byModel[served] = usage.copy(
+                    requests = usage.requests + 1,
+                    tokens = usage.tokens + (entry.inputTokens ?: 0) + (entry.outputTokens ?: 0),
+                    askedFor = if (asked == null) usage.askedFor else usage.askedFor + asked,
+                )
+            }
+            return byModel.values.sortedWith(compareByDescending<ModelUsage> { it.tokens }.thenBy { it.model })
+        }
+    }
+}
 
 /**
  * Usage of one app session, from the request log: what the SDK's

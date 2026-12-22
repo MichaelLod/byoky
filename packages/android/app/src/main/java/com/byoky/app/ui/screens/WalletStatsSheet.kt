@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.byoky.app.data.Credential
 import com.byoky.app.data.Provider
+import com.byoky.app.data.ModelUsage
 import com.byoky.app.data.RequestLog
 import com.byoky.app.data.formatTokens
 import com.byoky.app.ui.components.CapsText
@@ -72,7 +73,7 @@ private fun CredentialStatsContent(
         val now = System.currentTimeMillis()
         val cutoff = range.millis?.let { now - it }
         requestLogs.filter {
-            it.providerId == credential.providerId &&
+            it.servedProviderId == credential.providerId &&
                 it.statusCode < 400 &&
                 (cutoff == null || it.timestamp > cutoff)
         }
@@ -81,19 +82,9 @@ private fun CredentialStatsContent(
     val totalInput = filtered.sumOf { it.inputTokens ?: 0 }
     val totalOutput = filtered.sumOf { it.outputTokens ?: 0 }
 
-    data class ModelRow(val model: String, val requests: Int, val total: Int)
     data class AppRow(val origin: String, val requests: Int, val total: Int)
 
-    val byModel = remember(filtered) {
-        val map = mutableMapOf<String, IntArray>() // [requests, tokens]
-        for (e in filtered) {
-            val model = e.model ?: continue
-            val arr = map.getOrPut(model) { IntArray(2) }
-            arr[0] += 1
-            arr[1] += (e.inputTokens ?: 0) + (e.outputTokens ?: 0)
-        }
-        map.map { ModelRow(it.key, it.value[0], it.value[1]) }.sortedByDescending { it.total }
-    }
+    val byModel = remember(filtered) { ModelUsage.from(filtered) }
 
     val byApp = remember(filtered) {
         val map = mutableMapOf<String, IntArray>() // [requests, tokens]
@@ -153,8 +144,11 @@ private fun CredentialStatsContent(
                 byModel.forEach { row ->
                     KeyValueRow(
                         title = row.model,
-                        subtitle = "${row.requests} request${if (row.requests == 1) "" else "s"}",
-                        value = "${formatTokens(row.total)} tokens",
+                        subtitle = listOfNotNull(
+                            "${row.requests} request${if (row.requests == 1) "" else "s"}",
+                            row.askedForText,
+                        ).joinToString(" · "),
+                        value = "${formatTokens(row.tokens)} tokens",
                     )
                 }
             }

@@ -502,6 +502,30 @@ final class NativeBridgeE2ETests: XCTestCase {
         XCTAssertEqual(sent["max_completion_tokens"] as? Int, 64)
         XCTAssertNil(sent["max_tokens"])
         XCTAssertNil(sent["temperature"])
+        // The log keeps both: what the app asked for and what answered.
+        XCTAssertEqual(h.wallet.requestLogs.first?.model, "gpt-4.1")
+        XCTAssertEqual(h.wallet.requestLogs.first?.actualModel, "gpt-5.5")
+    }
+
+    /// A Gemini pin goes into the URL; the log used to name only the model
+    /// the app had asked for, which never answered.
+    @MainActor
+    func testPinnedGeminiModelIsLogged() async throws {
+        let h = try await BridgeHarness.make(self, provider: "gemini", pinnedModel: "gemini-3.6-flash")
+        StubUpstream.script(.init(chunks: [Data(#"{"candidates":[],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":4}}"#.utf8)]))
+
+        let replies = try await h.proxy(
+            providerId: "gemini",
+            url: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            body: #"{"contents":[]}"#
+        )
+
+        XCTAssertEqual(replies.last?.type, "BYOKY_PROXY_RESPONSE_DONE")
+        XCTAssertEqual(StubUpstream.requests.first?.url?.path, "/v1beta/models/gemini-3.6-flash:generateContent")
+        let entry = try XCTUnwrap(h.wallet.requestLogs.first)
+        XCTAssertEqual(entry.model, "gemini-2.5-flash")
+        XCTAssertEqual(entry.actualModel, "gemini-3.6-flash")
+        XCTAssertNil(entry.actualProviderId)
     }
 
     /// An embeddings call keeps the app's model under a pinned chat model,
@@ -516,6 +540,7 @@ final class NativeBridgeE2ETests: XCTestCase {
 
         XCTAssertEqual(replies.last?.type, "BYOKY_PROXY_RESPONSE_DONE")
         XCTAssertEqual(StubUpstream.bodies.first.map { String(decoding: $0, as: UTF8.self) }, body)
+        XCTAssertNil(h.wallet.requestLogs.first?.actualModel, "the pin wasn't applied")
     }
 
     /// A request the pinned model can't serve gets a clear error and goes nowhere.

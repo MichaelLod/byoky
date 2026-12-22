@@ -1729,6 +1729,13 @@ html.popup .app {
   margin-right: 8px;
 }
 
+.usage-model-asked {
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  margin-right: 8px;
+}
+
 .usage-model-tokens {
   color: var(--text-muted);
   flex-shrink: 0;

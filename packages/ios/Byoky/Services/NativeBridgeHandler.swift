@@ -422,7 +422,10 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         // forwarding, even though no translation/swap is needed.
         var forwardedBody = body
         var forwardedURL = url
+        var pinnedModel: String?
         if let override = routing?.modelOverride, !override.isEmpty {
+            // Embeddings, audio and the like keep the app's model.
+            if ProxyPolicy.isModelPinnableRequest(url: urlString) { pinnedModel = override }
             // Gemini names the model in the URL (and ignores one in the
             // body), so the pin goes there. The log keeps the app's URL.
             if providerId == "gemini", let pinned = RoutingResolver.geminiURL(urlString, pinning: override),
@@ -440,17 +443,21 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         return await proxyDirect(
             requestId: requestId, providerId: providerId,
             url: forwardedURL, urlString: urlString, method: method,
-            headers: headers, body: forwardedBody, credential: credential
+            headers: headers, body: forwardedBody, credential: credential,
+            appBody: body, pinnedModel: pinnedModel
         )
     }
 
     // MARK: - Direct proxy
 
+    /// `body` is what goes out; `appBody` is what the app sent, which the log
+    /// describes. They differ when the group pins `pinnedModel`.
     private func proxyDirect(
         requestId: String, providerId: String,
         url: URL, urlString: String, method: String,
         headers: [String: String], body: ProxyBody?,
-        credential: Credential
+        credential: Credential,
+        appBody: ProxyBody?, pinnedModel: String?
     ) async -> Int {
         var sent = false
         var url = url
@@ -531,13 +538,15 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 appOrigin: appOrigin, providerId: providerId,
                 method: method, url: urlString,
                 statusCode: httpResponse.statusCode,
-                requestBody: body?.asText.map { Data($0.utf8) },
-                usage: usage
+                requestBody: appBody?.asText.map { Data($0.utf8) },
+                usage: usage,
+                actualModel: pinnedModel
             )
             return usage?.total ?? 0
         } catch {
             if sent && Task.isCancelled {
-                return chargeCancelledRequest(providerId: providerId, method: method, url: urlString, body: body)
+                return chargeCancelledRequest(providerId: providerId, method: method, url: urlString, body: appBody,
+                                              actualModel: pinnedModel)
             }
             deliverFailure(requestId: requestId, error: error)
             return 0

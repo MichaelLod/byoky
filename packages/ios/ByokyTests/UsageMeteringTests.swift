@@ -21,6 +21,43 @@ final class UsageMeteringTests: XCTestCase {
         XCTAssertEqual(formatTokenCount(1_260_000), "1.3M")
     }
 
+    // MARK: - Statistics
+
+    /// A routed request counts for the provider and model that answered it,
+    /// and says what the app had asked for.
+    func testRoutedRequestsCountForWhatAnsweredThem() {
+        func log(_ provider: String, _ model: String?, tokens: Int = 10, to actualProvider: String? = nil, _ actualModel: String? = nil) -> RequestLog {
+            var entry = RequestLog(id: UUID().uuidString, appOrigin: "https://app.example", providerId: provider,
+                                   method: "POST", url: "u", statusCode: 200, timestamp: Date())
+            entry.inputTokens = tokens
+            entry.model = model
+            entry.actualProviderId = actualProvider
+            entry.actualModel = actualModel
+            return entry
+        }
+        let logs = [
+            log("anthropic", "claude-haiku-5-5", to: "openai", "gpt-5.5"),   // translated
+            log("anthropic", "claude-haiku-5-5", to: "openai", "gpt-5.5"),
+            log("openai", "gpt-5.5"),                                        // direct
+            log("groq", "llama-3.3-70b-versatile", tokens: 5, to: "openai"), // swapped, no model pinned
+            log("openai", "gpt-5.4", tokens: 7, to: nil, "gpt-6-luna"),      // the group pins a model
+            log("openai", nil),                                              // no model known
+        ]
+        XCTAssertEqual(logs.map(\.servedProviderId), Array(repeating: "openai", count: 6))
+        XCTAssertEqual(ModelUsage.from(logs), [
+            ModelUsage(model: "gpt-5.5", requests: 3, tokens: 30, askedFor: ["claude-haiku-5-5"]),
+            ModelUsage(model: "gpt-6-luna", requests: 1, tokens: 7, askedFor: ["gpt-5.4"]),
+            ModelUsage(model: "llama-3.3-70b-versatile", requests: 1, tokens: 5),
+        ])
+    }
+
+    func testAskedForTextNamesTwoModels() {
+        XCTAssertNil(ModelUsage(model: "m").askedForText)
+        XCTAssertEqual(ModelUsage(model: "m", askedFor: ["a"]).askedForText, "asked for a")
+        XCTAssertEqual(ModelUsage(model: "m", askedFor: ["a", "b"]).askedForText, "asked for a, b")
+        XCTAssertEqual(ModelUsage(model: "m", askedFor: ["a", "b", "c", "d"]).askedForText, "asked for a, b and 2 more")
+    }
+
     // MARK: - Parsing
 
     /// The log names a Gemini request's model, which is in its URL (F066).

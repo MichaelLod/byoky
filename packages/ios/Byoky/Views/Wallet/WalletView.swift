@@ -211,15 +211,16 @@ struct WalletView: View {
         }
     }
 
-    /// Aggregate the last 7 days of successful requests for a provider.
-    /// Multiple credentials of the same provider share these numbers —
-    /// the request log carries `providerId` only.
+    /// Aggregate the last 7 days of successful requests a provider answered,
+    /// also when the app had asked for another one. Multiple credentials of
+    /// the same provider share these numbers: the request log doesn't say
+    /// which of them was used.
     private func providerUsage(for providerId: String) -> CredentialUsage {
         let cutoff = Date().addingTimeInterval(-7 * 24 * 60 * 60)
         var usage = CredentialUsage(requests: 0, inputTokens: 0, outputTokens: 0)
         for log in wallet.requestLogs {
             guard log.timestamp >= cutoff else { continue }
-            guard log.providerId == providerId else { continue }
+            guard log.servedProviderId == providerId else { continue }
             guard log.statusCode < 400 else { continue }
             usage.requests += 1
             usage.inputTokens += log.inputTokens ?? 0

@@ -95,16 +95,17 @@ fun WalletScreen(
         if (nodOnAppear) onNodShown()
     }
 
-    // Aggregate the last 7 days of successful requests per provider. Per-credential
-    // granularity isn't possible (request log only carries providerId, not a
-    // credentialId), so multiple credentials of the same provider share these
-    // numbers — acceptable for an at-a-glance card.
+    // Aggregate the last 7 days of successful requests per provider that
+    // answered them, also when the app had asked for another one. Per-credential
+    // granularity isn't possible (the request log carries no credentialId), so
+    // multiple credentials of the same provider share these numbers —
+    // acceptable for an at-a-glance card.
     val usageByProvider = remember(requestLogs) {
         val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
         val acc = mutableMapOf<String, IntArray>()  // [requests, input, output]
         for (log in requestLogs) {
             if (log.timestamp < cutoff || log.statusCode >= 400) continue
-            val arr = acc.getOrPut(log.providerId) { IntArray(3) }
+            val arr = acc.getOrPut(log.servedProviderId) { IntArray(3) }
             arr[0] += 1
             arr[1] += log.inputTokens ?: 0
             arr[2] += log.outputTokens ?: 0

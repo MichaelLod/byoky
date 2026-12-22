@@ -67,7 +67,7 @@ private struct CredentialStatsView: View {
     private var provider: Provider? { Provider.find(credential.providerId) }
 
     private var logs: [RequestLog] {
-        let all = wallet.requestLogs.filter { $0.providerId == credential.providerId && $0.statusCode < 400 }
+        let all = wallet.requestLogs.filter { $0.servedProviderId == credential.providerId && $0.statusCode < 400 }
         guard let interval = range.interval else { return all }
         let cutoff = Date().addingTimeInterval(-interval)
         return all.filter { $0.timestamp > cutoff }
@@ -76,16 +76,7 @@ private struct CredentialStatsView: View {
     private var totalInput: Int { logs.reduce(0) { $0 + ($1.inputTokens ?? 0) } }
     private var totalOutput: Int { logs.reduce(0) { $0 + ($1.outputTokens ?? 0) } }
 
-    private var byModel: [(model: String, total: Int, requests: Int)] {
-        var map: [String: (total: Int, requests: Int)] = [:]
-        for e in logs {
-            guard let m = e.model else { continue }
-            let prev = map[m] ?? (0, 0)
-            map[m] = (prev.total + (e.inputTokens ?? 0) + (e.outputTokens ?? 0), prev.requests + 1)
-        }
-        return map.map { (model: $0.key, total: $0.value.total, requests: $0.value.requests) }
-            .sorted { $0.total > $1.total }
-    }
+    private var byModel: [ModelUsage] { ModelUsage.from(logs) }
 
     private var byApp: [(origin: String, total: Int, requests: Int)] {
         var map: [String: (total: Int, requests: Int)] = [:]
@@ -115,8 +106,9 @@ private struct CredentialStatsView: View {
                         ForEach(byModel, id: \.model) { row in
                             StatRow(
                                 title: row.model,
-                                subtitle: "\(row.requests) request\(row.requests == 1 ? "" : "s")",
-                                trailing: formatTokenCount(row.total) + " tokens",
+                                subtitle: ["\(row.requests) request\(row.requests == 1 ? "" : "s")", row.askedForText]
+                                    .compactMap { $0 }.joined(separator: " · "),
+                                trailing: formatTokenCount(row.tokens) + " tokens",
                                 monospace: true
                             )
                         }

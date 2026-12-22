@@ -11,6 +11,7 @@ import { LimitsHoldNotice } from '../components/LimitsHoldNotice';
 import { ProviderIcon } from '../components/ProviderIcon';
 import { Modal } from '../components/Modal';
 import { describeOrigin } from '../utils/origin';
+import { askedForText, modelUsage } from '../utils/model-usage';
 import { useFormInUse } from '../hooks/useFormInUse';
 
 function formatTokens(n: number): string {
@@ -356,23 +357,12 @@ function CredentialStats({ cred, credentials, requestLog }: {
     return { filtered: mine, sharedCount: shared };
   }, [requestLog, range, cred.id, cred.providerId, credentials]);
 
-  const byModel = new Map<string, { requests: number; inputTokens: number; outputTokens: number }>();
   const byApp = new Map<string, { origin: string; requests: number; inputTokens: number; outputTokens: number }>();
   let totalInput = 0;
   let totalOutput = 0;
   for (const e of filtered) {
     totalInput += e.inputTokens ?? 0;
     totalOutput += e.outputTokens ?? 0;
-    // The model this key served: a routed or pinned request names another
-    // than the app asked for.
-    const served = e.actualModel ?? e.model;
-    if (served) {
-      const m = byModel.get(served) ?? { requests: 0, inputTokens: 0, outputTokens: 0 };
-      m.requests++;
-      m.inputTokens += e.inputTokens ?? 0;
-      m.outputTokens += e.outputTokens ?? 0;
-      byModel.set(served, m);
-    }
     const a = byApp.get(e.appOrigin) ?? { origin: e.appOrigin, requests: 0, inputTokens: 0, outputTokens: 0 };
     a.requests++;
     a.inputTokens += e.inputTokens ?? 0;
@@ -380,7 +370,7 @@ function CredentialStats({ cred, credentials, requestLog }: {
     byApp.set(e.appOrigin, a);
   }
   const apps = [...byApp.values()].sort((a, b) => (b.inputTokens + b.outputTokens) - (a.inputTokens + a.outputTokens));
-  const models = [...byModel.entries()].sort((a, b) => (b[1].inputTokens + b[1].outputTokens) - (a[1].inputTokens + a[1].outputTokens));
+  const models = modelUsage(filtered);
 
   return (
     <>
@@ -428,10 +418,13 @@ function CredentialStats({ cred, credentials, requestLog }: {
           <h3 className="usage-section-title">By Model</h3>
           <div className="card usage-card">
             <div className="usage-models" style={{ marginTop: 0, paddingTop: 0, borderTop: 'none' }}>
-              {models.map(([model, m]) => (
-                <div key={model} className="usage-model-row">
-                  <span className="usage-model-name">{model}</span>
-                  <span className="usage-model-tokens">{formatTokens(m.inputTokens + m.outputTokens)}</span>
+              {models.map((m) => (
+                <div key={m.model} className="usage-model-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div className="usage-model-name">{m.model}</div>
+                    {m.askedFor.length > 0 && <div className="usage-model-asked">{askedForText(m.askedFor)}</div>}
+                  </div>
+                  <span className="usage-model-tokens">{formatTokens(m.tokens)}</span>
                 </div>
               ))}
             </div>

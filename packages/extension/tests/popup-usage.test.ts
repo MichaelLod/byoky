@@ -123,4 +123,26 @@ describe('each credential card shows its own usage (F127)', () => {
     await run(() => container.querySelector<HTMLButtonElement>('button[aria-label="View usage for Personal"]')!.click());
     expect(models()).toEqual(['claude-sonnet-5-5']);
   });
+
+  // openspec usage-accounting: a routed request is recognisable.
+  it('and says which model apps had asked for when it was another', async () => {
+    bg.state.credentials = [key('g1', 'gemini', 'Gemini')];
+    const routed = (model: string) => entry({ providerId: 'anthropic', credentialId: 'g1', actualProviderId: 'gemini', model, actualModel: 'gemini-3.6-flash' });
+    bg.state.log = [
+      routed('claude-haiku-5-5'), routed('claude-haiku-5-5'), routed('claude-sonnet-5-5'), routed('claude-opus-5-5'), routed('claude-fable-5-2'),
+      entry({ providerId: 'gemini', credentialId: 'g1', model: 'gemini-3.6-flash' }),
+      entry({ providerId: 'gemini', credentialId: 'g1', model: 'gemini-2.5-flash' }),
+    ];
+    view = await mount(App);
+    const { container } = view;
+    await run(() => container.querySelector<HTMLButtonElement>('button[aria-label="View usage for Gemini"]')!.click());
+    const rows = [...container.querySelectorAll('[role=dialog] .usage-model-row')].map((r) => [
+      r.querySelector('.usage-model-name')?.textContent,
+      r.querySelector('.usage-model-asked')?.textContent ?? null,
+    ]);
+    expect(rows).toEqual([
+      ['gemini-3.6-flash', 'asked for claude-haiku-5-5, claude-sonnet-5-5 and 2 more'],
+      ['gemini-2.5-flash', null],
+    ]);
+  });
 });
