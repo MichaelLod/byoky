@@ -130,7 +130,7 @@ function UnlockedStrip() {
 /* ── Wallet: credentials and the request log ────────────────── */
 
 const CREDENTIALS = [
-  { tag: 'AN', name: 'Anthropic', method: 'Setup token', masked: 'sk-ant-oat…4f2c', usage: '7d: 86 req' },
+  { tag: 'AN', name: 'Anthropic', method: 'API key', masked: 'sk-ant-api…4f2c', usage: '7d: 86 req' },
   { tag: 'OA', name: 'OpenAI', method: 'API key', masked: 'sk-proj…91ab', usage: '7d: 23 req' },
   { tag: 'GE', name: 'Gemini', method: 'API key', masked: 'AIza…x7Qe', usage: 'no requests yet' },
 ];
@@ -142,7 +142,7 @@ function CredentialRow({ tag, name, method, masked, usage }: (typeof CREDENTIALS
       <div className="mock-row-main">
         <div className="mock-row-top">
           <span className="mock-row-name">{name}</span>
-          <span className={`mock-row-tag${method === 'Setup token' ? ' accent' : ''}`}>{method}</span>
+          <span className="mock-row-tag">{method}</span>
         </div>
         <div className="mock-row-sub">{masked} · {usage}</div>
       </div>

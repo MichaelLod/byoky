@@ -3,24 +3,24 @@ import { Code, guideStyles, Step } from '../components/guide';
 import { InstallWithAI } from './InstallWithAI';
 
 export const metadata: Metadata = {
-  title: 'Run Claude Code with Byoky — on your existing Claude Pro/Max plan',
+  title: 'Run Claude Code with Byoky — your API key stays in your wallet',
   description:
-    'Use Claude Code — Anthropic’s official CLI — through your Byoky wallet with your existing Claude Pro/Max subscription or your own Anthropic API key. Keys never leave your machine.',
+    'Start Claude Code — Anthropic’s official CLI — with one command and your Byoky wallet behind it: your own API key, a monthly cap in dollars, and any provider’s models. The tool never sees your keys.',
   alternates: {
     canonical: '/claude-code',
   },
   openGraph: {
-    title: 'Run Claude Code with Byoky — on your existing Claude Pro/Max plan',
+    title: 'Run Claude Code with Byoky — your API key stays in your wallet',
     description:
-      'Point Claude Code at the Byoky bridge and run it on your Claude Pro/Max subscription or your own API key. Up in 5 minutes.',
+      'One command starts Claude Code with your Byoky wallet behind it: your own API key, a monthly cap, any provider’s models.',
     url: 'https://byoky.com/claude-code',
     type: 'article',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Run Claude Code with Byoky — on your existing Claude Pro/Max plan',
+    title: 'Run Claude Code with Byoky — your API key stays in your wallet',
     description:
-      'Point Claude Code at the Byoky bridge and run it on your Claude Pro/Max subscription or your own API key.',
+      'One command starts Claude Code with your Byoky wallet behind it: your own API key, a monthly cap, any provider’s models.',
   },
 };
 
@@ -35,7 +35,7 @@ export default function ClaudeCodeTutorial() {
         <Step
           n={1}
           title="Install the Byoky wallet"
-          subtitle="The wallet holds the Anthropic credential (your API key or a Claude Pro/Max setup token) and proxies every request. Claude Code runs on your desktop, so the wallet needs to live in a desktop browser on the same machine."
+          subtitle="The wallet holds your Anthropic API key and makes every request. Claude Code runs on your desktop, so the wallet needs to live in a desktop browser on the same machine."
         >
           <p>Pick your browser:</p>
           <div className="oc-install-grid">
@@ -69,23 +69,27 @@ export default function ClaudeCodeTutorial() {
 
         <Step
           n={2}
-          title="Add an Anthropic credential"
-          subtitle="Two options — pick whichever fits."
+          title="Add an Anthropic API key"
+          subtitle="Create one in Anthropic's console and paste it into the wallet."
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div className="oc-option-card">
-              <strong>Claude Pro/Max setup token</strong> — run{' '}
-              <code>claude setup-token</code> in your terminal and paste the
-              result into Byoky. Claude Code runs on your existing plan, no
-              API credits needed.
-            </div>
-            <div className="oc-option-card">
-              <strong>Your own API key</strong> — add an Anthropic API key
-              directly. Only do this if you already pay for the API tier
-              (otherwise Claude Code won&apos;t classify as first-party and
-              will fail with a billing error).
-            </div>
-          </div>
+          <p>
+            Create a key on{' '}
+            <a className="oc-link" href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">
+              platform.claude.com
+            </a>, then in the wallet choose <strong>Add credential</strong> and <strong>Anthropic</strong>.
+            Anthropic bills it per use. A monthly cap for Claude Code in the wallet keeps that in check.
+          </p>
+          <p className="oc-note oc-note-muted">
+            Claude Pro and Max plans can&apos;t be used here:{' '}
+            <a
+              className="oc-link"
+              href="https://code.claude.com/docs/en/legal-and-compliance"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Anthropic&apos;s terms</a>{' '}
+            keep them to its own apps. If you added a setup token to Byoky before, replace it with an
+            API key. The next version of the wallet no longer uses it.
+          </p>
         </Step>
 
         <Step
@@ -94,29 +98,38 @@ export default function ClaudeCodeTutorial() {
           subtitle="Claude Code is Anthropic's CLI. The Bridge is the tiny local proxy that sits between Claude Code and your wallet."
         >
           <Code>{`npm install -g @anthropic-ai/claude-code
-npm install -g @byoky/bridge
-byoky-bridge install`}</Code>
-          <p className="oc-note">
-            <code>byoky-bridge install</code> writes a native messaging host
-            manifest that whitelists the Byoky extension. Restart your browser
-            once so Chrome picks up the manifest. You only ever do this once
-            per machine.
-          </p>
+npm install -g @byoky/bridge`}</Code>
           <InstallWithAI />
         </Step>
 
         <Step
           n={4}
-          title="Connect the wallet"
-          subtitle="One command that opens the browser, approves a session, and starts the bridge proxy on :19280."
+          title="Start Claude Code"
+          subtitle="One command. The first time, you approve it in the wallet."
         >
-          <Code>{`byoky-bridge connect`}</Code>
+          <Code>{`byoky-bridge run claude`}</Code>
           <p>
-            A browser tab opens on <code>http://127.0.0.1:19281</code>.
-            Click <strong>Connect wallet</strong>, approve the session in the
-            Byoky popup, and the tab reports success. The bridge is now
-            listening on <code>127.0.0.1:19280</code> and stays up as long as
-            your browser is running. Re-run the command after a browser restart.
+            A browser tab opens. Click <strong>Connect wallet</strong> and approve Claude Code in the
+            Byoky popup. The terminal then shows Claude Code as usual. Your own arguments go after
+            it, as in <code>byoky-bridge run claude --model claude-sonnet-5-5</code>. If the wallet
+            locks while you work, Claude Code waits, and goes on once you have unlocked it.
+          </p>
+          <p>
+            In the wallet, Claude Code is an app of its own. Under <strong>Connected Apps</strong> you can
+            give it a cap in dollars per month, a backup key, or another provider&apos;s model. More
+            on that in <a className="oc-link" href="/coding-tools">coding tools</a>.
+          </p>
+        </Step>
+
+        <Step
+          n={5}
+          title="Or set it up by hand"
+          subtitle="If you want the plain claude command to use the wallet in every terminal."
+        >
+          <Code>{`byoky-bridge install   # once per computer, then restart the browser
+byoky-bridge connect   # approve the session; again after a browser restart or a lock`}</Code>
+          <p>
+            The bridge now listens on <code>127.0.0.1:19280</code>, for as long as your browser runs.
           </p>
           <p>Verify it:</p>
           <Code>
@@ -124,21 +137,10 @@ byoky-bridge install`}</Code>
 # → {"status":"ok","providers":["anthropic",...]}`}
           </Code>
           <p className="oc-note oc-note-muted">
-            If <code>anthropic</code> is missing, the wallet doesn&apos;t have
-            an Anthropic credential loaded yet — go back to step 2.
+            If <code>anthropic</code> is missing, the wallet has no Anthropic key yet: go back to
+            step 2.
           </p>
-        </Step>
-
-        <Step
-          n={5}
-          title="Point Claude Code at the bridge and run"
-          subtitle="Two env vars and you're done."
-        >
-          <p>
-            From version 1.2.0, <code>byoky-bridge run claude</code> does this step and the last
-            one for you, and picks up again after the wallet has locked. See{' '}
-            <a className="oc-link" href="/coding-tools">coding tools</a>. By hand:
-          </p>
+          <p>Then point Claude Code at it:</p>
           <Code>{`export ANTHROPIC_BASE_URL=http://127.0.0.1:19280/anthropic
 export ANTHROPIC_API_KEY=$(byoky-bridge token)
 claude`}</Code>
@@ -163,9 +165,8 @@ claude`}</Code>
             <code>claude</code>.
           </p>
           <p className="oc-note oc-note-muted">
-            Pro tip: run <code>claude --model claude-sonnet-5-5</code> (or
-            whichever model your plan covers) if you hit a model access
-            error.
+            Model access error? Name one your key can use:{' '}
+            <code>claude --model claude-sonnet-5-5</code>.
           </p>
         </Step>
 
@@ -185,7 +186,7 @@ function Hero() {
   return (
     <header className="oc-hero">
       <div className="oc-eyebrow">Claude Code × Byoky</div>
-      <h1>Run Claude Code — on your Pro/Max plan, through your wallet.</h1>
+      <h1>Run Claude Code — with the keys in your wallet.</h1>
       <div style={{
         display: 'flex', gap: '16px', justifyContent: 'center',
         flexWrap: 'wrap', margin: '24px 0',
@@ -199,8 +200,8 @@ function Hero() {
         </div>
       </div>
       <p className="oc-lede">
-        Point Anthropic&apos;s official CLI at the Byoky bridge.<br />
-        No API credits needed. Keys stay in your wallet.
+        One command, a monthly cap, any provider&apos;s models.<br />
+        Claude Code never sees your keys.
       </p>
       <div className="oc-cta-row" style={{ justifyContent: 'center', alignItems: 'center' }}>
         <a className="btn btn-primary" href="#step-1" style={{ minWidth: '220px', textAlign: 'center', justifyContent: 'center' }}>
@@ -222,10 +223,8 @@ function VersionHint() {
         <path d="M12 8h.01" />
       </svg>
       <span>
-        Requires the Byoky extension <strong>v1.1.1+</strong> and{' '}
-        <code>@byoky/bridge@1.1.1+</code> (the bridge token, streams longer
-        than two minutes, and auto-recovery when the browser restarts the
-        extension). Get the extension from the Chrome Web Store, or from the{' '}
+        <code>byoky-bridge run</code> needs <code>@byoky/bridge@1.2.0+</code> and the Byoky extension{' '}
+        <strong>v1.1.1+</strong>. Get the extension from the Chrome Web Store, or from the{' '}
         <a className="oc-link" href="https://github.com/MichaelLod/byoky/releases/latest">latest GitHub release</a>.
       </span>
     </div>
@@ -240,32 +239,33 @@ function FreeCallout() {
         <div className="oc-path-card">
           <div className="oc-path-icon" aria-hidden>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M12 6v6l4 2" />
-            </svg>
-          </div>
-          <h3>Your Claude Pro/Max subscription</h3>
-          <p>
-            Already paying for Claude Pro or Max? Connect it to Byoky with a
-            setup token and Claude Code runs on the same subscription credits
-            you already use in <code>claude.ai</code>. <strong>No API
-            credits, no per-token billing.</strong>
-          </p>
-          <p className="oc-path-tag">Uses your existing plan.</p>
-        </div>
-        <div className="oc-path-card">
-          <div className="oc-path-icon" aria-hidden>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4" />
             </svg>
           </div>
           <h3>Your Anthropic API key</h3>
           <p>
-            Already on Anthropic&apos;s API tier? Keep the key in your wallet
-            instead of your shell config. Claude Code calls it through the
-            bridge and never sees it.
+            Keep the key in your wallet instead of your shell config. Claude
+            Code calls it through the bridge and never sees it, and a cap in
+            dollars stops it before the bill gets out of hand.
           </p>
           <p className="oc-path-tag">Pay-per-use, billed by Anthropic.</p>
+        </div>
+        <div className="oc-path-card">
+          <div className="oc-path-icon" aria-hidden>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 3l4 4-4 4" />
+              <path d="M21 7H7" />
+              <path d="M7 21l-4-4 4-4" />
+              <path d="M3 17h14" />
+            </svg>
+          </div>
+          <h3>Another provider&apos;s model</h3>
+          <p>
+            Put Claude Code in a group with a GPT or Gemini model, and the
+            wallet translates every request and reply. Claude Code works as
+            before.
+          </p>
+          <p className="oc-path-tag">Any provider you have a key for.</p>
         </div>
       </div>
     </div>
@@ -274,16 +274,6 @@ function FreeCallout() {
 
 function Troubleshooting() {
   const items: [string, React.ReactNode][] = [
-    [
-      '"Third-party apps now draw from your extra usage..."',
-      <>
-        Anthropic classified your request as non-Claude-Code. Almost always
-        this means the wallet is using an <strong>API key</strong> instead of
-        an <strong>OAuth setup token</strong>. Run{' '}
-        <code>claude setup-token</code> in your terminal, paste the result
-        into the wallet as a fresh Anthropic credential, and retry.
-      </>,
-    ],
     [
       'ECONNREFUSED 127.0.0.1:19280',
       <>
@@ -306,16 +296,16 @@ function Troubleshooting() {
       '"invalid x-api-key" or "Invalid bearer token"',
       <>
         The key stored in your wallet is wrong or revoked. Grab a fresh one
-        from <code>console.anthropic.com</code> or re-run{' '}
-        <code>claude setup-token</code>, and paste it into the wallet.
+        from <code>platform.claude.com</code> and paste it into the wallet.
       </>,
     ],
     [
       'Anthropic keeps returning 429 rate_limit_error',
       <>
-        Your Anthropic key or Pro/Max plan is being throttled upstream (the
+        Your Anthropic key is being throttled upstream (the
         limit is on your Anthropic account, not on Byoky). Wait for the
-        window to clear, or switch to a smaller model.
+        window to clear, switch to a smaller model, or give Claude Code&apos;s
+        group a backup key: it answers while the first one is over its limit.
       </>,
     ],
     [
@@ -368,11 +358,7 @@ function Troubleshooting() {
         The browser starts the bridge, so the bridge&apos;s error output goes
         to the browser: start Chrome from a terminal to see it there, or open
         Firefox&apos;s Browser Console. Errors from Anthropic come back to the
-        client unchanged. For a deep dive on why some
-        configurations classify as third-party, see{' '}
-        <a className="oc-link" href="/blog/anthropic-claude-code-fingerprint">
-          Bisecting Anthropic&apos;s Claude Code fingerprint
-        </a>.
+        client unchanged.
       </p>
     </section>
   );
@@ -399,9 +385,8 @@ function HowItWorks() {
           native messaging.
         </li>
         <li>
-          The extension injects the real Anthropic credential and makes the
-          call. Your API key never leaves the extension; a setup token is
-          handed to the bridge for that request, as below.
+          The extension puts in your real Anthropic key and makes the
+          call. Your API key never leaves the extension.
         </li>
         <li>
           The streaming response flows back through the same path —
@@ -409,18 +394,6 @@ function HowItWorks() {
           <code>api.anthropic.com</code> directly.
         </li>
       </ol>
-      <p>
-        For OAuth credentials (Pro/Max setup tokens), the extension routes
-        outbound calls through the bridge a second time so the request is
-        made from Node instead of Chrome. The bridge then holds the setup
-        token in memory for that request; it runs as your user and never
-        writes the token to disk or logs it. That bypasses the TLS fingerprint
-        Anthropic uses to classify Claude Code vs. third-party apps — see{' '}
-        <a className="oc-link" href="/blog/anthropic-claude-code-fingerprint">
-          the fingerprint post
-        </a>{' '}
-        for the full story.
-      </p>
     </section>
   );
 }
@@ -430,7 +403,7 @@ function Closing() {
     <section className="oc-closing">
       <h2>Ready to try it?</h2>
       <p>
-        Install the wallet, add your setup token, and you&apos;ll be running
+        Install the wallet, add your API key, and you&apos;ll be running
         Claude Code through Byoky in under five minutes.
       </p>
       <div className="oc-cta-row">

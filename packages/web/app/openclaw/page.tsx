@@ -4,14 +4,14 @@ import { InstallWithAI } from './InstallWithAI';
 export const metadata: Metadata = {
   title: 'Run OpenClaw with Byoky — your keys stay in your wallet',
   description:
-    'Use OpenClaw — the open-source AI agent CLI — with Claude, GPT, Gemini and 10 more providers. Power it with the API keys in your Byoky wallet or your existing Claude Pro/Max subscription. Keys never leave the wallet.',
+    'Use OpenClaw — the open-source AI agent CLI — with Claude, GPT, Gemini and 10 more providers. Power it with the API keys in your Byoky wallet, with a monthly cap in dollars. Keys never leave the wallet.',
   alternates: {
     canonical: '/openclaw',
   },
   openGraph: {
     title: 'Run OpenClaw with Byoky — your keys stay in your wallet',
     description:
-      'Use OpenClaw with Claude, GPT, and Gemini through your Byoky wallet — your own API keys or your Claude Pro/Max subscription. Up in 5 minutes.',
+      'Use OpenClaw with Claude, GPT, and Gemini through your Byoky wallet, on your own API keys. Up in 5 minutes.',
     url: 'https://byoky.com/openclaw',
     type: 'article',
   },
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'Run OpenClaw with Byoky — your keys stay in your wallet',
     description:
-      'Use OpenClaw with Claude, GPT, and Gemini through your Byoky wallet — your own API keys or your Claude Pro/Max subscription.',
+      'Use OpenClaw with Claude, GPT, and Gemini through your Byoky wallet, on your own API keys.',
   },
 };
 
@@ -65,17 +65,24 @@ export default function OpenClawTutorial() {
 
         <Step
           n={2}
-          title="Add a credential"
-          subtitle="Two options — pick whichever fits."
+          title="Add your API keys"
+          subtitle="One is enough to start. OpenClaw can use every provider you add."
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div className="oc-option-card">
-              <strong>Claude Pro/Max setup token</strong> — run <code>claude setup-token</code> in your terminal and paste it into Byoky.
-            </div>
-            <div className="oc-option-card">
-              <strong>Your own API key</strong> — add it directly in the wallet.
-            </div>
-          </div>
+          <p>
+            In the wallet, choose <strong>Add credential</strong>, pick the provider and paste the
+            key from its console.
+          </p>
+          <p className="oc-note oc-note-muted">
+            Claude Pro and Max plans can&apos;t be used here:{' '}
+            <a
+              className="oc-link"
+              href="https://code.claude.com/docs/en/legal-and-compliance"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Anthropic&apos;s terms</a>{' '}
+            keep them to its own apps. If you added a setup token to Byoky before, replace it with an
+            API key. The next version of the wallet no longer uses it.
+          </p>
         </Step>
 
         <Step
@@ -196,7 +203,7 @@ function Hero() {
         ))}
       </div>
       <p className="oc-lede">
-        Use the API keys in your wallet or your Claude Pro/Max subscription.<br />
+        Use the API keys in your wallet, with a cap on what they may cost.<br />
         Keys never leave the wallet.
       </p>
       <div className="oc-cta-row" style={{ justifyContent: 'center', alignItems: 'center' }}>
@@ -242,7 +249,7 @@ function VersionHint() {
 function FreeCallout() {
   return (
     <div className="oc-paths">
-      <div className="oc-paths-heading">Two ways to power OpenClaw</div>
+      <div className="oc-paths-heading">What powers OpenClaw</div>
       <div className="oc-paths-grid">
         <div className="oc-path-card">
           <div className="oc-path-icon" aria-hidden>
@@ -265,14 +272,13 @@ function FreeCallout() {
               <path d="M12 6v6l4 2" />
             </svg>
           </div>
-          <h3>Your Claude Pro/Max subscription</h3>
+          <h3>A cap and a backup</h3>
           <p>
-            Already paying for Claude Pro or Max? Connect it to Byoky with a
-            setup token and OpenClaw runs on the same subscription credits you
-            already use in <code>claude.ai</code>. <strong>No API credits, no
-            per-token billing.</strong>
+            In the wallet, OpenClaw is an app like any other. Give it a cap in
+            dollars per month, so an agent left running can&apos;t run up the
+            bill, and a backup key for when the first one is over its limit.
           </p>
-          <p className="oc-path-tag">Anthropic-only — uses your existing plan.</p>
+          <p className="oc-path-tag">Set per app, enforced in the wallet.</p>
         </div>
       </div>
     </div>
@@ -335,7 +341,7 @@ function Troubleshooting() {
     [
       'Anthropic keeps returning 429 rate_limit_error',
       <>
-        Your Anthropic key or Pro/Max subscription is being throttled upstream
+        Your Anthropic key is being throttled upstream
         (the limit is on your Anthropic account, not on Byoky). Switch the chat
         model to a non-Anthropic Byoky provider, or wait for the window to
         clear.

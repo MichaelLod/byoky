@@ -26,7 +26,7 @@ export const posts: BlogPostMeta[] = [
     imageAlt: "Bisecting Anthropic's Claude Code detection signal",
     ogTitle: "Anthropic fingerprints OpenClaw. Here's what that means for your Pro/Max plan.",
     ogDescription:
-      "A byte-by-byte bisect of Anthropic's third-party detection — three layers deep — what it's really looking at, and how Byoky fits in for users with supported workflows.",
+      "A byte-by-byte bisect of Anthropic's third-party detection — three layers deep — and what it's really looking at.",
   },
 ];
 

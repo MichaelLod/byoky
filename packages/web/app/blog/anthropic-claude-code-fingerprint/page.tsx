@@ -66,6 +66,14 @@ export default function Post() {
 
         <div className="blog-post-body">
           <p>
+            <strong>Update, December 23, 2026:</strong> Byoky is dropping support for Claude
+            subscriptions. Anthropic&rsquo;s{' '}
+            <a href="https://code.claude.com/docs/en/legal-and-compliance" target="_blank" rel="noopener noreferrer">terms</a>{' '}
+            don&rsquo;t allow other software to use them, so please don&rsquo;t take this post as a
+            guide. To use Claude in OpenClaw or any other tool, add an Anthropic API key.
+          </p>
+
+          <p>
             If you have a Claude.ai Pro or Max subscription, you can run{' '}
             <code>claude setup-token</code> and get a token that looks like{' '}
             <code>sk-ant-oat01-...</code>. Anthropic&rsquo;s docs call it a setup token.
@@ -242,38 +250,14 @@ anthropic-dangerous-direct-browser-access: true`}</code>
             on the wire belong to the owner of the API.
           </p>
 
-          <h2>Where that leaves you, and where Byoky fits in</h2>
+          <h2>Where that leaves you</h2>
           <p>
             If you&rsquo;re running OpenClaw (or any other agent framework) and hitting the
-            third-party billing wall against your Claude plan, there are two honest paths.
-          </p>
-          <p>
-            <strong>The boring, supported one:</strong> get a standard Anthropic API key under
+            third-party billing wall against your Claude plan, get a standard Anthropic API key under
             their Commercial Terms. Third-party software is explicitly allowed there. It bills
-            per-token rather than flat-rate, but nothing in this post is trying to talk you out
-            of that — it&rsquo;s the path Anthropic built for exactly this use case, and it
-            Just Works.
-          </p>
-          <p>
-            <strong>The other one</strong> is using your subscription through a wallet that
-            handles the SDK-shaped request conventions on your behalf. That&rsquo;s what Byoky
-            does. Byoky is an encrypted wallet for your AI keys and OAuth tokens; you drop your
-            credential in, connect OpenClaw to it, and the wallet proxies every request with the
-            compatibility layer applied so your supported workflows behave the way the
-            provider&rsquo;s own SDK would behave. It&rsquo;s a wallet, not a loophole — and
-            whether your specific usage is permitted by your specific provider&rsquo;s terms is
-            on you to check.
-          </p>
-          <p>
-            Before wiring any subscription token into any tool, read Anthropic&rsquo;s{' '}
-            <a href="https://www.anthropic.com/legal/consumer-terms" target="_blank" rel="noopener noreferrer">Consumer Terms</a>{' '}
-            and{' '}
-            <a href="https://www.anthropic.com/legal/aup" target="_blank" rel="noopener noreferrer">Usage Policy</a>.
-            Byoky&rsquo;s own{' '}
-            <Link href="/terms">Terms of Use</Link>{' '}
-            are explicit that you remain responsible for complying with each provider&rsquo;s
-            rules. We&rsquo;ll make the wallet work; you decide whether the workflow is one you
-            have the right to run.
+            per-token rather than flat-rate, it&rsquo;s the path Anthropic built for exactly this use
+            case, and it Just Works. Kept in a wallet like Byoky, the key can have a monthly cap, so
+            an agent can&rsquo;t run up the bill.
           </p>
           <div className="blog-cta">
             <div className="blog-cta-label">OpenClaw users, start here</div>

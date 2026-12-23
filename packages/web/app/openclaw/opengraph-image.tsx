@@ -9,6 +9,6 @@ export default function Image() {
     badge: '5-MINUTE GUIDE',
     headline: 'RUN OPENCLAW',
     accent: 'WITH BYOKY',
-    sub: 'Use your own API keys or your Claude Pro/Max subscription. Keys never leave your wallet.',
+    sub: 'Use your own API keys, with a monthly cap. Keys never leave your wallet.',
   });
 }

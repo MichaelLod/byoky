@@ -20,7 +20,7 @@
 
 ## What is Byoky?
 
-**Byoky** (Bring Your Own Key) is a wallet for your AI credentials: a browser extension plus iOS and Android apps. You add your API keys and setup tokens once, and they're encrypted on your device. Apps connect to the wallet the way dapps connect to MetaMask. They ask for access, you approve, and the wallet makes their LLM calls for them. The app never sees the key.
+**Byoky** (Bring Your Own Key) is a wallet for your AI credentials: a browser extension plus iOS and Android apps. You add your API keys once, and they're encrypted on your device. Apps connect to the wallet the way dapps connect to MetaMask. They ask for access, you approve, and the wallet makes their LLM calls for them. The app never sees the key.
 
 - **One wallet, every provider.** Anthropic, OpenAI, Gemini, Mistral and nine more, plus local models through Ollama and LM Studio. Add a key once and use it in every Byoky-enabled app.
 - **Apps connect instead of copying keys.** No more pasting `sk-...` into a settings page. Approve an app, see every request it makes, set spending caps, revoke it with one click.
@@ -34,7 +34,7 @@
 
 ```
 1. Install the Byoky wallet → set a master password
-2. Add your API keys or a Claude setup token → encrypted on this device
+2. Add your API keys → encrypted on this device
 3. Open any Byoky-enabled app → approve access → the wallet proxies its calls
 ```
 
@@ -176,8 +176,6 @@ Use your Byoky wallet as the key provider for [OpenClaw](https://openclaw.ai). T
 OpenClaw → HTTP → Bridge (localhost) → Native Messaging → Extension → LLM API
 ```
 
-**Setup tokens work too.** OpenClaw (and other third-party agent frameworks) can use a Claude.ai setup token as the Anthropic credential, not just an `sk-ant-api03-...` API key. The bridge rewrites tool names and moves the framework's system prompt out of the system field on the way out, then reverses the tool names on the streaming response. Anthropic's first-party detection accepts the request and the agent behaves as before.
-
 ## Security
 
 | | |
@@ -194,25 +192,25 @@ OpenClaw → HTTP → Bridge (localhost) → Native Messaging → Extension → 
 
 ## Supported Providers
 
-| Provider | API Key | OAuth | Status |
-|----------|:-------:|:-----:|--------|
-| Anthropic | ✓ | Setup Token | Available |
-| OpenAI | ✓ | — | Available |
-| Google Gemini | ✓ | — | Available |
-| Mistral | ✓ | — | Available |
-| Cohere | ✓ | — | Available |
-| xAI (Grok) | ✓ | — | Available |
-| DeepSeek | ✓ | — | Available |
-| Perplexity | ✓ | — | Available |
-| Groq | ✓ | — | Available |
-| Together AI | ✓ | — | Available |
-| Fireworks AI | ✓ | — | Available |
-| OpenRouter | ✓ | — | Available |
-| Azure OpenAI | ✓ | — | Available |
-| Ollama (local) | ✓ | — | Available |
-| LM Studio (local) | ✓ | — | Available |
+| Provider | Status |
+|----------|--------|
+| Anthropic | Available |
+| OpenAI | Available |
+| Google Gemini | Available |
+| Mistral | Available |
+| Cohere | Available |
+| xAI (Grok) | Available |
+| DeepSeek | Available |
+| Perplexity | Available |
+| Groq | Available |
+| Together AI | Available |
+| Fireworks AI | Available |
+| OpenRouter | Available |
+| Azure OpenAI | Available |
+| Ollama (local) | Available |
+| LM Studio (local) | Available |
 
-> **Setup Token**: Use your Claude Pro/Max subscription via `claude setup-token`. API keys use pay-per-use billing from the provider console.
+> Claude Pro and Max plans aren't supported: [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) keep them to its own apps. Versions up to 1.2.0 accept a setup token; the next one no longer uses it.
 
 ## Architecture
 

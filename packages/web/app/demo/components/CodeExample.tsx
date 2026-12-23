@@ -317,7 +317,7 @@ const results = await Promise.all(
     label: 'Bridge Proxy',
     filename: 'bridge-proxy.sh',
     description:
-      'CLI and desktop apps route API calls through the local Byoky Bridge. API keys never leave the extension; a Claude setup token goes to the local bridge, which makes that call from Node.',
+      'CLI and desktop apps route API calls through the local Byoky Bridge. API keys never leave the extension.',
     code: `# Install the bridge
 npm install -g @byoky/bridge
 byoky-bridge install   # registers the bridge; doesn't start the proxy
@@ -338,8 +338,7 @@ byoky-bridge connect   # approve a session; the extension starts the proxy on 12
 # The extension injects the real key and calls the actual API.
 # The response flows back through the same chain.
 #
-# API keys never leave the browser extension. (A Claude setup token
-# is handed to the local bridge, which calls Anthropic from Node.)
+# API keys never leave the browser extension.
 #
 # Every request carries the bridge token as its API key.
 # Example with curl:

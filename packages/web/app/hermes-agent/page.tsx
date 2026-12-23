@@ -3,24 +3,24 @@ import { Code, guideStyles, Step } from '../components/guide';
 import { InstallWithAI } from './InstallWithAI';
 
 export const metadata: Metadata = {
-  title: 'Run Hermes Agent with Byoky — on your existing Claude Pro/Max plan',
+  title: 'Run Hermes Agent with Byoky — your API key stays in your wallet',
   description:
-    'Use Hermes Agent — Nous Research’s self-improving CLI — through your Byoky wallet with your existing Claude Pro/Max subscription or your own Anthropic API key. Keys never leave your machine.',
+    'Use Hermes Agent — Nous Research’s self-improving CLI — through your Byoky wallet: your own Anthropic API key, a monthly cap in dollars, and any provider’s models. The agent never sees your keys.',
   alternates: {
     canonical: '/hermes-agent',
   },
   openGraph: {
-    title: 'Run Hermes Agent with Byoky — on your existing Claude Pro/Max plan',
+    title: 'Run Hermes Agent with Byoky — your API key stays in your wallet',
     description:
-      'Point Hermes Agent at the Byoky bridge and run it on your Claude Pro/Max subscription or your own API key. Up in 5 minutes.',
+      'Point Hermes Agent at the Byoky bridge and run it on the API keys in your wallet, with a monthly cap. Up in 5 minutes.',
     url: 'https://byoky.com/hermes-agent',
     type: 'article',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Run Hermes Agent with Byoky — on your existing Claude Pro/Max plan',
+    title: 'Run Hermes Agent with Byoky — your API key stays in your wallet',
     description:
-      'Point Hermes Agent at the Byoky bridge and run it on your Claude Pro/Max subscription or your own API key.',
+      'Point Hermes Agent at the Byoky bridge and run it on the API keys in your wallet, with a monthly cap.',
   },
 };
 
@@ -36,7 +36,7 @@ export default function HermesAgentTutorial() {
         <Step
           n={1}
           title="Install the Byoky wallet"
-          subtitle="The wallet holds the Anthropic credential (your API key or a Claude Pro/Max setup token) and proxies every request. Hermes runs on your desktop, so the wallet needs to live in a desktop browser on the same machine."
+          subtitle="The wallet holds your Anthropic API key and makes every request. Hermes runs on your desktop, so the wallet needs to live in a desktop browser on the same machine."
         >
           <p>Pick your browser:</p>
           <div className="oc-install-grid">
@@ -70,23 +70,27 @@ export default function HermesAgentTutorial() {
 
         <Step
           n={2}
-          title="Add an Anthropic credential"
-          subtitle="Two options — pick whichever fits."
+          title="Add an Anthropic API key"
+          subtitle="Create one in Anthropic's console and paste it into the wallet."
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div className="oc-option-card">
-              <strong>Claude Pro/Max setup token</strong> — run{' '}
-              <code>claude setup-token</code> in your terminal and paste the
-              result into Byoky. Hermes runs on your existing plan, no API
-              credits needed.
-            </div>
-            <div className="oc-option-card">
-              <strong>Your own API key</strong> — add an Anthropic API key
-              directly. Only do this if you already pay for the API tier
-              (otherwise Anthropic won&apos;t classify the traffic as
-              first-party and will fail with a billing error).
-            </div>
-          </div>
+          <p>
+            Create a key on{' '}
+            <a className="oc-link" href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">
+              platform.claude.com
+            </a>, then in the wallet choose <strong>Add credential</strong> and <strong>Anthropic</strong>.
+            Anthropic bills it per use. A monthly cap for Hermes in the wallet keeps that in check.
+          </p>
+          <p className="oc-note oc-note-muted">
+            Claude Pro and Max plans can&apos;t be used here:{' '}
+            <a
+              className="oc-link"
+              href="https://code.claude.com/docs/en/legal-and-compliance"
+              target="_blank"
+              rel="noopener noreferrer"
+            >Anthropic&apos;s terms</a>{' '}
+            keep them to its own apps. If you added a setup token to Byoky before, replace it with an
+            API key. The next version of the wallet no longer uses it.
+          </p>
         </Step>
 
         <Step
@@ -139,8 +143,8 @@ byoky-bridge install`}</Code>
 # → {"status":"ok","providers":["anthropic",...]}`}
           </Code>
           <p className="oc-note oc-note-muted">
-            If <code>anthropic</code> is missing, the wallet doesn&apos;t have
-            an Anthropic credential loaded yet — go back to step 2.
+            If <code>anthropic</code> is missing, the wallet has no Anthropic key yet: go back to
+            step 2.
           </p>
         </Step>
 
@@ -205,12 +209,6 @@ custom_providers:
             it to <code>api_mode: anthropic_messages</code> and write the
             bridge token as its <code>api_key</code>.
           </p>
-          <p className="oc-note oc-note-muted">
-            Pro tip: Hermes ships a 36KB system prompt (its “SOUL.md”). Byoky
-            relocates it into a <code>&lt;system_context&gt;</code> block in
-            the first user message so Anthropic&apos;s third-party detection
-            still classifies the traffic as Claude Code. No tuning required.
-          </p>
         </Step>
 
         <Troubleshooting />
@@ -229,7 +227,7 @@ function Hero() {
   return (
     <header className="oc-hero">
       <div className="oc-eyebrow">Hermes Agent × Byoky</div>
-      <h1>Run Hermes Agent — on your Pro/Max plan, through your wallet.</h1>
+      <h1>Run Hermes Agent — with the keys in your wallet.</h1>
       <div style={{
         display: 'flex', gap: '16px', justifyContent: 'center',
         flexWrap: 'wrap', margin: '24px 0',
@@ -244,7 +242,7 @@ function Hero() {
       </div>
       <p className="oc-lede">
         Point Nous Research&apos;s self-improving CLI at the Byoky bridge.<br />
-        No API credits needed. Keys stay in your wallet.
+        Your own API keys, a monthly cap, and they stay in your wallet.
       </p>
       <div className="oc-cta-row" style={{ justifyContent: 'center', alignItems: 'center' }}>
         <a className="btn btn-primary" href="#step-1" style={{ minWidth: '220px', textAlign: 'center', justifyContent: 'center' }}>
@@ -284,32 +282,34 @@ function FreeCallout() {
         <div className="oc-path-card">
           <div className="oc-path-icon" aria-hidden>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M12 6v6l4 2" />
-            </svg>
-          </div>
-          <h3>Your Claude Pro/Max subscription</h3>
-          <p>
-            Already paying for Claude Pro or Max? Connect it to Byoky with a
-            setup token and Hermes runs on the same subscription credits you
-            already use in <code>claude.ai</code>. <strong>No API credits, no
-            per-token billing.</strong>
-          </p>
-          <p className="oc-path-tag">Uses your existing plan.</p>
-        </div>
-        <div className="oc-path-card">
-          <div className="oc-path-icon" aria-hidden>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4" />
             </svg>
           </div>
           <h3>Your Anthropic API key</h3>
           <p>
-            Already on Anthropic&apos;s API tier? Keep the key in your wallet
-            instead of <code>~/.hermes/.env</code>. Hermes calls it through
-            the bridge and never sees it.
+            Keep the key in your wallet instead of{' '}
+            <code>~/.hermes/.env</code>. Hermes calls it through the bridge and
+            never sees it, and a cap in dollars stops it before the bill gets
+            out of hand.
           </p>
           <p className="oc-path-tag">Pay-per-use, billed by Anthropic.</p>
+        </div>
+        <div className="oc-path-card">
+          <div className="oc-path-icon" aria-hidden>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M17 3l4 4-4 4" />
+              <path d="M21 7H7" />
+              <path d="M7 21l-4-4 4-4" />
+              <path d="M3 17h14" />
+            </svg>
+          </div>
+          <h3>Another provider&apos;s model</h3>
+          <p>
+            Put Hermes in a group with a GPT or Gemini model, and the wallet
+            translates every request and reply. Hermes&apos;s own settings stay
+            as they are.
+          </p>
+          <p className="oc-path-tag">Any provider you have a key for.</p>
         </div>
       </div>
     </div>
@@ -384,19 +384,6 @@ function Troubleshooting() {
       </>,
     ],
     [
-      '"Third-party apps now draw from your extra usage..."',
-      <>
-        Anthropic classified your request as non-Claude-Code, which only
-        happens when the request didn&apos;t actually go through the bridge.
-        Run <code>hermes status</code> — if it shows{' '}
-        <code>Endpoint: api.anthropic.com</code>, see the{' '}
-        <em>endpoint shows api.anthropic.com</em> entry above. If the endpoint
-        already points at <code>:19280/anthropic</code> and you still see this
-        error, the wallet credential itself is the issue: swap to a fresh{' '}
-        <code>claude setup-token</code>.
-      </>,
-    ],
-    [
       'ECONNREFUSED 127.0.0.1:19280',
       <>
         The bridge proxy isn&apos;t listening yet. Run{' '}
@@ -419,23 +406,23 @@ function Troubleshooting() {
       '"invalid x-api-key" or "Invalid bearer token"',
       <>
         The key stored in your wallet is wrong or revoked. Grab a fresh one
-        from <code>console.anthropic.com</code> or re-run{' '}
-        <code>claude setup-token</code>, and paste it into the wallet.
+        from <code>platform.claude.com</code> and paste it into the wallet.
       </>,
     ],
     [
       'Anthropic keeps returning 429 rate_limit_error',
       <>
-        Your Anthropic key or Pro/Max plan is being throttled upstream (the
+        Your Anthropic key is being throttled upstream (the
         limit is on your Anthropic account, not on Byoky). Wait for the
-        window to clear, or switch to a smaller model.
+        window to clear, switch to a smaller model, or give Hermes&apos;s group a
+        backup key: it answers while the first one is over its limit.
       </>,
     ],
     [
       'I want to switch models or providers mid-session',
       <>
         <code>hermes model</code> opens a picker for provider + model. Pick
-        Anthropic and any Claude model that the wallet credential covers.
+        Anthropic and any Claude model your key can use.
         For non-Anthropic providers, set the matching env var (e.g.{' '}
         <code>OPENROUTER_API_KEY</code>) and re-run <code>hermes model</code>{' '}
         — the Byoky bridge supports multi-provider routing too if you pass{' '}
@@ -459,11 +446,7 @@ function Troubleshooting() {
         The browser starts the bridge, so the bridge&apos;s error output goes
         to the browser: start Chrome from a terminal to see it there, or open
         Firefox&apos;s Browser Console. Errors from Anthropic come back to the
-        client unchanged. For a deep dive on why some
-        configurations classify as third-party, see{' '}
-        <a className="oc-link" href="/blog/anthropic-claude-code-fingerprint">
-          Bisecting Anthropic&apos;s Claude Code fingerprint
-        </a>.
+        client unchanged.
       </p>
     </section>
   );
@@ -493,28 +476,15 @@ function HowItWorks() {
           your Byoky extension via native messaging.
         </li>
         <li>
-          The extension injects the real Anthropic credential (your own API
-          key or your OAuth setup token), rewrites Hermes&apos;s{' '}
-          <code>mcp_*</code> tool names to PascalCase aliases, and relocates
-          the SOUL.md system prompt so Anthropic still classifies the traffic
-          as Claude Code.
+          The extension puts in your real Anthropic key and makes the call.
+          Your API key never leaves the extension.
         </li>
         <li>
-          The streaming response flows back through the same path with tool
-          names translated back. Hermes sees plain SSE, exactly as if it
+          The streaming response flows back through the same path. Hermes
+          sees plain SSE, exactly as if it
           talked to <code>api.anthropic.com</code> directly.
         </li>
       </ol>
-      <p>
-        For OAuth credentials (Pro/Max setup tokens), the extension routes
-        outbound calls through the bridge a second time so the request is
-        made from Node instead of Chrome. That bypasses the TLS fingerprint
-        Anthropic uses to classify Claude Code vs. third-party apps — see{' '}
-        <a className="oc-link" href="/blog/anthropic-claude-code-fingerprint">
-          the fingerprint post
-        </a>{' '}
-        for the full story.
-      </p>
     </section>
   );
 }
@@ -524,7 +494,7 @@ function Closing() {
     <section className="oc-closing">
       <h2>Ready to try it?</h2>
       <p>
-        Install the wallet, add your setup token, and you&apos;ll be running
+        Install the wallet, add your API key, and you&apos;ll be running
         Hermes Agent through Byoky in under five minutes.
       </p>
       <div className="oc-cta-row">

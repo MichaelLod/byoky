@@ -5,7 +5,7 @@ import { useState } from 'react';
 const AI_PROMPT = `You are helping me set up OpenClaw to run on Byoky (https://byoky.com/openclaw).
 
 Context:
-- Byoky is a local BYOK wallet ("the MetaMask for API keys"). The browser extension holds my API keys (or a Claude Pro/Max setup token) and proxies every LLM request so keys never leave the wallet. Byoky runs no servers.
+- Byoky is a local BYOK wallet ("the MetaMask for API keys"). The browser extension holds my API keys and proxies every LLM request so keys never leave the wallet. Byoky runs no servers.
 - The Byoky bridge is a tiny local HTTP proxy; OpenClaw's runs on 127.0.0.1:19283. OpenClaw talks to the bridge, which forwards through native messaging to the extension, which calls the provider.
 - I already have the Byoky browser extension installed (Chrome or Firefox) with a credential loaded. Do not worry about that side.
 
@@ -32,7 +32,7 @@ Your job — run these commands on my machine and report each step:
 Troubleshooting cheatsheet (only mention if the relevant error shows up):
 - HTTP 401 "Missing or invalid bridge token" → OpenClaw has an old placeholder instead of the bridge token. Re-run \`openclaw models auth login --provider byoky\`.
 - "invalid x-api-key" or "Invalid bearer token" → the key in the wallet is bad/expired. Ask me to swap it.
-- "rate_limit_error" on Anthropic → my Anthropic key or subscription is being throttled upstream; wait, or switch to another Byoky provider.
+- "rate_limit_error" on Anthropic → my Anthropic key is being throttled upstream; wait, or switch to another Byoky provider.
 - "provider not available in this session" after I added a wallet key → re-run \`openclaw models auth login --provider byoky\`.
 - OpenClaw keeps failing even after I fixed a credential → \`openclaw gateway restart\` clears the in-memory profile cooldown.
 - Higher-tier Anthropic key? Plugin defaults max_tokens to 4096. Override via \`plugins.entries.byoky.config.anthropicMaxTokens\` in ~/.openclaw/openclaw.json (then re-auth).

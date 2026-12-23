@@ -183,7 +183,7 @@ function HowItWorks() {
               <h3>Add your keys once</h3>
               <p>
                 Install the wallet, set a master password, and add your API
-                keys or a Claude setup token. They&apos;re encrypted on this device.
+                keys. They&apos;re encrypted on this device.
               </p>
               <div className="step-mock-wrap">
                 <ExtensionMock scene="wallet" size="cell" />
@@ -537,11 +537,9 @@ function OpenClawCTA() {
                 in OpenClaw.
               </h2>
               <p>
-                Use the keys already in your wallet, or an existing <strong>Claude Pro/Max</strong>{' '}
-                subscription via a setup token. The plugin routes through the local
-                bridge, so API keys stay in the wallet even when the agent runs in
-                your terminal. A setup token goes only as far as the bridge on your
-                computer.
+                Use the keys already in your wallet, with a cap on what the agent may
+                spend. The plugin routes through the local bridge, so API keys stay in
+                the wallet even when the agent runs in your terminal.
               </p>
               <div className="openclaw-cta-actions">
                 <a href="/openclaw" className="btn btn-primary">
@@ -722,7 +720,7 @@ function ForDevelopers() {
                     <p>
                       The Byoky Bridge lets CLI tools and desktop apps route
                       through the wallet via a local HTTP proxy. API keys stay in the
-                      extension; a setup token goes only to the local bridge.
+                      extension.
                     </p>
                   </div>
                 </div>
