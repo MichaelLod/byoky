@@ -1,5 +1,5 @@
 import { useWalletStore } from '../store';
-import { PROVIDERS, familyOf, type RequestLogEntry } from '@byoky/core';
+import { PROVIDERS, familyOf, type CredentialMeta, type RequestLogEntry } from '@byoky/core';
 
 // The log keeps the last 500 requests, so older days show up too.
 function formatWhen(timestamp: number): string {
@@ -31,8 +31,26 @@ function modelOf(entry: RequestLogEntry): string | undefined {
   return entry.actualModel ?? entry.model;
 }
 
+/** The key that answered, as " (label)", while it is still in the wallet. */
+function keyLabel(entry: RequestLogEntry, credentials: CredentialMeta[]): string {
+  const key = credentials.find((c) => c.id === entry.credentialId);
+  return key ? ` (${key.label})` : '';
+}
+
+/** Why a backup answered, in words: which key couldn't, and what its provider said. */
+function backupReason({ backupFor }: RequestLogEntry, credentials: CredentialMeta[]): string | undefined {
+  if (!backupFor) return undefined;
+  const { credentialId, status } = backupFor;
+  const key = credentials.find((c) => c.id === credentialId)?.label ?? 'A deleted key';
+  if (status === 0) return `${key} couldn’t be reached`;
+  if (status === 429) return `${key} was over its limit`;
+  if (status === 402) return `${key} was out of credit`;
+  if (status === 401 || status === 403) return `${key} was refused (${status})`;
+  return `${key}’s provider had a problem (${status})`;
+}
+
 export function RequestHistory() {
-  const { requestLog } = useWalletStore();
+  const { requestLog, credentials } = useWalletStore();
 
   return (
     <div>
@@ -49,6 +67,7 @@ export function RequestHistory() {
             const provider = PROVIDERS[entry.providerId];
             const route = routeOf(entry);
             const model = modelOf(entry);
+            const backup = backupReason(entry, credentials);
             const isError = entry.status >= 400;
             const isRateLimit = entry.status === 429;
             const statusClass = isError ? (isRateLimit ? 'rate-limited' : 'failed') : '';
@@ -75,6 +94,11 @@ export function RequestHistory() {
                     {entry.appOrigin} &middot;{' '}
                     {formatWhen(entry.timestamp)}
                   </div>
+                  {backup && (
+                    <div className="log-meta">
+                      Answered by the backup{keyLabel(entry, credentials)}: {backup}
+                    </div>
+                  )}
                   {entry.error && (
                     <div className="log-error">
                       {entry.error}

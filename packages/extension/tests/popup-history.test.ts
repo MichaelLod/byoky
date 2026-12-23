@@ -63,6 +63,24 @@ describe('History rows', () => {
     ]);
   });
 
+  it('say when a backup answered, which key couldn\'t and why', async () => {
+    const credentials = [
+      { id: 'k1', providerId: 'anthropic', label: 'Work', authMethod: 'api_key', createdAt: 1 },
+      { id: 'k2', providerId: 'openai', label: 'GPT', authMethod: 'api_key', createdAt: 1 },
+    ];
+    await rows([
+      ...[0, 402, 403, 429, 529].map((status) => entry({ providerId: 'anthropic', credentialId: 'k2', backupFor: { credentialId: 'k1', status } })),
+      entry({ providerId: 'anthropic', credentialId: 'k2', backupFor: { credentialId: 'x', status: 429 } }),
+      entry({ providerId: 'anthropic', credentialId: 'k1' }),
+    ]);
+    await run(() => useWalletStore.setState({ credentials: credentials as never }));
+    const lines = [...view!.container.querySelectorAll('.log-meta')].map((l) => l.textContent).filter((l) => l?.startsWith('Answered'));
+    expect(lines).toEqual([
+      'Work couldn’t be reached', 'Work was out of credit', 'Work was refused (403)', 'Work was over its limit',
+      'Work’s provider had a problem (529)', 'A deleted key was over its limit',
+    ].map((reason) => `Answered by the backup (GPT): ${reason}`));
+  });
+
   it('show a refused request with its reason', async () => {
     expect(await rows([
       entry({ providerId: 'anthropic', status: 429, error: 'Token allowance exceeded for https://app.example' }),

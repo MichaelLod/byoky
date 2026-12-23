@@ -8,6 +8,7 @@ import {
   type TrustedSite,
   type TokenAllowance,
   type Group,
+  type GroupBackup,
   type AppGroups,
   hashPassword,
 } from '@byoky/core';
@@ -99,8 +100,8 @@ interface WalletState {
   resumeApps: () => Promise<void>;
   /** The chat models a key can use, asked from its provider; null when there is no list. */
   listKeyModels: (providerId: string, credentialId: string | null) => Promise<Array<{ id: string; displayName: string }> | null>;
-  createGroup: (input: { name: string; providerId: string; credentialId?: string; model?: string }) => Promise<string | null>;
-  updateGroup: (id: string, patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null }) => Promise<boolean>;
+  createGroup: (input: { name: string; providerId: string; credentialId?: string; model?: string; backup?: GroupBackup }) => Promise<string | null>;
+  updateGroup: (id: string, patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null; backup?: GroupBackup | null }) => Promise<boolean>;
   deleteGroup: (id: string) => Promise<boolean>;
   setAppGroup: (origin: string, groupId: string) => Promise<boolean>;
   resetWallet: () => Promise<void>;

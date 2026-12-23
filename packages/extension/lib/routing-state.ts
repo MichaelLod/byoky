@@ -4,6 +4,7 @@ import {
   verifyMac,
   type AppGroups,
   type Group,
+  type GroupBackup,
   type TokenAllowance,
 } from '@byoky/core';
 
@@ -164,17 +165,33 @@ export function parseGroups(raw: unknown): Group[] | null {
     const model = optionalString(entry.model);
     if (typeof id !== 'string' || typeof name !== 'string' || typeof providerId !== 'string') return null;
     if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return null;
-    if (credentialId === null || model === null) return null;
+    const backup = parseBackup(entry.backup);
+    if (credentialId === null || model === null || backup === null) return null;
     groups.push({
       id,
       name,
       providerId,
       ...(credentialId !== undefined ? { credentialId } : {}),
       ...(model !== undefined ? { model } : {}),
+      ...(backup ? { backup } : {}),
       createdAt,
     });
   }
   return groups;
+}
+
+/** A group's backup, undefined without one, or null if it isn't well formed. Also checks what the popup sends. */
+export function parseBackup(raw: unknown): GroupBackup | undefined | null {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw) || typeof raw.providerId !== 'string' || !raw.providerId) return null;
+  const credentialId = optionalString(raw.credentialId);
+  const model = optionalString(raw.model);
+  if (credentialId === null || model === null) return null;
+  return {
+    providerId: raw.providerId,
+    ...(credentialId !== undefined ? { credentialId } : {}),
+    ...(model !== undefined ? { model } : {}),
+  };
 }
 
 /** The stored app → group bindings, or null if they aren't a string → string map. */
@@ -268,12 +285,19 @@ function sortedEntries<T>(map: Record<string, T>): Array<[string, T]> {
   return Object.entries(map).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-/** What the routing MAC covers: the epoch and every field the wallet uses, in order. */
+/**
+ * What the routing MAC covers: the epoch and every field the wallet uses, in
+ * order. A backup is added only to a group that has one, so what versions
+ * before 1.3.0 signed still verifies.
+ */
 function routingMacInput(state: RoutingState, epoch: number): string {
   return JSON.stringify([
     'byoky:routing:1',
     epoch,
-    state.groups.map((g) => [g.id, g.name, g.providerId, g.credentialId ?? null, g.model ?? null, g.createdAt]),
+    state.groups.map((g) => [
+      g.id, g.name, g.providerId, g.credentialId ?? null, g.model ?? null, g.createdAt,
+      ...(g.backup ? [[g.backup.providerId, g.backup.credentialId ?? null, g.backup.model ?? null]] : []),
+    ]),
     sortedEntries(state.appGroups),
     state.allowances.map((a) => [a.origin, a.totalLimit ?? null, a.providerLimits ? sortedEntries(a.providerLimits) : null]),
     state.hold ?? null,

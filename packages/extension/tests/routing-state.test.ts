@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { hashPassword, deriveWalletMacKey, type Group } from '@byoky/core';
+import { hashPassword, deriveWalletMacKey, signMac, type Group } from '@byoky/core';
 import {
   ALLOWANCES_KEY,
   APP_GROUPS_KEY,
@@ -64,6 +64,50 @@ async function tamperedUsage(edit: (stored: Record<string, any>) => void): Promi
   edit(stored);
   return stored;
 }
+
+describe('a group\'s backup', () => {
+  const WITH_BACKUP: RoutingState = {
+    ...STATE,
+    groups: [GROUPS[0], { ...GROUPS[1], backup: { providerId: 'anthropic', credentialId: 'work', model: 'claude-haiku-5-5' } }],
+  };
+  const signed = async () => structuredClone(await signRoutingState(WITH_BACKUP, key, 3)) as Record<string, any>;
+
+  it('reads back as it was signed', async () => {
+    expect(await readRoutingState(await signed(), key)).toEqual({ state: WITH_BACKUP, intact: true, epoch: 3 });
+  });
+
+  it('can\'t be changed, removed or added without the wallet key', async () => {
+    const edits: Array<(backed: Record<string, any>, plain: Record<string, any>) => void> = [
+      (g) => { g.backup.providerId = 'openai'; },
+      (g) => { g.backup.credentialId = 'personal'; },
+      (g) => { delete g.backup.model; },
+      (g) => { g.backup = null; },
+      (g) => { delete g.backup; },
+      (g) => { g.backup = 'anthropic'; },
+      (_g, plain) => { plain.backup = { providerId: 'anthropic' }; },
+    ];
+    for (const edit of edits) {
+      const stored = await signed();
+      edit(stored[GROUPS_KEY][1], stored[GROUPS_KEY][0]);
+      const { intact, state } = await readRoutingState(stored, key);
+      expect(intact, edit.toString()).toBe(false);
+      expect(state.hold).toBe('settings');
+    }
+  });
+
+  // What versions before 1.3.0 signed: six fields per group.
+  it('leaves the signature of a wallet without one as it was', async () => {
+    const mac = await signMac(key, JSON.stringify([
+      'byoky:routing:1', 3,
+      GROUPS.map((g) => [g.id, g.name, g.providerId, g.credentialId ?? null, g.model ?? null, g.createdAt]),
+      [[APP, 'g-cheap'], [OTHER, 'default']],
+      [[APP, 1000, [['openai', 500]]]],
+      null,
+    ]));
+    const stored = structuredClone(await signRoutingState(STATE, key, 3));
+    expect(stored[ROUTING_MAC_KEY]).toBe(mac);
+  });
+});
 
 describe('routing state integrity', () => {
   it('reads back a state it signed', async () => {

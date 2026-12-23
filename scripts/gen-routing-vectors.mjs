@@ -28,7 +28,7 @@ if (!existsSync(CORE)) {
   console.error('packages/core/dist/index.js is missing. Run: pnpm --filter @byoky/core build');
   process.exit(2);
 }
-const { resolveRoute, familyOf, autoRouteModelFor, PROVIDERS } = await import(pathToFileURL(CORE).href);
+const { resolveRoute, resolveBackupRoute, isBackupStatus, limitWaitMs, familyOf, autoRouteModelFor, PROVIDERS } = await import(pathToFileURL(CORE).href);
 
 // Credentials by id. createdAt is in the past (mobile treats a future one as
 // "now") and there is no lastUsedAt: the mobile wallets don't track it, so
@@ -111,6 +111,40 @@ const CASES = [
   ['an unknown provider gets nothing', 'nope', 'm', null, ['a1']],
 ];
 
+/** `group` with a backup: another key, or another provider with a model. */
+const withBackup = (g, providerId, opts = {}) => ({ ...g, backup: { providerId, credentialId: opts.pin ?? null, model: opts.model ?? null } });
+
+// The route a request takes when the group's own key can't serve it.
+// [name, requested provider, group with a backup, key ids]
+const BACKUPS = [
+  ['another key of the same provider', 'anthropic', withBackup(group('anthropic', { pin: 'a1' }), 'anthropic', { pin: 'a2' }), ['a1', 'a2']],
+  ['the group\'s model doesn\'t carry over', 'anthropic', withBackup(group('anthropic', { pin: 'a1', model: 'claude-opus-4-1' }), 'anthropic', { pin: 'a2' }), ['a1', 'a2']],
+  ['another provider with a model', 'anthropic', withBackup(group('anthropic'), 'openai', { model: 'gpt-5.5' }), ['a1', 'o1']],
+  ['another provider\'s routing model', 'anthropic', withBackup(group('anthropic'), 'gemini'), ['a1', 'g1']],
+  ['back to the app\'s own provider', 'openai', withBackup(group('anthropic', { model: 'claude-opus-4-1' }), 'openai'), ['a1', 'o1']],
+  ['a provider of the same family', 'openai', withBackup(group('openai'), 'groq', { model: 'llama-3.3-70b-versatile' }), ['o1', 'q1']],
+  ['a local group with a cloud backup', 'openai', withBackup(group('ollama', { model: 'llama3.3' }), 'openai', { pin: 'o2' }), ['l1', 'o1', 'o2']],
+  ['another model on the same key', 'anthropic', withBackup(group('anthropic', { model: 'claude-opus-4-1' }), 'anthropic', { model: 'claude-sonnet-4-6' }), ['a1']],
+  ['the same key and model is none', 'anthropic', withBackup(group('anthropic', { model: 'claude-opus-4-1' }), 'anthropic', { pin: 'a1', model: 'claude-opus-4-1' }), ['a1']],
+  ['a deleted key is none', 'anthropic', withBackup(group('anthropic', { pin: 'a1' }), 'anthropic', { pin: 'gone' }), ['a1', 'a2']],
+  ['a key of another provider is none', 'anthropic', withBackup(group('anthropic', { pin: 'a1' }), 'openai', { pin: 'a2', model: 'gpt-5.5' }), ['a1', 'a2']],
+  ['a provider without a key is none', 'anthropic', withBackup(group('anthropic'), 'openai', { model: 'gpt-5.5' }), ['a1']],
+  ['a provider that needs a model is none without one', 'anthropic', withBackup(group('anthropic'), 'deepseek'), ['a1', 'd1']],
+  ['it doesn\'t stand in for the group\'s own deleted key', 'anthropic', withBackup(group('anthropic', { pin: 'gone' }), 'openai', { model: 'gpt-5.5' }), ['a1', 'o1']],
+  ['the default group has none', 'openai', withBackup(DEFAULT, 'anthropic'), ['a1', 'o1']],
+  ['none set', 'openai', group('openai'), ['o1', 'o2']],
+];
+
+// Which answers of the group's own key call for the backup.
+const STATUSES = [200, 201, 304, 400, 401, 402, 403, 404, 408, 409, 413, 422, 429, 451, 499, 500, 501, 502, 503, 504, 529, 599, 600];
+
+// How long a key is left alone after a 429, by its retry-after header.
+const NOW = Date.parse('2026-12-23T10:00:00Z');
+const WAITS = [
+  null, '', '1', '30', ' 600 ', '0.2', '3600', '86400', '0', '-5', 'soon', '1e9', '10 minutes',
+  'Wed, 23 Dec 2026 10:10:00 GMT', 'Thu, 24 Dec 2026 10:00:00 GMT', 'Wed, 23 Dec 2026 09:00:00 GMT', 'nonsense GMT',
+];
+
 function credentials(ids) {
   return ids.map((id) => ({
     id,
@@ -130,13 +164,14 @@ function coreGroup(g) {
     providerId: g.providerId,
     credentialId: g.credentialId ?? undefined,
     model: g.model ?? undefined,
+    ...(g.backup ? { backup: { providerId: g.backup.providerId, credentialId: g.backup.credentialId ?? undefined, model: g.backup.model ?? undefined } } : {}),
     createdAt: 0,
   };
 }
 
 /** Core's decision, in the shape every platform compares against. */
-function expected(requested, g, ids) {
-  const route = resolveRoute(requested, coreGroup(g), credentials(ids));
+function expected(requested, g, ids, resolve = resolveRoute) {
+  const route = resolve(requested, coreGroup(g), credentials(ids));
   if (!route) return null;
   return {
     credential: route.credential.id,
@@ -163,8 +198,16 @@ const cases = CASES.map(([name, requested, model, g, ids]) => ({
   expect: expected(requested, g, ids),
 }));
 
+const backups = BACKUPS.map(([name, requested, g, ids]) => ({
+  name,
+  requested,
+  group: g,
+  credentials: ids.map((id) => ({ id, providerId: KEYS[id].providerId, createdAt: KEYS[id].createdAt })),
+  expect: expected(requested, g, ids, resolveBackupRoute),
+}));
+
 const names = new Set();
-for (const c of cases) {
+for (const c of [...cases, ...backups]) {
   if (names.has(c.name)) throw new Error(`Duplicate case name: ${c.name}`);
   names.add(c.name);
 }
@@ -180,13 +223,19 @@ const about = [
   'group), the wallet\'s keys, and the decision: null for none (PROVIDER_UNAVAILABLE), else the key',
   'and a translation, a same-family swap, or a model override. Routing never depends on the model;',
   'a translation\'s source model is the request\'s, or empty.',
+  '\"backups\": the same for resolveBackupRoute, the route when the group\'s own key can\'t serve a request.',
+  '\"backupStatuses\": which of its answers call for the backup (isBackupStatus). \"limitWaits\": how long a',
+  'key is left alone after a 429, by its retry-after header, at the time \"now\" (limitWaitMs).',
 ];
 
 const json = [
   '{',
   `  "about": [\n${about.map((line) => `    ${JSON.stringify(line)}`).join(',\n')}\n  ],`,
   `  "providers": {\n${providers.map((id) => `    ${JSON.stringify(id)}: ${JSON.stringify(tables[id])}`).join(',\n')}\n  },`,
-  `  "cases": [\n${cases.map((c) => `    ${JSON.stringify(c)}`).join(',\n')}\n  ]`,
+  `  "cases": [\n${cases.map((c) => `    ${JSON.stringify(c)}`).join(',\n')}\n  ],`,
+  `  "backups": [\n${backups.map((c) => `    ${JSON.stringify(c)}`).join(',\n')}\n  ],`,
+  `  "backupStatuses": ${JSON.stringify(Object.fromEntries(STATUSES.map((s) => [s, isBackupStatus(s)])))},`,
+  `  "limitWaits": {"now": ${NOW}, "cases": [\n${WAITS.map((h) => `    ${JSON.stringify({ retryAfter: h, waitMs: limitWaitMs(h, NOW) })}`).join(',\n')}\n  ]}`,
   '}',
   '',
 ].join('\n');

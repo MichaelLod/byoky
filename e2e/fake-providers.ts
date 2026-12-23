@@ -36,6 +36,8 @@ export interface FakeProviders {
    * `seen` resolves when that request arrives.
    */
   holdNext(provider: FakeProviderId): { seen: Promise<SeenRequest>; release: () => void };
+  /** Answers every request of `provider` with this error until called with null. */
+  fail(provider: FakeProviderId, error: { status: number; headers?: Record<string, string> } | null): void;
 }
 
 const HOSTS = new Map<string, FakeProviderId>([
@@ -224,8 +226,13 @@ const HANDLERS: Record<FakeProviderId, (route: Route, req: SeenRequest, keys: Fa
 
 export async function installFakeProviders(ctx: BrowserContext, keys: FakeKeys): Promise<FakeProviders> {
   const holds = new Map<FakeProviderId, { arrived: (req: SeenRequest) => void; released: Promise<void> }>();
+  const failures = new Map<FakeProviderId, { status: number; headers?: Record<string, string> }>();
   const fakes: FakeProviders = {
     requests: [],
+    fail(provider, error) {
+      if (error) failures.set(provider, error);
+      else failures.delete(provider);
+    },
     holdNext(provider) {
       let arrived!: (req: SeenRequest) => void;
       let release!: () => void;
@@ -246,6 +253,14 @@ export async function installFakeProviders(ctx: BrowserContext, keys: FakeKeys):
         body: parseBody(request),
       };
       fakes.requests.push(seen);
+      const failure = failures.get(provider);
+      if (failure) {
+        return route.fulfill({
+          status: failure.status,
+          headers: { 'content-type': 'application/json', ...failure.headers },
+          body: JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'fake: over the limit' } }),
+        });
+      }
       const hold = holds.get(provider);
       if (hold) {
         holds.delete(provider);

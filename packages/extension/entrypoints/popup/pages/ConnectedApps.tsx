@@ -3,9 +3,10 @@ import { useWalletStore } from '../store';
 import { TrustResetNotice } from '../components/TrustResetNotice';
 import { LimitsHoldNotice } from '../components/LimitsHoldNotice';
 import { FormError } from '../components/FormError';
+import { BackupFields, backupDraft, readBackup } from '../components/BackupFields';
 import {
   PROVIDERS,
-  type TokenAllowance, type Group, type Session, type CredentialMeta,
+  type TokenAllowance, type Group, type GroupBackup, type Session, type CredentialMeta,
   type CapabilitySet,
   DEFAULT_GROUP_ID,
   detectAppCapabilities,
@@ -363,6 +364,7 @@ export function ConnectedApps() {
                 providerId: patch.providerId,
                 credentialId: patch.credentialId ?? undefined,
                 model: patch.model ?? undefined,
+                backup: patch.backup ?? undefined,
               });
               if (id) setShowCreateGroup(false);
             }}
@@ -417,6 +419,11 @@ export function ConnectedApps() {
                       ? `Using ${pinnedCred.label}`
                       : 'Any credential for this provider'}
                 </div>
+                {group.backup && (
+                  <div className="card-subtitle" style={{ marginTop: '2px' }}>
+                    {backupLine(group.backup, credentials)}
+                  </div>
+                )}
               </div>
               {/* The default group stays routing-neutral (ensureDefaultGroup
                   resets it), so it has nothing to edit or delete. */}
@@ -696,7 +703,8 @@ function GroupForm({
   credentials: CredentialMeta[];
   /** Why the last save was refused (the background checks the name). */
   error: string | null;
-  onSave: (patch: { name: string; providerId: string; credentialId: string | null; model: string | null }) => void;
+  /** `backup` only when it was changed; null removes it. */
+  onSave: (patch: { name: string; providerId: string; credentialId: string | null; model: string | null; backup?: GroupBackup | null }) => void;
   onCancel: () => void;
 }) {
   useFormInUse();
@@ -705,6 +713,7 @@ function GroupForm({
   // Credential pin. Empty string means "no pin — any credential".
   const [credentialId, setCredentialId] = useState<string>(group?.credentialId ?? '');
   const [model, setModel] = useState(group?.model ?? '');
+  const [backup, setBackup] = useState(() => backupDraft(group, credentials));
   // The form shows for a new group and for each group being edited, so its
   // ids (labels, the model list) must not repeat.
   const uid = useId();
@@ -743,14 +752,18 @@ function GroupForm({
 
   // The background trims the name and refuses an empty one.
   const trimmedName = name.trim();
+  const pickedBackup = readBackup(backup, providerId, group, credentials);
+  const canSave = !!trimmedName && !('missing' in pickedBackup);
 
   function handleSave() {
-    if (!trimmedName) return;
+    if (!trimmedName || 'missing' in pickedBackup) return;
+    const changed = JSON.stringify(pickedBackup.backup) !== JSON.stringify(group?.backup ?? null);
     onSave({
       name: trimmedName,
       providerId,
       credentialId: credentialId || null,
       model: model || null,
+      ...(changed ? { backup: pickedBackup.backup } : {}),
     });
   }
 
@@ -833,13 +846,23 @@ function GroupForm({
           {modelInfo ?? (typedModel ? UNKNOWN_MODEL_HINT : modelHint)}
         </div>
       </div>
+      <BackupFields providerId={providerId} credentialId={credentialId} credentials={credentials} draft={backup} onChange={setBackup} />
       {error && <FormError id={`${uid}-error`}>{error}</FormError>}
       <div style={{ display: 'flex', gap: '8px' }}>
-        <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={!trimmedName}>Save</button>
+        <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={!canSave}>Save</button>
         <button className="btn btn-secondary btn-sm" onClick={onCancel}>Cancel</button>
       </div>
     </div>
   );
+}
+
+/** A group's backup in one line, also when its key is gone. */
+function backupLine(backup: GroupBackup, credentials: CredentialMeta[]): string {
+  const key = backup.credentialId
+    ? credentials.find((c) => c.id === backup.credentialId)
+    : credentials.find((c) => c.providerId === backup.providerId);
+  if (!key) return 'Backup: its key is no longer in your wallet';
+  return `Backup: ${key.label} (${backup.model ?? PROVIDERS[key.providerId]?.name ?? key.providerId})`;
 }
 
 /** Under the model field for a model core's list doesn't have. The phones say the same. */

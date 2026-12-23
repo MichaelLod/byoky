@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   resolveRoute,
+  resolveBackupRoute,
+  isBackupStatus,
+  limitWaitMs,
   resolveCrossFamilyRoute,
   resolveSameFamilySwapRoute,
   resolveAutoCrossFamilyRoute,
@@ -583,7 +586,10 @@ describe('vectors/routing.json', () => {
     }
   });
 
-  it.each(routingVectors.cases.map((c) => [c.name, c] as const))('%s', (_name, c) => {
+  type Case = Pick<(typeof routingVectors)['cases'][number], 'requested' | 'credentials'> & {
+    group: { providerId: string; credentialId: string | null; model: string | null; backup?: { providerId: string; credentialId: string | null; model: string | null } } | null;
+  };
+  const inputs = (c: Case) => {
     const credentials: Credential[] = c.credentials.map((k) => ({
       id: k.id,
       providerId: k.providerId,
@@ -599,21 +605,34 @@ describe('vectors/routing.json', () => {
           providerId: c.group.providerId,
           credentialId: c.group.credentialId ?? undefined,
           model: c.group.model ?? undefined,
+          ...(c.group.backup ? { backup: { providerId: c.group.backup.providerId, credentialId: c.group.backup.credentialId ?? undefined, model: c.group.backup.model ?? undefined } } : {}),
           createdAt: 0,
         }
       : undefined;
-
-    const route = resolveRoute(c.requested, g, credentials);
-
-    expect(route && {
+    return [c.requested, g, credentials] as const;
+  };
+  const decision = (route: ReturnType<typeof resolveRoute>) => route && {
       credential: route.credential.id,
       translation: route.translation
         ? { dstProviderId: route.translation.dstProviderId, dstModel: route.translation.dstModel }
         : null,
       swap: route.swap ? { dstProviderId: route.swap.dstProviderId, dstModel: route.swap.dstModel ?? null } : null,
       modelOverride: route.modelOverride ?? null,
-    }).toEqual(c.expect);
+    };
+
+  it.each(routingVectors.cases.map((c) => [c.name, c] as const))('%s', (_name, c) => {
+    const route = resolveRoute(...inputs(c));
+    expect(decision(route)).toEqual(c.expect);
     if (route?.translation) expect(route.translation.srcProviderId).toBe(c.requested);
     if (route?.swap) expect(route.swap.srcProviderId).toBe(c.requested);
+  });
+
+  it.each(routingVectors.backups.map((c) => [c.name, c] as const))('backup: %s', (_name, c) => {
+    expect(decision(resolveBackupRoute(...inputs(c)))).toEqual(c.expect);
+  });
+
+  it('says which answers call for the backup, and how long a limited key is left alone', () => {
+    for (const [status, backup] of Object.entries(routingVectors.backupStatuses)) expect(isBackupStatus(Number(status)), status).toBe(backup);
+    for (const { retryAfter, waitMs } of routingVectors.limitWaits.cases) expect(limitWaitMs(retryAfter, routingVectors.limitWaits.now), String(retryAfter)).toBe(waitMs);
   });
 });

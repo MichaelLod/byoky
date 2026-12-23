@@ -9,7 +9,10 @@
     "request names (null: a GET or a multipart upload), the app's group (providerId \"\" is the default",
     "group), the wallet's keys, and the decision: null for none (PROVIDER_UNAVAILABLE), else the key",
     "and a translation, a same-family swap, or a model override. Routing never depends on the model;",
-    "a translation's source model is the request's, or empty."
+    "a translation's source model is the request's, or empty.",
+    "\"backups\": the same for resolveBackupRoute, the route when the group's own key can't serve a request.",
+    "\"backupStatuses\": which of its answers call for the backup (isBackupStatus). \"limitWaits\": how long a",
+    "key is left alone after a 429, by its retry-after header, at the time \"now\" (limitWaitMs)."
   ],
   "providers": {
     "anthropic": {"family":"anthropic","autoRouteModel":"claude-sonnet-5-5"},
@@ -76,5 +79,43 @@
     {"name":"auto: nor from the default group","requested":"lm_studio","model":"qwen3","group":{"providerId":"","credentialId":null,"model":null},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"g1","providerId":"gemini","createdAt":1760000000005},{"id":"c1","providerId":"cohere","createdAt":1760000000006}],"expect":null},
     {"name":"auto: not same-family keys","requested":"mistral","model":"mistral-large-latest","group":null,"credentials":[{"id":"o1","providerId":"openai","createdAt":1760000000003}],"expect":null},
     {"name":"an unknown provider gets nothing","requested":"nope","model":"m","group":null,"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001}],"expect":null}
-  ]
+  ],
+  "backups": [
+    {"name":"another key of the same provider","requested":"anthropic","group":{"providerId":"anthropic","credentialId":"a1","model":null,"backup":{"providerId":"anthropic","credentialId":"a2","model":null}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"a2","providerId":"anthropic","createdAt":1760000000002}],"expect":{"credential":"a2","translation":null,"swap":null,"modelOverride":null}},
+    {"name":"the group's model doesn't carry over","requested":"anthropic","group":{"providerId":"anthropic","credentialId":"a1","model":"claude-opus-4-1","backup":{"providerId":"anthropic","credentialId":"a2","model":null}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"a2","providerId":"anthropic","createdAt":1760000000002}],"expect":{"credential":"a2","translation":null,"swap":null,"modelOverride":null}},
+    {"name":"another provider with a model","requested":"anthropic","group":{"providerId":"anthropic","credentialId":null,"model":null,"backup":{"providerId":"openai","credentialId":null,"model":"gpt-5.5"}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"o1","providerId":"openai","createdAt":1760000000003}],"expect":{"credential":"o1","translation":{"dstProviderId":"openai","dstModel":"gpt-5.5"},"swap":null,"modelOverride":null}},
+    {"name":"another provider's routing model","requested":"anthropic","group":{"providerId":"anthropic","credentialId":null,"model":null,"backup":{"providerId":"gemini","credentialId":null,"model":null}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"g1","providerId":"gemini","createdAt":1760000000005}],"expect":{"credential":"g1","translation":{"dstProviderId":"gemini","dstModel":"gemini-3.6-flash"},"swap":null,"modelOverride":null}},
+    {"name":"back to the app's own provider","requested":"openai","group":{"providerId":"anthropic","credentialId":null,"model":"claude-opus-4-1","backup":{"providerId":"openai","credentialId":null,"model":null}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"o1","providerId":"openai","createdAt":1760000000003}],"expect":{"credential":"o1","translation":null,"swap":null,"modelOverride":null}},
+    {"name":"a provider of the same family","requested":"openai","group":{"providerId":"openai","credentialId":null,"model":null,"backup":{"providerId":"groq","credentialId":null,"model":"llama-3.3-70b-versatile"}},"credentials":[{"id":"o1","providerId":"openai","createdAt":1760000000003},{"id":"q1","providerId":"groq","createdAt":1760000000008}],"expect":{"credential":"q1","translation":null,"swap":{"dstProviderId":"groq","dstModel":"llama-3.3-70b-versatile"},"modelOverride":null}},
+    {"name":"a local group with a cloud backup","requested":"openai","group":{"providerId":"ollama","credentialId":null,"model":"llama3.3","backup":{"providerId":"openai","credentialId":"o2","model":null}},"credentials":[{"id":"l1","providerId":"ollama","createdAt":1760000000011},{"id":"o1","providerId":"openai","createdAt":1760000000003},{"id":"o2","providerId":"openai","createdAt":1760000000004}],"expect":{"credential":"o2","translation":null,"swap":null,"modelOverride":null}},
+    {"name":"another model on the same key","requested":"anthropic","group":{"providerId":"anthropic","credentialId":null,"model":"claude-opus-4-1","backup":{"providerId":"anthropic","credentialId":null,"model":"claude-sonnet-4-6"}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001}],"expect":{"credential":"a1","translation":null,"swap":null,"modelOverride":"claude-sonnet-4-6"}},
+    {"name":"the same key and model is none","requested":"anthropic","group":{"providerId":"anthropic","credentialId":null,"model":"claude-opus-4-1","backup":{"providerId":"anthropic","credentialId":"a1","model":"claude-opus-4-1"}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001}],"expect":null},
+    {"name":"a deleted key is none","requested":"anthropic","group":{"providerId":"anthropic","credentialId":"a1","model":null,"backup":{"providerId":"anthropic","credentialId":"gone","model":null}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"a2","providerId":"anthropic","createdAt":1760000000002}],"expect":null},
+    {"name":"a key of another provider is none","requested":"anthropic","group":{"providerId":"anthropic","credentialId":"a1","model":null,"backup":{"providerId":"openai","credentialId":"a2","model":"gpt-5.5"}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"a2","providerId":"anthropic","createdAt":1760000000002}],"expect":null},
+    {"name":"a provider without a key is none","requested":"anthropic","group":{"providerId":"anthropic","credentialId":null,"model":null,"backup":{"providerId":"openai","credentialId":null,"model":"gpt-5.5"}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001}],"expect":null},
+    {"name":"a provider that needs a model is none without one","requested":"anthropic","group":{"providerId":"anthropic","credentialId":null,"model":null,"backup":{"providerId":"deepseek","credentialId":null,"model":null}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"d1","providerId":"deepseek","createdAt":1760000000009}],"expect":null},
+    {"name":"it doesn't stand in for the group's own deleted key","requested":"anthropic","group":{"providerId":"anthropic","credentialId":"gone","model":null,"backup":{"providerId":"openai","credentialId":null,"model":"gpt-5.5"}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"o1","providerId":"openai","createdAt":1760000000003}],"expect":null},
+    {"name":"the default group has none","requested":"openai","group":{"providerId":"","credentialId":null,"model":null,"backup":{"providerId":"anthropic","credentialId":null,"model":null}},"credentials":[{"id":"a1","providerId":"anthropic","createdAt":1760000000001},{"id":"o1","providerId":"openai","createdAt":1760000000003}],"expect":null},
+    {"name":"none set","requested":"openai","group":{"providerId":"openai","credentialId":null,"model":null},"credentials":[{"id":"o1","providerId":"openai","createdAt":1760000000003},{"id":"o2","providerId":"openai","createdAt":1760000000004}],"expect":null}
+  ],
+  "backupStatuses": {"200":false,"201":false,"304":false,"400":false,"401":true,"402":true,"403":true,"404":false,"408":false,"409":false,"413":false,"422":false,"429":true,"451":false,"499":false,"500":true,"501":true,"502":true,"503":true,"504":true,"529":true,"599":true,"600":false},
+  "limitWaits": {"now": 1798020000000, "cases": [
+    {"retryAfter":null,"waitMs":60000},
+    {"retryAfter":"","waitMs":60000},
+    {"retryAfter":"1","waitMs":1000},
+    {"retryAfter":"30","waitMs":30000},
+    {"retryAfter":" 600 ","waitMs":600000},
+    {"retryAfter":"0.2","waitMs":200},
+    {"retryAfter":"3600","waitMs":3600000},
+    {"retryAfter":"86400","waitMs":3600000},
+    {"retryAfter":"0","waitMs":60000},
+    {"retryAfter":"-5","waitMs":60000},
+    {"retryAfter":"soon","waitMs":60000},
+    {"retryAfter":"1e9","waitMs":60000},
+    {"retryAfter":"10 minutes","waitMs":60000},
+    {"retryAfter":"Wed, 23 Dec 2026 10:10:00 GMT","waitMs":600000},
+    {"retryAfter":"Thu, 24 Dec 2026 10:00:00 GMT","waitMs":3600000},
+    {"retryAfter":"Wed, 23 Dec 2026 09:00:00 GMT","waitMs":60000},
+    {"retryAfter":"nonsense GMT","waitMs":60000}
+  ]}
 }
