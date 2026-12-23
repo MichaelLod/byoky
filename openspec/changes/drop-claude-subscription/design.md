@@ -16,7 +16,7 @@ A setup token is a credential with `authMethod: 'oauth'`. In the extension its r
 
 **The secret is deleted without asking.** It can't be used here any more, the terms forbid keeping it, and `claude setup-token` makes a new one in seconds. Deleting takes no password, so the extension does it when it starts; the phones do it at the next unlock, where their keys are read anyway.
 
-**An Anthropic API key replaces the markers.** Adding one is the user's decision to pay for Claude. The groups pinned to a marker, as their key or as their backup, move to the new key, and the markers go. Deleting a marker by hand works like deleting a key, after a question that says what it means for its apps.
+**An Anthropic API key replaces the markers.** Adding one is the user's decision to pay for Claude. The groups pinned to a marker, as their key or as their backup, move to the new key, and the markers go. Deleting a marker by hand works like deleting a key, after a question that says what it means for its apps. The new key takes the marker's place in the list too: an app without a group gets the first key of its provider, and an older one must not get ahead. Importing a backup doesn't replace markers, because it isn't a decision about these apps.
 
 **Backups.** An exported file leaves markers out. An imported one skips setup tokens and counts them in its result. Nothing else in the file is affected.
 

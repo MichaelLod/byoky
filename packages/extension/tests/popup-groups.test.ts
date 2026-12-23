@@ -366,9 +366,14 @@ describe('a group\'s backup', () => {
     expect(saved()).not.toHaveProperty('backup');
   });
 
-  it('isn\'t offered to a group on a setup token', async () => {
+  it('isn\'t offered to a group on what is left of a setup token, which can stay but not be picked', async () => {
     const c = await editGroup({ providerId: 'anthropic', credentialId: 'oat' });
     expect(field(c, 'Backup key')).toBeNull();
-    expect(c.textContent).toContain('Backups work between API keys.');
+    const options = () => [...field(c, 'Credential')!.options].map((o) => o.textContent);
+    expect(options()).toEqual(['Any Anthropic credential', 'Work', 'Private', 'Plan · No longer supported']);
+    typeInto(field(c, 'Credential')!, 'a2');
+    await run(() => {});
+    expect(options()).toEqual(['Any Anthropic credential', 'Work', 'Private']);
+    expect(field(c, 'Backup key')).not.toBeNull();
   });
 });

@@ -152,14 +152,14 @@ describe('background: a group with a backup key', () => {
     expect(called()).toEqual(['FIRST']);
   });
 
-  it('is not a setup token\'s, on either side', async () => {
+  it('is none for what is left of a setup token, on either side', async () => {
     const asBackup = await wallet({ providerId: 'anthropic', credentialId: 'oat' });
     asBackup.answers['sk-ant-FIRST'] = refusal(429);
     expect((await asBackup.ask()).status).toBe(429);
     vi.unstubAllGlobals();
     const { h } = await wallet(SECOND_KEY, { group: { credentialId: 'oat' } });
-    const { sessions } = await h.internal('getSessions') as { sessions: Array<{ providers: Array<{ backup?: unknown }> }> };
-    expect(sessions[0].providers[0].backup).toBeUndefined();
+    const { sessions } = await h.internal('getSessions') as { sessions: Array<{ providers: unknown[] }> };
+    expect(sessions[0].providers).toEqual([]);
   });
 });
 

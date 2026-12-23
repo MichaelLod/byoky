@@ -48,23 +48,12 @@ async function apiKeyCred(id: string, providerId: string, key: string, pw: strin
   };
 }
 
-async function oauthCred(id: string, access: string, refresh: string | undefined, pw: string, cipher: VaultFileCrypto): Promise<Credential> {
-  return {
-    id,
-    providerId: 'gemini',
-    label: `gemini ${id}`,
-    authMethod: 'oauth',
-    createdAt: 1_700_000_000_000,
-    expiresAt: 1_800_000_000_000,
-    encryptedAccessToken: await cipher.encrypt(access, pw, bound({ id, providerId: 'gemini' }, 'encryptedAccessToken')),
-    ...(refresh ? { encryptedRefreshToken: await cipher.encrypt(refresh, pw, bound({ id, providerId: 'gemini' }, 'encryptedRefreshToken')) } : {}),
-  };
-}
+/** What is left of a Claude setup token. */
+const retired = (id: string): Credential => ({ id, providerId: 'anthropic', label: 'Claude Max', authMethod: 'oauth', createdAt: 1_700_000_000_000 });
 
 async function secretOf(cred: Credential, pw: string, cipher: VaultFileCrypto): Promise<string> {
-  const field = cred.authMethod === 'api_key' ? 'encryptedKey' : 'encryptedAccessToken';
-  const enc = cred.authMethod === 'api_key' ? cred.encryptedKey : cred.encryptedAccessToken;
-  return enc ? cipher.decrypt(enc, pw, bound(cred, field)) : '';
+  const { encryptedKey } = cred as { encryptedKey: string };
+  return encryptedKey ? cipher.decrypt(encryptedKey, pw, bound(cred, 'encryptedKey')) : '';
 }
 
 /** Build a file by hand, the way an older wallet (or another platform) would. */
@@ -76,7 +65,7 @@ describe('.byoky vault file', () => {
   it('round-trips every secret between wallets with real crypto', async () => {
     const walletA: Credential[] = [
       await apiKeyCred('a1', 'anthropic', 'sk-ant-api03-test', MASTER_A, { encrypt, decrypt }),
-      await oauthCred('a2', 'ya29.access', '1//refresh', MASTER_A, { encrypt, decrypt }),
+      retired('a2'),
       await apiKeyCred('a3', 'ollama', '', MASTER_A, { encrypt, decrypt }, 'http://localhost:11434'),
     ];
 
@@ -87,20 +76,15 @@ describe('.byoky vault file', () => {
     const payload = JSON.parse(await decrypt(file, EXPORT_PW));
     expect(Object.keys(payload).sort()).toEqual(['credentials', 'exportedAt', 'version']);
     expect(payload.version).toBe(VAULT_FILE_VERSION);
-    expect(payload.credentials).toHaveLength(3);
+    expect(payload.credentials.map((c: Credential) => c.id)).toEqual(['a1', 'a3']);
     expect(await decrypt(payload.credentials[0].encryptedKey, EXPORT_PW)).toBe('sk-ant-api03-test');
-    expect(await decrypt(payload.credentials[1].encryptedRefreshToken, EXPORT_PW)).toBe('1//refresh');
-    expect(payload.credentials[2].encryptedKey).toBe('');
+    expect(payload.credentials[1].encryptedKey).toBe('');
 
     const result = await importVaultFile(file, EXPORT_PW, [], MASTER_B);
     if (!result.ok) throw new Error(result.error);
     expect(result.skipped).toBe(0);
-    const [anthropic, gemini, ollama] = result.added;
+    const [anthropic, ollama] = result.added;
     expect(await decrypt((anthropic as { encryptedKey: string }).encryptedKey, MASTER_B, bound(anthropic, 'encryptedKey'))).toBe('sk-ant-api03-test');
-    const g = gemini as { encryptedAccessToken: string; encryptedRefreshToken: string; expiresAt: number };
-    expect(await decrypt(g.encryptedAccessToken, MASTER_B, bound(gemini, 'encryptedAccessToken'))).toBe('ya29.access');
-    expect(await decrypt(g.encryptedRefreshToken, MASTER_B, bound(gemini, 'encryptedRefreshToken'))).toBe('1//refresh');
-    expect(g.expiresAt).toBe(1_800_000_000_000);
     expect(ollama).toMatchObject({ providerId: 'ollama', baseUrl: 'http://localhost:11434' });
     // The empty key is stored bound to its record like any other.
     expect(await decrypt((ollama as { encryptedKey: string }).encryptedKey, MASTER_B, bound(ollama, 'encryptedKey'))).toBe('');
@@ -142,32 +126,25 @@ describe('.byoky vault file', () => {
     expect(result.rejected).toBe(0);
   });
 
-  it('imports legacy files: ignores gift fields, drops a refresh token it cannot decrypt', async () => {
-    const legacy = await fileFrom({
+  it('leaves Claude setup tokens out, also one saved as an API key, and imports the rest', async () => {
+    const enc = (v: string) => fake.encrypt(v, EXPORT_PW);
+    const file = await fileFrom({
       version: 2,
-      exportedAt: 1_700_000_000_000,
       credentials: [
-        {
-          id: 'old-1',
-          providerId: 'gemini',
-          label: 'Old Gemini',
-          authMethod: 'oauth',
-          createdAt: 1_600_000_000_000,
-          encryptedAccessToken: await fake.encrypt('ya29.old', EXPORT_PW),
-          // Older exports left this under the exporting wallet's master password.
-          encryptedRefreshToken: await fake.encrypt('1//old-refresh', 'some-other-master'),
-        },
+        { id: 'x', providerId: 'anthropic', label: 'Max', authMethod: 'oauth', createdAt: 1, encryptedAccessToken: await enc('sk-ant-oat01-x') },
+        // Its token needn't even be readable.
+        { id: 'y', providerId: 'anthropic', label: 'Pro', authMethod: 'oauth', createdAt: 1 },
+        { id: 'z', providerId: 'anthropic', label: 'Mixed up', authMethod: 'api_key', createdAt: 1, encryptedKey: await enc('sk-ant-oat01-z') },
+        { id: 'k', providerId: 'openai', label: 'GPT', authMethod: 'api_key', createdAt: 1, encryptedKey: await enc('sk-k') },
       ],
       gifts: [{ id: 'g1', authToken: 'x' }],
       giftedCredentials: [{ id: 'gc1', authToken: 'y' }],
     }, EXPORT_PW, fake);
 
-    const result = await importVaultFile(legacy, EXPORT_PW, [], MASTER_B, fake);
+    const result = await importVaultFile(file, EXPORT_PW, [retired('b1')], MASTER_B, fake);
     if (!result.ok) throw new Error(result.error);
-    expect(result.added).toHaveLength(1);
-    expect(result.added[0]).toMatchObject({ providerId: 'gemini', label: 'Old Gemini', authMethod: 'oauth' });
-    expect(result.added[0]).not.toHaveProperty('encryptedRefreshToken');
-    expect(await secretOf(result.added[0], MASTER_B, fake)).toBe('ya29.old');
+    expect(result.added.map((c) => c.label)).toEqual(['GPT']);
+    expect(result).toMatchObject({ skipped: 3, rejected: 0, setupTokens: 3 });
   });
 
   it('rejects a wrong password, malformed entries and undecryptable keys without adding anything', async () => {
@@ -244,14 +221,7 @@ describe('.byoky vault file', () => {
     expect(payload.credentials[0]).not.toHaveProperty('baseUrl');
   });
 
-  it('exports a credential whose stored refresh token is unreadable, minus that token', async () => {
-    const cred = await oauthCred('a1', 'ya29.access', undefined, MASTER_A, fake);
-    (cred as { encryptedRefreshToken?: string }).encryptedRefreshToken = await fake.encrypt('1//foreign', 'some-other-master', bound(cred, 'encryptedRefreshToken'));
-
-    const payload = JSON.parse(await fake.decrypt(await exportVaultFile([cred], MASTER_A, EXPORT_PW, fake), EXPORT_PW));
-    expect(payload.credentials[0]).not.toHaveProperty('encryptedRefreshToken');
-    expect(await fake.decrypt(payload.credentials[0].encryptedAccessToken, EXPORT_PW)).toBe('ya29.access');
-
+  it('fails the export when a key is unreadable', async () => {
     const broken = await apiKeyCred('a2', 'openai', 'sk-1', 'not-the-master', fake);
     await expect(exportVaultFile([broken], MASTER_A, EXPORT_PW, fake)).rejects.toThrow();
   });
@@ -287,24 +257,21 @@ describe('.byoky files from 1.1.1', () => {
   it('import, with every secret bound to its new record', async () => {
     const result = await importVaultFile(vaultFile, EXPORT_PASSWORD, [], MASTER);
     if (!result.ok) throw new Error(result.error);
-    expect(result.skipped).toBe(0);
+    expect(result).toMatchObject({ skipped: 1, setupTokens: 1 });
     expect(result.added.map((c) => [c.providerId, c.authMethod, c.baseUrl])).toEqual([
       ['anthropic', 'api_key', undefined],
-      ['anthropic', 'oauth', undefined],
       ['azure_openai', 'api_key', 'https://contoso.openai.azure.com'],
       ['ollama', 'api_key', 'http://localhost:11434'],
     ]);
-    const [key, oauth, azure, ollama] = result.added as unknown as Array<Record<string, string>>;
-    for (const enc of [key.encryptedKey, oauth.encryptedAccessToken, oauth.encryptedRefreshToken, azure.encryptedKey]) {
+    const [key, azure, ollama] = result.added as unknown as Array<Record<string, string>>;
+    for (const enc of [key.encryptedKey, azure.encryptedKey]) {
       expect(isBoundCiphertext(enc)).toBe(true);
     }
     expect(await decrypt(key.encryptedKey, MASTER, bound(result.added[0], 'encryptedKey'))).toBe('sk-ant-api03-fixture-key');
-    expect(await decrypt(oauth.encryptedAccessToken, MASTER, bound(result.added[1], 'encryptedAccessToken'))).toBe('sk-ant-oat01-fixture-token');
-    expect(await decrypt(oauth.encryptedRefreshToken, MASTER, bound(result.added[1], 'encryptedRefreshToken'))).toBe('fixture-refresh-token');
-    expect(await decrypt(azure.encryptedKey, MASTER, bound(result.added[2], 'encryptedKey'))).toBe('azure-fixture-key');
-    expect(await decrypt(ollama.encryptedKey, MASTER, bound(result.added[3], 'encryptedKey'))).toBe('');
+    expect(await decrypt(azure.encryptedKey, MASTER, bound(result.added[1], 'encryptedKey'))).toBe('azure-fixture-key');
+    expect(await decrypt(ollama.encryptedKey, MASTER, bound(result.added[2], 'encryptedKey'))).toBe('');
     // Bound to the new record, so not usable under another provider.
-    await expect(decrypt(azure.encryptedKey, MASTER, bound({ ...result.added[2], providerId: 'openai' }, 'encryptedKey'))).rejects.toThrow();
+    await expect(decrypt(azure.encryptedKey, MASTER, bound({ ...result.added[1], providerId: 'openai' }, 'encryptedKey'))).rejects.toThrow();
   }, 60_000);
 
   it('round-trip: a wallet that imported one exports a file 1.1.1 can read', async () => {
@@ -317,11 +284,9 @@ describe('.byoky files from 1.1.1', () => {
     const theirs = JSON.parse(await decrypt(vaultFile, EXPORT_PASSWORD));
     expect(ours.version).toBe(theirs.version);
     expect(ours.credentials.map((c: object) => Object.keys(c).sort()))
-      .toEqual(theirs.credentials.map((c: object) => Object.keys(c).sort()));
+      .toEqual(theirs.credentials.filter((c: Credential) => c.authMethod === 'api_key').map((c: object) => Object.keys(c).sort()));
     for (const c of ours.credentials as Array<Record<string, string>>) {
-      for (const enc of [c.encryptedKey, c.encryptedAccessToken, c.encryptedRefreshToken]) {
-        if (enc) expect(isBoundCiphertext(enc)).toBe(false);
-      }
+      if (c.encryptedKey) expect(isBoundCiphertext(c.encryptedKey)).toBe(false);
     }
     expect(await decrypt(ours.credentials[0].encryptedKey, 'another export password')).toBe('sk-ant-api03-fixture-key');
   }, 60_000);

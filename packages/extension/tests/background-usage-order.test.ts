@@ -5,7 +5,6 @@ import {
   connectApproved,
   jsonResponse,
   requestLog,
-  type FakeNativeConnection,
   type FakePort,
   type Harness,
 } from './helpers/background-harness';
@@ -20,29 +19,16 @@ const BODY = JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 100, messag
 const REPLY = { type: 'message', role: 'assistant', content: [{ type: 'text', text: 'hello' }], usage: { input_tokens: 12, output_tokens: 30 } };
 
 const API_KEY = [{ id: 'a1', providerId: 'anthropic', key: 'sk-ant-test' }];
-const SETUP_TOKEN = [{ id: 'oat', providerId: 'anthropic', key: 'sk-ant-oat01-test', authMethod: 'oauth' as const }];
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function connectedApp(creds: typeof API_KEY | typeof SETUP_TOKEN): Promise<{ h: Harness; sessionKey: string }> {
-  const h = await startBackground({ local: await walletStorage(creds) });
+async function connectedApp(): Promise<{ h: Harness; sessionKey: string }> {
+  const h = await startBackground({ local: await walletStorage(API_KEY) });
   await h.unlock();
   const { payload } = await connectApproved(h, APP, { providers: [{ id: 'anthropic' }] });
   return { h, sessionKey: payload.sessionKey };
-}
-
-/** A bridge host that answers a request with REPLY; `onDone` runs right after its last message. */
-function bridgeWithReply(onDone: (conn: FakeNativeConnection) => void = () => {}) {
-  return (msg: any, conn: FakeNativeConnection) => {
-    if (msg.type === 'ping') conn.reply({ type: 'pong' });
-    if (msg.type !== 'proxy') return;
-    conn.reply({ type: 'proxy_response_meta', requestId: msg.requestId, status: 200, headers: { 'content-type': 'application/json' } });
-    conn.reply({ type: 'proxy_response_chunk', requestId: msg.requestId, chunk: JSON.stringify(REPLY) });
-    conn.reply({ type: 'proxy_response_done', requestId: msg.requestId });
-    onDone(conn);
-  };
 }
 
 /** Runs `then` in the same turn in which the background sends `port` a message of `type`. */
@@ -73,24 +59,14 @@ const usageTotal = (h: Harness) =>
 const COUNTED = { requests: 1, inputTokens: 12, outputTokens: 30 };
 
 describe('background: usage is counted before a reply is complete', () => {
-  it('for a request with an API key', async () => {
-    const { h, sessionKey } = await connectedApp(API_KEY);
+  it('for a request', async () => {
+    const { h, sessionKey } = await connectedApp();
     h.fetch.mockResolvedValue(jsonResponse(REPLY));
     expect(await usageOnDone(h, sessionKey)).toMatchObject(COUNTED);
   });
 
-  it('for a request that goes through the bridge with a setup token', async () => {
-    const { h, sessionKey } = await connectedApp(SETUP_TOKEN);
-    h.nativeHost = bridgeWithReply();
-    expect(await usageOnDone(h, sessionKey)).toMatchObject(COUNTED);
-  });
-
-  it.each([
-    ['an API key', API_KEY],
-    ['a setup token', SETUP_TOKEN],
-  ])('but a write that never ends doesn\'t hold the reply back (%s)', async (_name, creds) => {
-    const { h, sessionKey } = await connectedApp(creds);
-    h.nativeHost = bridgeWithReply();
+  it('but a write that never ends doesn\'t hold the reply back', async () => {
+    const { h, sessionKey } = await connectedApp();
     h.fetch.mockResolvedValue(jsonResponse(REPLY));
     const { port, result } = h.proxy(APP, { sessionKey, providerId: 'anthropic', url: ANTHROPIC_URL, body: BODY });
     // The entry is there; from the last piece of the reply on, storage hangs.
@@ -101,12 +77,8 @@ describe('background: usage is counted before a reply is complete', () => {
     expect(JSON.parse(reply.text)).toEqual(REPLY);
   });
 
-  it.each([
-    ['an API key', API_KEY],
-    ['a setup token', SETUP_TOKEN],
-  ])('and only once when the app goes away while it is counted (%s)', async (_name, creds) => {
-    const { h, sessionKey } = await connectedApp(creds);
-    h.nativeHost = bridgeWithReply();
+  it('and only once when the app goes away while it is counted', async () => {
+    const { h, sessionKey } = await connectedApp();
     h.fetch.mockResolvedValue(jsonResponse(REPLY));
     h.local.latency = () => 5;
     const { port } = h.proxy(APP, { sessionKey, providerId: 'anthropic', url: ANTHROPIC_URL, body: BODY });
@@ -117,13 +89,4 @@ describe('background: usage is counted before a reply is complete', () => {
     expect(requestLog(h)).toEqual([expect.objectContaining({ status: 200, inputTokens: 12, outputTokens: 30 })]);
   });
 
-  it('and a bridge that quits after its last message doesn\'t turn the reply into an error', async () => {
-    const { h, sessionKey } = await connectedApp(SETUP_TOKEN);
-    h.nativeHost = bridgeWithReply((conn) => conn.crash());
-    h.local.latency = () => 5;
-    const reply = await h.proxy(APP, { sessionKey, providerId: 'anthropic', url: ANTHROPIC_URL, body: BODY }).result;
-    expect(reply.error).toBeUndefined();
-    expect(reply.done).toBe(true);
-    await h.until(() => usageTotal(h) === 42, 5_000, 'the usage counted');
-  });
 });

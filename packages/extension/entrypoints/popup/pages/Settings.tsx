@@ -4,6 +4,7 @@ import { useWalletStore } from '../store';
 import {
   checkPasswordStrength,
   MIN_PASSWORD_LENGTH,
+  isRetired,
 } from '@byoky/core';
 import { AutoLockSetting } from '../components/AutoLockSetting';
 import { PasswordMeter } from '../components/PasswordMeter';
@@ -20,6 +21,7 @@ async function sendInternal(action: string, payload?: unknown): Promise<Record<s
 
 export function Settings() {
   const { credentials, navigate, lock, resetWallet, submitting } = useWalletStore();
+  const hasKeys = credentials.some((c) => !isRetired(c));
   const [modal, setModal] = useState<'export' | 'import' | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -41,7 +43,7 @@ export function Settings() {
           <button
             className="btn btn-secondary"
             onClick={() => setModal('export')}
-            disabled={credentials.length === 0}
+            disabled={!hasKeys}
           >
             Export backup
           </button>
@@ -53,7 +55,7 @@ export function Settings() {
           </button>
         </div>
         <p className="settings-note">
-          {credentials.length === 0
+          {!hasKeys
             ? 'Add credentials before exporting.'
             : 'Keys live only on this device. Export an encrypted .byoky file to back them up or move them to another device.'}
         </p>
@@ -319,7 +321,7 @@ function ImportModal({ onClose }: { onClose: () => void }) {
   // The file pick or the password: what the error is about.
   const [errorField, setErrorField] = useState<'file' | 'password'>('password');
   const [importing, setImporting] = useState(false);
-  const [summary, setSummary] = useState<{ added: number; duplicates: number; rejected: number } | null>(null);
+  const [summary, setSummary] = useState<{ added: number; duplicates: number; rejected: number; setupTokens: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // Only the latest pick may fill in fileData; an earlier, slower read may not.
   const readId = useRef(0);
@@ -397,10 +399,12 @@ function ImportModal({ onClose }: { onClose: () => void }) {
       await refreshData();
       const skipped = (importResult.skipped as number) ?? 0;
       const rejected = (importResult.rejected as number) ?? 0;
+      const setupTokens = (importResult.setupTokens as number) ?? 0;
       setSummary({
         added: (importResult.count as number) ?? 0,
-        duplicates: skipped - rejected,
+        duplicates: skipped - rejected - setupTokens,
         rejected,
+        setupTokens,
       });
     } catch (err) {
       setError((err as Error).message);
@@ -419,6 +423,7 @@ function ImportModal({ onClose }: { onClose: () => void }) {
             : `Added ${summary.added} credential${summary.added !== 1 ? 's' : ''}.`}
           {summary.duplicates > 0 && ` ${summary.duplicates} already in your wallet ${summary.duplicates !== 1 ? 'were' : 'was'} skipped.`}
           {summary.rejected > 0 && ` ${summary.rejected} unsupported or unsafe ${summary.rejected !== 1 ? 'entries were' : 'entry was'} skipped.`}
+          {summary.setupTokens > 0 && ` ${summary.setupTokens} Claude setup token${summary.setupTokens !== 1 ? 's were' : ' was'} left out: Byoky no longer supports Claude subscriptions.`}
         </p>
         <button type="button" className="btn btn-primary" style={{ width: '100%' }} onClick={onClose}>
           Done

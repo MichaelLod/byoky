@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect, type KeyboardEvent } from 'react'
 import { useWalletStore } from '../store';
 import {
   PROVIDERS,
+  isRetired,
   type RequestLogEntry,
   type CredentialMeta,
 } from '@byoky/core';
@@ -95,13 +96,20 @@ export function Dashboard() {
 
       {credentials.length === 0 ? (
         <div className="empty-state">
-          <p>No API keys or tokens yet.</p>
+          <p>No API keys yet.</p>
           <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '8px' }}>
             Use the + button to add a credential. Apps you connect use it through the wallet and never see the key.
           </p>
         </div>
       ) : (
-        credentials.map((cred) => (
+        credentials.map((cred) => isRetired(cred) ? (
+          <RetiredCard
+            key={cred.id}
+            cred={cred}
+            otherKeys={credentials.some((c) => !isRetired(c))}
+            onRemove={() => removeCredential(cred.id)}
+          />
+        ) : (
           <CredentialCard
             key={cred.id}
             cred={cred}
@@ -121,6 +129,58 @@ export function Dashboard() {
           onClose={() => setStatsCredentialId(null)}
         />
       )}
+    </div>
+  );
+}
+
+/** What is left of a Claude setup token (see the background's setup-tokens). */
+function RetiredCard({ cred, otherKeys, onRemove }: { cred: CredentialMeta; otherKeys: boolean; onRemove: () => void }) {
+  const openModal = useWalletStore((s) => s.openModal);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  return (
+    <div className="card credential-card">
+      <div className="card-header">
+        <div className="credential-card-heading">
+          <div className="provider-icon-box provider-icon-box-sm">
+            <ProviderIcon providerId={cred.providerId} size={18} />
+          </div>
+          <span className="card-title">{cred.label}</span>
+        </div>
+        <div className="card-actions">
+          <button className="btn btn-danger btn-sm" onClick={() => setConfirmingRemove(true)}>
+            Remove
+          </button>
+        </div>
+      </div>
+      {confirmingRemove && (
+        <div className="card-subtitle" style={{ marginTop: '8px' }}>
+          <div style={{ marginBottom: '6px' }}>
+            Remove {cred.label}?{' '}
+            {otherKeys
+              ? 'Apps that used it will use the other keys in this wallet, which may cost money.'
+              : 'Apps that used it have no key then.'}
+          </div>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            <button className="btn btn-secondary btn-sm" onClick={() => setConfirmingRemove(false)}>
+              Cancel
+            </button>
+            <button className="btn btn-danger btn-sm" onClick={onRemove}>
+              Remove
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="credential-meta">
+        <span className="badge badge-provider">{PROVIDERS[cred.providerId]?.name ?? cred.providerId}</span>
+        <span className="badge badge-method">No longer supported</span>
+      </div>
+      <div className="warning-note" style={{ marginTop: '8px' }}>
+        Byoky no longer supports Claude subscriptions, because Anthropic&rsquo;s terms don&rsquo;t allow it.
+        The token has been deleted here. Add an Anthropic API key to go on.
+      </div>
+      <button type="button" className="btn btn-primary btn-sm" style={{ marginTop: '8px' }} onClick={() => openModal('add-credential')}>
+        Add API key
+      </button>
     </div>
   );
 }
@@ -260,20 +320,12 @@ function CredentialCard({ cred, usage, shared, onOpenStats, onRemove }: Credenti
           {provider?.name ?? cred.providerId}
         </span>
         <span className="badge badge-method">
-          {cred.authMethod === 'oauth' ? 'Setup Token' : 'API Key'}
+          API Key
         </span>
         <span className="credential-added">
           Added {new Date(cred.createdAt).toLocaleDateString()}
         </span>
       </div>
-      {/* Safari can't add one, but a backup from Chrome or Firefox can bring one in. */}
-      {import.meta.env.SAFARI && cred.authMethod === 'oauth' && (
-        <div className="warning-note" style={{ marginTop: '8px' }}>
-          Setup tokens need the Byoky Bridge, which works with Chrome and Firefox on a computer.
-          Requests with this one fail in Safari; use an Anthropic API key here.
-        </div>
-      )}
-
       <button
         type="button"
         className="credential-usage-open"

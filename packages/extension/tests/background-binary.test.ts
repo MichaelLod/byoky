@@ -146,20 +146,4 @@ describe('background: binary bodies', () => {
     expect(h.fetch).not.toHaveBeenCalled();
   });
 
-  it('passes a setup-token bridge reply\'s base64 chunks on as base64', async () => {
-    const h = await startBackground({ local: await walletStorage([{ id: 'oat', providerId: 'anthropic', key: 'sk-ant-oat01-x', authMethod: 'oauth' }]) });
-    await h.unlock();
-    const { payload } = await connectApproved(h, APP, { providers: [{ id: 'anthropic' }] });
-    h.nativeHost = (msg, conn) => {
-      if (msg.type === 'ping') conn.reply({ type: 'pong' });
-      if (msg.type === 'proxy') {
-        conn.reply({ type: 'proxy_response_meta', requestId: msg.requestId, status: 200, headers: { 'content-type': 'application/octet-stream' } });
-        conn.reply({ type: 'proxy_response_chunk', requestId: msg.requestId, chunk: bytesToBase64(AUDIO), chunkEncoding: 'base64' });
-        conn.reply({ type: 'proxy_response_done', requestId: msg.requestId });
-      }
-    };
-    const r = await h.proxy(APP, { sessionKey: payload.sessionKey, providerId: 'anthropic', url: 'https://api.anthropic.com/v1/messages', body: '{"messages":[]}' }).result;
-    expect(r.chunks).toEqual([expect.objectContaining({ chunkEncoding: 'base64' })]);
-    expect(fromBase64(r.chunks[0].chunk)).toEqual(AUDIO);
-  });
 });

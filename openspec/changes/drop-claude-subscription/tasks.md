@@ -8,11 +8,11 @@
 
 ## 2. Extension
 
-- [ ] 2.1 Delete stored tokens when the extension starts, keep the entries; tests cover a locked wallet, an old wallet, a second start and a write that fails
-- [ ] 2.2 Refuse to add one, by any path; an Anthropic API key replaces the entries, also in groups and backups; tests cover both
-- [ ] 2.3 Wallet list, Add credential, the question before deleting, the backup fields; popup tests pass
-- [ ] 2.4 Remove the calls through the bridge from both request paths; tests cover the refusal for a page and a local tool, with other keys present
-- [ ] 2.5 Backup files: left out of exports, skipped and counted on import; tests with a file from 1.2.0 pass
+- [x] 2.1 Delete stored tokens when the extension starts, keep the entries; tests cover a locked wallet, an old wallet, a second start and a write that fails
+- [x] 2.2 Refuse to add one, by any path; an Anthropic API key replaces the entries, also in groups and backups; tests cover both
+- [x] 2.3 Wallet list, Add credential, the question before deleting, the backup fields; popup tests pass
+- [x] 2.4 Remove the calls through the bridge from both request paths; tests cover the refusal for a page and a local tool, with other keys present
+- [x] 2.5 Backup files: left out of exports, skipped and counted on import; tests with a file from 1.2.0 pass
 
 ## 3. iOS and Android
 
@@ -21,7 +21,7 @@
 
 ## 4. Bridge and plugin
 
-- [ ] 4.1 The bridge makes no calls of its own; an old extension's token request gets an error that says to update; tests cover it
+- [x] 4.1 The bridge makes no calls of its own; an old extension's token request gets an error that says to update; tests cover it
 - [ ] 4.2 Texts of the bridge, its approval pages and the OpenClaw plugin; the plugin scan passes
 
 ## 5. Telling people

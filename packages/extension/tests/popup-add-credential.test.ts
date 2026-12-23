@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { bg, mount, run, typeInto, buttonByText, type Mounted } from './helpers/popup-harness';
+import { SETUP_TOKEN_REFUSED } from '../lib/setup-tokens';
 
 type Store = typeof import('../entrypoints/popup/store');
 let useWalletStore: Store['useWalletStore'];
@@ -86,36 +87,45 @@ describe('add-credential Save says when it can work (F123)', () => {
   });
 });
 
-// F021: the background refuses setup tokens in Safari (it can't reach the
-// Byoky Bridge), so the form must not offer one or send the user to npm.
-describe('setup tokens are offered only where the bridge can work', () => {
-  afterEach(() => { vi.unstubAllEnvs(); });
-
-  it('Chrome and Firefox offer the Setup Token toggle for Anthropic', async () => {
-    const c = await openForm();
-    expect(buttonByText(c, 'Setup Token')).toBeDefined();
-  });
-
-  it('Safari offers only an API key, and never the bridge install', async () => {
-    vi.stubEnv('SAFARI', 'true');
+describe('a Claude setup token', () => {
+  it('isn\'t offered, and the wallet says why it refuses one', async () => {
+    bg.handlers.addCredential = () => ({ error: SETUP_TOKEN_REFUSED });
     const c = await openForm();
     expect(c.querySelector<HTMLSelectElement>('#provider')!.value).toBe('anthropic');
-    expect(buttonByText(c, 'Setup Token')).toBeUndefined();
-    expect(c.textContent).not.toContain('byoky-bridge install');
-    expect(c.querySelector('label[for=apiKey]')?.textContent).toContain('API Key');
-    expect(bg.actions()).not.toContain('checkBridge');
+    expect(c.textContent).not.toMatch(/setup token|subscription/i);
+    await fill(c, '#label', 'Plan');
+    await fill(c, '#apiKey', 'sk-ant-oat01-x');
+    await run(() => save(c).click());
+    expect(c.querySelector('.error')?.textContent).toBe(SETUP_TOKEN_REFUSED);
+    expect(c.querySelector('#apiKey')!.getAttribute('aria-invalid')).toBe('true');
   });
 
-  it('Safari says a setup token from a backup won\'t work there', async () => {
-    vi.stubEnv('SAFARI', 'true');
-    bg.state.credentials = [
-      { id: 'c1', providerId: 'anthropic', label: 'Claude Max', authMethod: 'oauth', createdAt: 1 },
-      { id: 'c2', providerId: 'anthropic', label: 'Console', authMethod: 'api_key', createdAt: 2 },
-    ];
+  const card = async (others: object[]) => {
+    bg.state.credentials = [{ id: 't1', providerId: 'anthropic', label: 'Claude Max', authMethod: 'oauth', createdAt: 1 }, ...others];
     view = await mount(App);
-    const notes = [...view.container.querySelectorAll('.credential-card')]
-      .map((card) => card.querySelector('.warning-note')?.textContent ?? null);
-    expect(notes[0]).toContain('Requests with this one fail in Safari');
-    expect(notes[1]).toBeNull();
+    return view.container.querySelector<HTMLElement>('.credential-card')!;
+  };
+  const KEY = { id: 'a1', providerId: 'openai', label: 'GPT', authMethod: 'api_key', createdAt: 2 };
+
+  it('from an earlier version is shown as no longer supported, with the way on', async () => {
+    const old = await card([KEY]);
+    expect(old.textContent).toContain('No longer supported');
+    expect(old.textContent).toContain('Byoky no longer supports Claude subscriptions');
+    expect(old.querySelector('.credential-usage-open')).toBeNull();
+    expect(view!.container.textContent).toContain('1 key');
+    await run(() => buttonByText(old, 'Add API key')!.click());
+    expect(view!.container.querySelector<HTMLSelectElement>('#provider')!.value).toBe('anthropic');
+  });
+
+  it.each([
+    ['other keys', [KEY], 'will use the other keys in this wallet, which may cost money'],
+    ['no other key', [], 'have no key then'],
+  ])('is removed only after a question that fits a wallet with %s', async (_name, others, says) => {
+    const old = await card(others);
+    await run(() => buttonByText(old, 'Remove')!.click());
+    expect(old.textContent).toContain(says);
+    expect(bg.actions()).not.toContain('removeCredential');
+    await run(() => [...old.querySelectorAll('button')].filter((b) => b.textContent === 'Remove').at(-1)!.click());
+    expect(bg.payloads('removeCredential')).toEqual([{ id: 't1' }]);
   });
 });

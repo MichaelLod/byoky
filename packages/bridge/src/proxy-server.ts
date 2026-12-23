@@ -5,9 +5,7 @@
  * to make LLM API calls through the user's Byoky wallet. The bridge
  * is a dumb relay — it forwards requests to the browser extension via
  * native messaging. The extension injects the real API key and makes
- * the actual API call, so API keys never touch the bridge process. (A
- * Claude setup token does: Anthropic needs a non-browser TLS client for
- * it, so the extension hands it to host-core.ts for the request.)
+ * the actual API call, so API keys never touch the bridge process.
  *
  * Flow:
  *   Local App → HTTP → Bridge → Native Messaging → Extension → fetch(real API)
@@ -32,11 +30,6 @@ export interface ProxyRequestOut {
   bodyEncoding?: 'base64';
   /** The body was sent ahead in `proxy_http_body_chunk` messages. */
   bodyChunked?: true;
-  /**
-   * This bridge answers `proxy_direct_fetch` with `proxy_direct_done`, so
-   * the extension can wait for the real status and usage before logging.
-   */
-  reportsDirectFetch: true;
   /** A binary response may come back as base64 chunks (`chunkEncoding`). */
   acceptsBinaryChunks: true;
 }
@@ -55,7 +48,7 @@ export interface ProxyCancelOut {
 
 export type ProxyMessageOut = ProxyRequestOut | ProxyBodyChunkOut | ProxyCancelOut;
 
-// Streaming response messages from extension (or direct fetch)
+// Streaming response messages from extension
 export interface ProxyResponseMetaIn {
   type: 'proxy_http_response_meta';
   requestId: string;
@@ -374,7 +367,7 @@ export function startProxyServer(config: ProxyConfig): Promise<Server> {
 
     if (!providers.includes(providerId)) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: `Provider "${providerId}" not available in this session` }));
+      res.end(JSON.stringify({ error: `Your wallet had no key for ${PROVIDERS[providerId]?.name ?? providerId} when this connection was made. Add one in Byoky, then connect again (byoky-bridge connect).` }));
       return;
     }
 
@@ -438,7 +431,6 @@ export function startProxyServer(config: ProxyConfig): Promise<Server> {
       method: req.method || 'GET',
       headers,
       ...encodeBody(body),
-      reportsDirectFetch: true,
       acceptsBinaryChunks: true,
     };
 

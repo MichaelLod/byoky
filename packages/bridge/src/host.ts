@@ -29,14 +29,10 @@ const host = createHost({ writeMessage, loadToken: loadOrCreateToken });
 
 // --- Main loop ---
 
-// The extension launches a host process for every availability ping and
-// setup-token request too, so the HTTP proxy only ever starts on an
-// explicit `start-proxy`. (The extension re-sends it after a service-worker
+// The extension launches a host process for every availability ping too, so
+// the HTTP proxy only ever starts on an explicit `start-proxy`. (The extension re-sends it after a service-worker
 // restart; restoring a saved session at launch made every short-lived host
 // race the real one for the port.)
-//
-// Messages are handled concurrently: a long streaming fetch must not hold
-// up the next request or a `proxy_http_response_*` message.
 process.stdin.on('data', createMessageReader((msg) => {
   void host.handleMessage(msg).catch((e: unknown) => {
     process.stderr.write(`byoky-bridge: ${e instanceof Error ? e.message : 'message failed'}\n`);

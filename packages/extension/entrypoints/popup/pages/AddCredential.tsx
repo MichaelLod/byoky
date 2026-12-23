@@ -1,22 +1,10 @@
-import { useState, useEffect, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useWalletStore } from '../store';
 import { PROVIDERS } from '@byoky/core';
 import { ProviderIcon } from '../components/ProviderIcon';
 import { FormError } from '../components/FormError';
 
 const providerOptions = Object.values(PROVIDERS);
-
-async function checkBridge(): Promise<boolean> {
-  try {
-    const result = await browser.runtime.sendMessage({
-      type: 'BYOKY_INTERNAL',
-      action: 'checkBridge',
-    }) as Record<string, unknown> | undefined;
-    return (result?.available as boolean) ?? false;
-  } catch {
-    return false;
-  }
-}
 
 const LOCAL_PROVIDER_DEFAULT_BASE_URL: Record<string, string> = {
   ollama: 'http://localhost:11434',
@@ -33,35 +21,19 @@ const SECRET_INPUT_PROPS = {
 } as const;
 
 export function AddCredential() {
-  const { addApiKey, addSetupToken, closeModal, error, submitting, clearError } = useWalletStore();
+  const { addApiKey, closeModal, error, submitting, clearError } = useWalletStore();
   const [providerId, setProviderId] = useState('anthropic');
-  const [authMethod, setAuthMethod] = useState<'api_key' | 'oauth'>('api_key');
   const [label, setLabel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
-  const [bridgeOnline, setBridgeOnline] = useState<boolean | null>(null);
 
   const provider = PROVIDERS[providerId];
-  // Setup tokens go through the Byoky Bridge, which Safari can't reach (an
-  // iPhone or iPad has none, and on a Mac Safari's native messaging goes to
-  // the Byoky app), so the background refuses them there: no toggle.
-  const supportsOAuth = !import.meta.env.SAFARI && provider?.authMethods.includes('oauth');
   const isLocalProvider = providerId === 'ollama' || providerId === 'lm_studio';
   const requiresBaseUrl = provider?.requiresCustomBaseUrl === true;
-
-  useEffect(() => {
-    if (authMethod === 'oauth') {
-      checkBridge().then(setBridgeOnline);
-    }
-  }, [authMethod]);
 
   function handleProviderChange(id: string) {
     setProviderId(id);
     clearError();
-    const p = PROVIDERS[id];
-    if (!p?.authMethods.includes('oauth')) {
-      setAuthMethod('api_key');
-    }
     // Swap in the new provider's loopback default (or clear the field), but
     // keep a URL the user typed themselves.
     if (!baseUrl || Object.values(LOCAL_PROVIDER_DEFAULT_BASE_URL).includes(baseUrl)) {
@@ -72,7 +44,7 @@ export function AddCredential() {
   const cleanKey = apiKey.replace(/\s+/g, '');
   const cleanBaseUrl = baseUrl.trim().replace(/\/$/, '');
   // Local providers run unauthenticated, so their key may be empty.
-  const keyRequired = authMethod === 'oauth' || !isLocalProvider;
+  const keyRequired = !isLocalProvider;
   const canSubmit =
     label.trim() !== '' &&
     (!requiresBaseUrl || cleanBaseUrl !== '') &&
@@ -90,15 +62,11 @@ export function AddCredential() {
     e.preventDefault();
     if (submitting || !canSubmit) return;
 
-    if (authMethod === 'oauth') {
-      addSetupToken(providerId, label.trim(), cleanKey);
-    } else {
-      addApiKey(providerId, label.trim(), cleanKey, cleanBaseUrl || undefined);
-    }
+    addApiKey(providerId, label.trim(), cleanKey, cleanBaseUrl || undefined);
   }
 
   const apiKeyHints: Record<string, string> = {
-    anthropic: 'console.anthropic.com',
+    anthropic: 'platform.claude.com',
     openai: 'platform.openai.com',
     gemini: 'aistudio.google.com',
     mistral: 'console.mistral.ai',
@@ -150,33 +118,6 @@ export function AddCredential() {
             </select>
           </div>
         </div>
-
-        {supportsOAuth && (
-          <div className="form-group">
-            <label>Auth method</label>
-            <div className="auth-method-toggle">
-              <button
-                type="button"
-                className={`auth-toggle-btn ${authMethod === 'api_key' ? 'active' : ''}`}
-                onClick={() => edited(setAuthMethod)('api_key')}
-              >
-                API Key
-              </button>
-              <button
-                type="button"
-                className={`auth-toggle-btn ${authMethod === 'oauth' ? 'active' : ''}`}
-                onClick={() => edited(setAuthMethod)('oauth')}
-              >
-                Setup Token
-              </button>
-            </div>
-            <p className="form-hint">
-              {authMethod === 'api_key'
-                ? 'Pay-per-use. Get one from your provider console.'
-                : 'Uses your Claude Pro/Max subscription credits.'}
-            </p>
-          </div>
-        )}
 
         <div className="form-group">
           <label htmlFor="label">Label</label>
@@ -237,97 +178,39 @@ export function AddCredential() {
           </>
         )}
 
-        {authMethod === 'api_key' ? (
-          <div className="form-group">
-            <label htmlFor="apiKey">
-              API Key{isLocalProvider ? ' (optional)' : ''}
-            </label>
-            <textarea
-              id="apiKey"
-              value={apiKey}
-              onChange={(e) => edited(setApiKey)(e.target.value)}
-              {...SECRET_INPUT_PROPS}
-              {...fieldError('apiKey')}
-              required={keyRequired}
-              placeholder={
-                providerId === 'anthropic' ? 'sk-ant-api03-...'
-                : providerId === 'openai' ? 'sk-...'
-                : isLocalProvider ? 'Leave blank if your server has no auth'
-                : 'Your API key'
-              }
-              rows={isLocalProvider ? 2 : 3}
-            />
-            {!isLocalProvider && (
-              <p className="form-hint">
-                Get your API key from{' '}
-                <a
-                  href={`https://${apiKeyHint}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hint-link"
-                >
-                  {apiKeyHint}
-                </a>
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="form-group">
-            <label htmlFor="apiKey">Setup Token</label>
-            <textarea
-              id="apiKey"
-              value={apiKey}
-              onChange={(e) => edited(setApiKey)(e.target.value)}
-              {...SECRET_INPUT_PROPS}
-              {...fieldError('apiKey')}
-              required
-              placeholder="sk-ant-oat01-..."
-              rows={3}
-            />
-            <div className="oauth-info" style={{ marginTop: '8px' }}>
-              <p style={{ marginBottom: '6px', fontWeight: 500, color: 'var(--text)' }}>
-                How to get a setup token:
-              </p>
-              <ol className="setup-steps">
-                <li>Open your terminal</li>
-                <li>
-                  Run <code>claude setup-token</code>
-                </li>
-                <li>Copy the token and paste it above</li>
-              </ol>
-              <p style={{ marginTop: '8px', fontSize: '11px', color: 'var(--text-muted)' }}>
-                Requires Claude Code CLI and an active Claude Pro or Max subscription.
-              </p>
-            </div>
-            <div className="warning-note" style={{ marginTop: '10px' }}>
-              <strong>Online only.</strong> Setup tokens proxy through this
-              extension and the local Byoky Bridge. While the browser or the
-              bridge isn't running, apps' requests with this credential fail.
-            </div>
-            {bridgeOnline === false && (
-              <div className="warning-note" style={{ marginTop: '10px' }}>
-                <strong>Byoky Bridge required.</strong> Setup tokens route through
-                Claude Code CLI via the bridge. Install it:
-                <code style={{ display: 'block', marginTop: '6px' }}>
-                  npm i -g @byoky/bridge && byoky-bridge install
-                </code>
-              </div>
-            )}
-            {bridgeOnline === true && (
-              <>
-                <div className="bridge-status online" style={{ marginTop: '10px' }}>
-                  Bridge connected
-                </div>
-                <p style={{ marginTop: '8px', fontSize: '11px', color: 'var(--text-muted)', lineHeight: '1.5' }}>
-                  <strong style={{ color: 'var(--text-secondary)' }}>Security note:</strong> Setup
-                  tokens are decrypted and sent to the local Byoky Bridge process
-                  via native messaging to authenticate with Claude Code CLI.
-                  The token is held in memory only and never written to disk.
-                </p>
-              </>
-            )}
-          </div>
-        )}
+        <div className="form-group">
+          <label htmlFor="apiKey">
+            API Key{isLocalProvider ? ' (optional)' : ''}
+          </label>
+          <textarea
+            id="apiKey"
+            value={apiKey}
+            onChange={(e) => edited(setApiKey)(e.target.value)}
+            {...SECRET_INPUT_PROPS}
+            {...fieldError('apiKey')}
+            required={keyRequired}
+            placeholder={
+              providerId === 'anthropic' ? 'sk-ant-api03-...'
+              : providerId === 'openai' ? 'sk-...'
+              : isLocalProvider ? 'Leave blank if your server has no auth'
+              : 'Your API key'
+            }
+            rows={isLocalProvider ? 2 : 3}
+          />
+          {!isLocalProvider && (
+            <p className="form-hint">
+              Get your API key from{' '}
+              <a
+                href={`https://${apiKeyHint}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hint-link"
+              >
+                {apiKeyHint}
+              </a>
+            </p>
+          )}
+        </div>
 
         <div style={{ display: 'flex', gap: '8px' }}>
           <button

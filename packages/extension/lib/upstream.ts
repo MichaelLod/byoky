@@ -161,11 +161,11 @@ export function prepareUpstream(
     route,
     credential,
     providerId,
-    call: { providerId, authMethod: credential.authMethod, ...requestPricing(sent) },
+    call: { providerId, ...requestPricing(sent) },
     ...(translation ? { translation } : {}),
     appUrl,
     ...sent,
-    headers: buildHeaders(providerId, req.headers, apiKey, credential.authMethod),
+    headers: buildHeaders(providerId, req.headers, apiKey),
   };
 }
 

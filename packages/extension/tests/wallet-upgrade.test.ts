@@ -8,7 +8,7 @@ import {
   deriveWalletMacKey,
   type Credential,
 } from '@byoky/core';
-import { CREDENTIAL_SECRET_FIELDS, openCredentialSecret, upgradeWallet, type WalletStorage } from '../lib/wallet-upgrade';
+import { openCredentialSecret, upgradeWallet, type WalletStorage } from '../lib/wallet-upgrade';
 import { readTrustState } from '../lib/trust-state';
 import { readRoutingState, readUsageState } from '../lib/routing-state';
 import fixture from './fixtures/wallet-1.1.1.json';
@@ -40,10 +40,10 @@ function creds(storage: { data: Record<string, unknown> }): Credential[] {
 }
 
 async function secret(cred: Credential, allowUnbound: boolean): Promise<string> {
-  return cred.authMethod === 'api_key'
-    ? openCredentialSecret(cred, 'encryptedKey', cred.encryptedKey, PASSWORD, allowUnbound)
-    : openCredentialSecret(cred, 'encryptedAccessToken', cred.encryptedAccessToken, PASSWORD, allowUnbound);
+  return openCredentialSecret(cred, 'encryptedKey', (cred as { encryptedKey: string }).encryptedKey, PASSWORD, allowUnbound);
 }
+
+const isKey = (c: Credential) => c.authMethod === 'api_key';
 
 describe('wallet upgrade from 1.1.1', () => {
   it('reads 1.1.1 credentials until the upgrade, and only while unbound ones are allowed', async () => {
@@ -56,8 +56,9 @@ describe('wallet upgrade from 1.1.1', () => {
     const storage = memoryStorage(fixture.storage);
     const result = await upgradeWallet(storage, PASSWORD);
     expect(result).not.toBeNull();
-    // Three secrets plus the refresh token, and the Ollama record's empty key.
-    expect(result!.rebound).toBe(5);
+    // Two keys and the Ollama record's empty one. The Claude setup token isn't
+    // upgraded: setup-tokens.ts deletes it.
+    expect(result!.rebound).toBe(3);
     expect(result!.unreadable).toBe(0);
 
     // Password hash: format 2, same password.
@@ -69,25 +70,13 @@ describe('wallet upgrade from 1.1.1', () => {
     const after = creds(storage);
     const before = fixture.storage.credentials as Array<Record<string, unknown>>;
     expect(after.map((c) => c.id)).toEqual(before.map((c) => c.id));
-    const meta = (c: object) => Object.fromEntries(
-      Object.entries(c).filter(([k]) => !(CREDENTIAL_SECRET_FIELDS as readonly string[]).includes(k)),
-    );
+    const meta = (c: object) => Object.fromEntries(Object.entries(c).filter(([k]) => k !== 'encryptedKey'));
     expect(after.map(meta)).toEqual(before.map(meta));
-    for (const cred of after as unknown as Array<Record<string, string | undefined>>) {
-      for (const field of CREDENTIAL_SECRET_FIELDS) {
-        if (cred[field]) expect(isBoundCiphertext(cred[field])).toBe(true);
-      }
-    }
-    expect(await Promise.all(after.map((c) => secret(c, false)))).toEqual([
+    expect(await Promise.all(after.filter(isKey).map((c) => secret(c, false)))).toEqual([
       'sk-ant-api03-fixture-key',
-      'sk-ant-oat01-fixture-token',
       'azure-fixture-key',
       '',
     ]);
-    const oauth = after[1] as Extract<Credential, { authMethod: 'oauth' }>;
-    expect(await openCredentialSecret(oauth, 'encryptedRefreshToken', oauth.encryptedRefreshToken!, PASSWORD, false))
-      .toBe('fixture-refresh-token');
-
     // Trusted sites: kept as they were, now verifiable with the new key.
     const read = await readTrustState(storage.data, result!.macKey);
     expect(read).toEqual({ sites: fixture.storage.trustedSites, revoked: [], intact: true, epoch: 1 });
@@ -184,12 +173,12 @@ describe('wallet upgrade from 1.1.1', () => {
     expect(isLegacyPasswordHash(storage.data.passwordHash as string)).toBe(true);
     expect(storage.data.trustMac).toBeUndefined();
     // Credentials already rebound still decrypt in the meantime.
-    expect(await Promise.all(creds(storage).map((c) => secret(c, true)))).toHaveLength(4);
+    expect(await Promise.all(creds(storage).filter(isKey).map((c) => secret(c, true)))).toHaveLength(3);
 
     const result = await upgradeWallet(storage, PASSWORD);
     expect(result!.rebound).toBe(0);
     expect(isLegacyPasswordHash(storage.data.passwordHash as string)).toBe(false);
-    expect(await Promise.all(creds(storage).map((c) => secret(c, false)))).toContain('azure-fixture-key');
+    expect(await Promise.all(creds(storage).filter(isKey).map((c) => secret(c, false)))).toContain('azure-fixture-key');
     expect((await readTrustState(storage.data, result!.macKey)).sites).toHaveLength(2);
   }, 60_000);
 

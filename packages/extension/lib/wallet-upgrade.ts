@@ -44,11 +44,7 @@ import {
  * of storage from before the upgrade, and replaying such a copy is beyond
  * what local storage alone can rule out.
  */
-export const CREDENTIAL_SECRET_FIELDS: readonly CredentialSecretField[] = [
-  'encryptedKey',
-  'encryptedAccessToken',
-  'encryptedRefreshToken',
-];
+const CREDENTIAL_SECRET_FIELDS: readonly CredentialSecretField[] = ['encryptedKey'];
 
 /**
  * Providers that may run without a key: user-run local servers. Their empty

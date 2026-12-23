@@ -204,8 +204,6 @@ describe('background: records without a key', () => {
     await h.unlock();
     expect(await h.internal('addCredential', { providerId: 'openai', label: 'o', value: '  ', authMethod: 'api_key' }))
       .toEqual({ error: 'Enter an API key' });
-    expect(await h.internal('addCredential', { providerId: 'anthropic', label: 'o', value: '', authMethod: 'oauth' }))
-      .toEqual({ error: 'Enter a token' });
     expect(await h.internal('addCredential', {
       providerId: 'ollama', label: 'local', value: '', authMethod: 'api_key', baseUrl: 'https://ollama.example',
     })).toEqual({ success: true });
@@ -246,6 +244,7 @@ describe('background: connect requests from pages', () => {
     h.connect(APP, { providers: [{ id: 'openai' }, { id: 'openai', required: true, extra: 1 }] });
     await h.until(async () => (await h.internal('getPendingApprovals')).approvals.length === 1);
     expect((await h.internal('getPendingApprovals')).approvals[0].providers).toEqual([{ id: 'openai', required: true }]);
+    await h.until(() => h.broadcasts.some((m) => m.action === 'newPendingApproval'), 5_000, 'the wallet asking the user');
   });
 
   it('never signs a non-string provider into the trust state', async () => {

@@ -36,12 +36,12 @@ import {
   validateProxyUrl,
   isAllowedProxyRequest,
   resolveProviderBaseUrl,
-  injectClaudeCodeSystemPrompt,
-  rewriteToolNamesForClaudeCode,
   isTextContentType,
   resolveRoute,
   resolveBackupRoute,
   buildNoCredentialMessage,
+  isRetired,
+  isRouteRetired,
   modelListRequest,
   parseModelsList,
   chatModels,
@@ -56,6 +56,7 @@ import {
 } from '../lib/auto-lock';
 import { exportVaultFile, importVaultFile } from '../lib/vault-file';
 import { KEYLESS_PROVIDERS, openCredentialSecret, upgradeWallet } from '../lib/wallet-upgrade';
+import { SETUP_TOKEN_REFUSED, deleteSetupTokens, isSetupToken } from '../lib/setup-tokens';
 import { isProviderIdList, parseProviderRequirements } from '../lib/connect-request';
 import { isExtensionPageUrl, isInsecureOrigin } from '../lib/origin';
 import { MAX_BINARY_CHUNK_BYTES, bytesToBase64 } from '../lib/binary-body';
@@ -941,14 +942,7 @@ export default defineBackground(() => {
       // Look up and refresh the credential before entering the try/catch below.
       const credential = await resolveCredential(session, msg.providerId);
       if (!sessionProvider || !credential) {
-        const allCreds = await getStoredCredentials();
-        const group = await getGroupForOrigin(session.appOrigin);
-        const message = buildNoCredentialMessage(
-          msg.providerId,
-          Array.from(new Set(allCreds.map((c) => c.providerId))).sort(),
-          group,
-        );
-        await refuse(403, 'PROVIDER_UNAVAILABLE', message);
+        await refuse(403, 'PROVIDER_UNAVAILABLE', await noKeyMessage(session, msg.providerId));
         return;
       }
       // The request as logged and charged, and who answered it: both follow
@@ -996,39 +990,6 @@ export default defineBackground(() => {
           return;
         }
         reservation = checked;
-
-        // OAuth tokens for Anthropic route through the bridge (Node.js) to bypass TLS fingerprint detection.
-        // Setup tokens require the Claude Code system prompt + Claude-Code-shaped tool names.
-        // When the tool name rewriter fires, also relocate the system prompt (third-party framework).
-        // After translation, the body is already in Anthropic shape — the
-        // Claude Code injection still applies because the bridge expects an
-        // Anthropic-shaped request.
-        if (credential.authMethod === 'oauth' && upstream.providerId === 'anthropic') {
-          const { translation } = upstream;
-          const { body: rewrittenBody, toolNameMap } = rewriteToolNamesForClaudeCode(upstream.body);
-          const isThirdParty = Object.keys(toolNameMap).length > 0;
-          const body = injectClaudeCodeSystemPrompt(rewrittenBody, {
-            relocateExisting: isThirdParty,
-          });
-          const sseRewriter = translation
-            ? buildResponseStreamRewriter(translation, msg.requestId, msg.body, msg.url)
-            : undefined;
-          // Cancelled already: nothing sent, nothing charged.
-          if (upstreamAbort.signal.aborted) return;
-          await proxyViaBridge(
-            port,
-            { ...msg, body, url: upstream.url, providerId: upstream.providerId },
-            upstream.headers,
-            session,
-            msg,
-            upstreamAbort.signal,
-            toolNameMap,
-            translation
-              ? { translation, sseRewriter, originalBody: msg.body }
-              : undefined,
-          );
-          return;
-        }
 
         // Cancelled while the key was being decrypted (or earlier): nothing
         // went upstream, so nothing is charged; finally only releases the hold.
@@ -1598,10 +1559,8 @@ export default defineBackground(() => {
       if (route.translation) sp.translation = route.translation;
       else if (route.swap) sp.swap = route.swap;
       else if (route.modelOverride) sp.modelOverride = route.modelOverride;
-      // Between API keys only: a setup token's calls go through the bridge,
-      // and a subscription is no stand-in for a key.
       const backup = resolveBackupRoute(providerId, group, credentials);
-      if (backup && route.credential.authMethod === 'api_key' && backup.credential.authMethod === 'api_key') {
+      if (backup) {
         const { credential, translation, swap, modelOverride } = backup;
         sp.backup = {
           credentialId: credential.id,
@@ -1702,6 +1661,7 @@ export default defineBackground(() => {
           persistSession();
           resetIdleTimer();
           ensureWalletUpgraded().catch(() => {});
+          deleteStoredSetupTokens();
           // Count what finished while the wallet was locked.
           if (Object.keys(pendingUsage).length > 0 || Object.keys(pendingSpend).length > 0) commitPendingUsage().catch(() => {});
           // Other open wallet views leave their unlock screen.
@@ -1762,9 +1722,10 @@ export default defineBackground(() => {
 
       case 'addCredential': {
         if (!masterPassword) return { error: 'Wallet is locked' };
-        const { providerId: cpId, label: cLabel, value: cValue, authMethod: cAuth, baseUrl: cBaseUrl } = message.payload as {
-          providerId: string; label: string; value: string; authMethod: 'api_key' | 'oauth'; baseUrl?: string;
+        const { providerId: cpId, label: cLabel, value: cValue, baseUrl: cBaseUrl } = message.payload as {
+          providerId: string; label: string; value: string; baseUrl?: string;
         };
+        if (isSetupToken(cValue)) return { error: SETUP_TOKEN_REFUSED };
         // A baseUrl only applies to providers without a fixed host, and has to
         // be safe to send the key to (see resolveProviderBaseUrl).
         let storedBaseUrl: string | undefined;
@@ -1775,23 +1736,21 @@ export default defineBackground(() => {
         }
         const cleanValue = cValue.replace(/\s+/g, '');
         // Only a local server may run without a key.
-        if (!cleanValue && !(cAuth === 'api_key' && KEYLESS_PROVIDERS.has(cpId))) {
-          return { error: cAuth === 'api_key' ? 'Enter an API key' : 'Enter a token' };
-        }
+        if (!cleanValue && !KEYLESS_PROVIDERS.has(cpId)) return { error: 'Enter an API key' };
+        const newId = crypto.randomUUID();
         const newCred: Record<string, unknown> = {
-          id: crypto.randomUUID(),
+          id: newId,
           providerId: cpId,
           label: cLabel,
-          authMethod: cAuth,
+          authMethod: 'api_key',
           createdAt: Date.now(),
         };
         if (storedBaseUrl) newCred.baseUrl = storedBaseUrl;
-        const secretField = cAuth === 'api_key' ? 'encryptedKey' : 'encryptedAccessToken';
         // A key is bound to this record (id, provider, base URL), so it can't
         // be moved into another one. A local server's empty key is encrypted
         // and bound too: a record with no secret at all takes no password to
         // plant (see openCredentialSecret).
-        newCred[secretField] = await encrypt(cleanValue, masterPassword, credentialAad({ id: newCred.id as string, providerId: cpId, baseUrl: storedBaseUrl }, secretField));
+        newCred.encryptedKey = await encrypt(cleanValue, masterPassword, credentialAad({ id: newId, providerId: cpId, baseUrl: storedBaseUrl }, 'encryptedKey'));
         // Credential writes are serialized with the wallet upgrade's.
         await serializedStorage(async () => {
           const data = await browser.storage.local.get('credentials');
@@ -1799,6 +1758,8 @@ export default defineBackground(() => {
           creds.push(newCred);
           await browser.storage.local.set({ credentials: creds });
         });
+        // The key is stored either way; an entry left behind can be removed by hand.
+        if (cpId === 'anthropic') await replaceRetired(newId).catch(() => {});
 
         refreshSessionProviders();
         return { success: true };
@@ -2044,7 +2005,7 @@ export default defineBackground(() => {
           });
           refreshSessionProviders();
         }
-        return { success: true, count: result.added.length, skipped: result.skipped, rejected: result.rejected };
+        return { success: true, count: result.added.length, skipped: result.skipped, rejected: result.rejected, setupTokens: result.setupTokens };
       }
 
       case 'getAllowances': {
@@ -2166,7 +2127,7 @@ export default defineBackground(() => {
     if (!request || !placeholder || !masterPassword) return null;
     const credential = (await getStoredCredentials())
       .find((c) => c.providerId === providerId && (!credentialId || c.id === credentialId));
-    if (!credential) return null;
+    if (!credential || isRetired(credential)) return null;
     const kept = keyModels.get(credential.id);
     if (kept && Date.now() - kept.at < KEY_MODELS_KEPT_MS) return kept.models;
 
@@ -2176,7 +2137,7 @@ export default defineBackground(() => {
     try {
       const apiKey = await decryptCredentialKey(credential);
       const response = await fetch(url, {
-        headers: buildHeaders(providerId, request.headers, apiKey, credential.authMethod),
+        headers: buildHeaders(providerId, request.headers, apiKey),
         redirect: 'error', // see the extension-port proxy path
         signal: AbortSignal.timeout(KEY_MODELS_WAIT_MS),
       });
@@ -2192,31 +2153,15 @@ export default defineBackground(() => {
     }
   }
 
-  // --- Bridge for setup tokens (native messaging → Claude Code CLI) ---
+  // --- Byoky Bridge (native messaging) ---
 
   const BRIDGE_HOST = 'com.byoky.bridge';
-  let bridgeAvailable: boolean | null = null;
-
-  // The bridge host drops a message bigger than this (its
-  // MAX_INCOMING_MESSAGE_BYTES), and bridges before 1.1.2 without a word.
-  const BRIDGE_MAX_MESSAGE_BYTES = 20 * 1024 * 1024;
-
-  /** The size of a native message too big for the bridge, or 0 when it fits. */
-  function oversizedForBridge(message: Record<string, unknown>): number {
-    const json = JSON.stringify(message);
-    // UTF-8 takes 1 to 3 bytes per UTF-16 unit.
-    if (json.length * 3 <= BRIDGE_MAX_MESSAGE_BYTES) return 0;
-    const bytes = new TextEncoder().encode(json).length;
-    return bytes > BRIDGE_MAX_MESSAGE_BYTES ? bytes : 0;
-  }
-
   async function checkBridgeAvailable(): Promise<boolean> {
     try {
       const port = browser.runtime.connectNative(BRIDGE_HOST);
       return new Promise((resolve) => {
         const timeout = setTimeout(() => {
           port.disconnect();
-          bridgeAvailable = false;
           resolve(false);
         }, 2000);
 
@@ -2224,296 +2169,18 @@ export default defineBackground(() => {
           const msg = raw as { type: string };
           clearTimeout(timeout);
           port.disconnect();
-          bridgeAvailable = msg.type === 'pong';
-          resolve(bridgeAvailable);
+          resolve(msg.type === 'pong');
         });
 
         port.onDisconnect.addListener(() => {
           clearTimeout(timeout);
-          bridgeAvailable = false;
           resolve(false);
         });
 
         port.postMessage({ type: 'ping' });
       });
     } catch {
-      bridgeAvailable = false;
       return false;
-    }
-  }
-
-  /**
-   * Optional cross-family translation context for proxyViaBridge. When set,
-   * the bridge has been called with an already-translated body, but the
-   * response chunks still need to be rewritten back to the source dialect on
-   * their way to the SDK.
-   */
-  interface BridgeTranslation {
-    translation: SessionTranslation;
-    sseRewriter?: { process(s: string): string; flush(): string };
-    /** The SDK's original (pre-translation) body, used by parseModel for logging. */
-    originalBody?: string;
-  }
-
-  /**
-   * `signal` aborts when the app cancels (its port closed). Until the
-   * request has gone to the bridge, a cancel just stops it; after that the
-   * bridge is shut down, which ends its upstream call, and the request is
-   * charged as cancelled.
-   */
-  async function proxyViaBridge(
-    responsePort: Runtime.Port,
-    msg: ProxyRequest,
-    headers: Record<string, string>,
-    session: Session,
-    appRequest: ProxyRequest,
-    signal: AbortSignal,
-    toolNameMap: Record<string, string> = {},
-    translationCtx?: BridgeTranslation,
-  ): Promise<void> {
-    // The app's port may close at any time (cancel, tab closed); posting to
-    // it after that throws.
-    let appConnected = true;
-    const send = (message: unknown) => {
-      if (!appConnected) return;
-      try { responsePort.postMessage(message); } catch { appConnected = false; }
-    };
-
-    const request = {
-      type: 'proxy',
-      requestId: msg.requestId,
-      url: msg.url,
-      method: msg.method,
-      headers,
-      body: msg.body,
-      toolNameMap,
-    };
-    // Too big for the bridge: it would drop the request, and the app would
-    // wait for an answer that never comes. Nothing went out, so nothing is
-    // charged.
-    const oversized = oversizedForBridge(request);
-    if (oversized) {
-      send({
-        type: 'BYOKY_PROXY_RESPONSE_ERROR',
-        requestId: msg.requestId,
-        status: 413,
-        error: {
-          code: 'BRIDGE_ERROR',
-          message: `This request is ${Math.round(oversized / (1024 * 1024))} MB. Claude setup tokens go through Byoky Bridge, which takes requests up to 20 MB. Use an Anthropic API key for larger files.`,
-        },
-      });
-      return;
-    }
-
-    // The probe starts a native host and waits up to 2 s for it.
-    const available = await checkBridgeAvailable();
-    if (signal.aborted) return;
-    if (!available) {
-      send({
-        type: 'BYOKY_PROXY_RESPONSE_ERROR',
-        requestId: msg.requestId,
-        status: 503,
-        error: {
-          code: 'BRIDGE_UNAVAILABLE',
-          // The bridge is a desktop Node program; Safari can't reach it.
-          message: import.meta.env.SAFARI
-            ? 'Claude setup tokens need the Byoky Bridge, which works with Chrome and Firefox on a computer. Use an Anthropic API key in Safari.'
-            : 'Byoky Bridge not installed. Run: npm install -g @byoky/bridge && byoky-bridge install',
-        },
-      });
-      return;
-    }
-
-    let nativePort: Runtime.Port;
-    try {
-      nativePort = browser.runtime.connectNative(BRIDGE_HOST);
-    } catch {
-      send({
-        type: 'BYOKY_PROXY_RESPONSE_ERROR',
-        requestId: msg.requestId,
-        status: 502,
-        error: { code: 'BRIDGE_ERROR', message: 'Could not start the bridge' },
-      });
-      return;
-    }
-
-    const call: PricedCall = { providerId: msg.providerId, model: requestedModel(msg), authMethod: 'oauth' };
-    let bridgeResponded = false;
-    let status = 0;
-    let contentType = '';
-    let appCancelled = false;
-    let logEntry: Promise<string> | undefined;
-    let complete = false;
-    const chunks: string[] = [];
-    let isStreamingResponse = false;
-
-    // Counts the reply, once, however often it is asked to. The log entry is
-    // written when the response headers arrive; waiting for it here (not in
-    // the message handler) means a fast reply can't finish before the entry
-    // exists. Usage is parsed in the upstream format (msg.providerId is the
-    // destination) and charged to the provider the app asked for.
-    let usageRecorded: Promise<void> | undefined;
-    const recordUsage = (entry: Promise<string>) =>
-      (usageRecorded ??= entry.then((logEntryId) =>
-        recordProxyUsage(session.appOrigin, appRequest, call, logEntryId, status, contentType, chunks.join(''), complete)));
-
-    // Resolves once the request is over, however it ended, so the caller's
-    // allowance reservation lasts as long as the request does.
-    await new Promise<void>((resolve) => {
-      let finished = false;
-      // Closing the native port ends the bridge process and its upstream fetch.
-      const onAbort = () => {
-        appConnected = false;
-        if (!finished) appCancelled = true;
-        finish();
-      };
-      const finish = () => {
-        if (finished) return;
-        finished = true;
-        signal.removeEventListener('abort', onAbort);
-        try { nativePort.disconnect(); } catch { /* already gone */ }
-        resolve();
-      };
-
-      nativePort.onMessage.addListener((raw: unknown) => {
-        const response = raw as { type: string; requestId: string; status?: number; headers?: Record<string, string>; chunk?: string; chunkEncoding?: string; error?: string };
-        if (response.requestId !== msg.requestId) return;
-
-        if (response.type === 'proxy_response_meta') {
-          bridgeResponded = true;
-          status = response.status ?? 0;
-          // The bridge strips the account headers too; an older one doesn't.
-          const respHeaders = filterResponseHeaders(response.headers ?? {});
-          contentType = respHeaders['content-type'] ?? '';
-          // Only a success streams; an error is translated whole at the end.
-          isStreamingResponse = status >= 200 && status < 300 && (respHeaders['content-type'] ?? '').includes('text/event-stream');
-          send({
-            type: 'BYOKY_PROXY_RESPONSE_META',
-            requestId: msg.requestId,
-            status: response.status,
-            statusText: response.status === 200 ? 'OK' : 'Error',
-            headers: respHeaders,
-          });
-          logEntry = logRequest(session, appRequest, status);
-        } else if (response.type === 'proxy_response_chunk') {
-          // The bridge sends a binary body as base64 (F025): passed on as
-          // such, and not counted as text.
-          const binary = response.chunkEncoding === 'base64';
-          if (binary && !translationCtx) {
-            send({ type: 'BYOKY_PROXY_RESPONSE_CHUNK', requestId: msg.requestId, chunk: response.chunk, chunkEncoding: 'base64' });
-            return;
-          }
-          chunks.push(response.chunk ?? '');
-          // Translation: route chunks through the SSE rewriter when
-          // streaming, otherwise buffer for one-shot translation at done.
-          if (translationCtx && isStreamingResponse && translationCtx.sseRewriter) {
-            const rewritten = translationCtx.sseRewriter.process(response.chunk ?? '');
-            if (rewritten) {
-              send({
-                type: 'BYOKY_PROXY_RESPONSE_CHUNK',
-                requestId: msg.requestId,
-                chunk: rewritten,
-              });
-            }
-          } else if (!translationCtx) {
-            send({
-              type: 'BYOKY_PROXY_RESPONSE_CHUNK',
-              requestId: msg.requestId,
-              chunk: response.chunk,
-            });
-          }
-          // Non-streaming + translation: hold chunks until done.
-        } else if (response.type === 'proxy_response_done') {
-          complete = true;
-          // Flush any trailing translated bytes / emit one-shot translation.
-          if (translationCtx) {
-            if (isStreamingResponse && translationCtx.sseRewriter) {
-              const tail = translationCtx.sseRewriter.flush();
-              if (tail) {
-                send({
-                  type: 'BYOKY_PROXY_RESPONSE_CHUNK',
-                  requestId: msg.requestId,
-                  chunk: tail,
-                });
-              }
-            } else {
-              try {
-                const translated = status >= 200 && status < 300
-                  ? applyResponseTranslation(translationCtx.translation, translationCtx.originalBody, msg.requestId, chunks.join(''), appRequest.url)
-                  : translateErrorBody(translationCtx.translation, translationCtx.originalBody, msg.requestId, chunks.join(''), appRequest.url, status);
-                send({
-                  type: 'BYOKY_PROXY_RESPONSE_CHUNK',
-                  requestId: msg.requestId,
-                  chunk: translated,
-                });
-              } catch (err) {
-                send({
-                  type: 'BYOKY_PROXY_RESPONSE_ERROR',
-                  requestId: msg.requestId,
-                  status: 502,
-                  error: { code: 'TRANSLATION_FAILED', message: err instanceof Error ? err.message : 'Response translation failed' },
-                });
-                finish();
-                return;
-              }
-            }
-          }
-          // Counted before the app hears the reply is complete, as on the
-          // page path.
-          void settledWithin(logEntry ? recordUsage(logEntry) : Promise.resolve(), USAGE_WRITE_WAIT_MS).then(() => {
-            send({
-              type: 'BYOKY_PROXY_RESPONSE_DONE',
-              requestId: msg.requestId,
-            });
-            finish();
-          });
-        } else if (response.type === 'proxy_error') {
-          bridgeResponded = true;
-          send({
-            type: 'BYOKY_PROXY_RESPONSE_ERROR',
-            requestId: msg.requestId,
-            status: 502,
-            error: {
-              code: 'BRIDGE_ERROR',
-              message: 'Bridge request failed',
-            },
-          });
-          finish();
-        }
-      });
-
-      // The host died. Before the response ended, the app must hear of it:
-      // after the headers its body would otherwise never end. After it, the
-      // reply is only being counted, and ends as usual.
-      nativePort.onDisconnect.addListener(() => {
-        if (complete) return;
-        if (!finished) {
-          send({
-            type: 'BYOKY_PROXY_RESPONSE_ERROR',
-            requestId: msg.requestId,
-            status: 502,
-            error: {
-              code: 'BRIDGE_ERROR',
-              message: bridgeResponded ? 'Bridge disconnected mid-response' : 'Bridge disconnected unexpectedly',
-            },
-          });
-        }
-        finish();
-      });
-
-      // Cancelled while connecting: nothing has gone to the bridge yet.
-      if (signal.aborted) {
-        finish();
-        return;
-      }
-      signal.addEventListener('abort', onAbort, { once: true });
-      nativePort.postMessage(request);
-    });
-
-    if (logEntry) {
-      await recordUsage(logEntry).catch(() => {});
-    } else if (appCancelled) {
-      await chargeCancelledRequest(session, appRequest, call).catch(() => {});
     }
   }
 
@@ -2530,11 +2197,6 @@ export default defineBackground(() => {
     readonly port: number;
     readonly open: boolean;
     reply(msg: Record<string, unknown>): void;
-    /**
-     * Calls `onEnd` once: with the host's proxy_direct_done report for
-     * `requestId`, or with none when the connection ends first.
-     */
-    awaitDirectDone(requestId: string, onEnd: (report?: Record<string, unknown>) => void): void;
   }
 
   /**
@@ -2559,10 +2221,9 @@ export default defineBackground(() => {
   /**
    * Serves the bridge's HTTP proxy requests on one native connection.
    * Returns settle(), which ends every request still running on it: the
-   * upstream calls are aborted (and charged for what they used), and the
-   * direct fetches the host made are logged as failed and their holds
-   * released. Called when the connection ends, whether the host went away
-   * or a new start replaced it.
+   * upstream calls are aborted (and charged for what they used). Called when
+   * the connection ends, whether the host went away or a new start replaced
+   * it.
    */
   function serveBridgeConnection(nativePort: Runtime.Port, port: number): () => void {
     // A body too big for one native message (1 MiB) arrives first in
@@ -2570,15 +2231,7 @@ export default defineBackground(() => {
     // means the client hung up: abort that request's upstream fetch.
     const pendingBodies = new Map<string, string[]>();
     const inFlight = new Map<string, AbortController>();
-    const directDone = new Map<string, (report?: Record<string, unknown>) => void>();
     let open = true;
-
-    const endDirect = (requestId: string, report?: Record<string, unknown>) => {
-      const onEnd = directDone.get(requestId);
-      if (!onEnd) return;
-      directDone.delete(requestId);
-      onEnd(report);
-    };
 
     const conn: BridgeConnection = {
       port,
@@ -2587,13 +2240,6 @@ export default defineBackground(() => {
         if (!open) return;
         // Posting to a port that has gone throws; settle() follows.
         try { nativePort.postMessage(msg); } catch { /* gone */ }
-      },
-      awaitDirectDone(requestId, onEnd) {
-        if (!open) {
-          onEnd();
-          return;
-        }
-        directDone.set(requestId, onEnd);
       },
     };
 
@@ -2606,8 +2252,6 @@ export default defineBackground(() => {
         pendingBodies.set(msg.requestId, parts);
       } else if (msg.type === 'proxy_http_cancel') {
         if (typeof msg.requestId === 'string') inFlight.get(msg.requestId)?.abort();
-      } else if (msg.type === 'proxy_direct_done') {
-        if (typeof msg.requestId === 'string') endDirect(msg.requestId, msg);
       } else if (msg.type === 'proxy_http') {
         if (typeof msg.requestId !== 'string' || !open) return;
         const requestId = msg.requestId;
@@ -2631,7 +2275,6 @@ export default defineBackground(() => {
       for (const controller of inFlight.values()) controller.abort();
       inFlight.clear();
       pendingBodies.clear();
-      for (const requestId of [...directDone.keys()]) endDirect(requestId);
     };
   }
 
@@ -2650,7 +2293,9 @@ export default defineBackground(() => {
       .filter((p) => p.available)
       .map((p) => p.providerId);
 
-    if (providerIds.length === 0) return { success: false, error: 'No providers available' };
+    if (providerIds.length === 0) {
+      return { success: false, error: session.requestedProviders.length > 0 ? await noKeyMessage(session, ...session.requestedProviders) : 'No providers available' };
+    }
 
     try {
       // One connection per port, and one per app: this replaces the
@@ -2830,13 +2475,16 @@ export default defineBackground(() => {
 
     // Validate providerId is one the session actually granted access to
     if (!session.providers.some((p) => p.providerId === providerId && p.available)) {
-      await logRefused(403, 'PROVIDER_UNAVAILABLE', 'Provider not available in this session');
+      const message = session.requestedProviders.includes(providerId)
+        ? await noKeyMessage(session, providerId)
+        : 'Provider not available in this session';
+      await logRefused(403, 'PROVIDER_UNAVAILABLE', message);
       conn.reply({
         type: 'proxy_http_error',
         requestId,
         status: 403,
         code: 'PROVIDER_UNAVAILABLE',
-        error: 'Provider not available in this session',
+        error: message,
       });
       return;
     }
@@ -2864,13 +2512,7 @@ export default defineBackground(() => {
 
     const credential = await resolveCredential(session, providerId);
     if (!sessionProvider || !credential) {
-      const allCreds = await getStoredCredentials();
-      const group = await getGroupForOrigin(session.appOrigin);
-      const message = buildNoCredentialMessage(
-        providerId,
-        Array.from(new Set(allCreds.map((c) => c.providerId))).sort(),
-        group,
-      );
+      const message = await noKeyMessage(session, providerId);
       await logRefused(403, 'PROVIDER_UNAVAILABLE', message);
       conn.reply({
         type: 'proxy_http_error',
@@ -2898,124 +2540,6 @@ export default defineBackground(() => {
       // leave an encoded body uncounted and unparsed).
       const loggedAs = (called: Upstream) => ({ providerId, url: called.appUrl, method, body, bodyEncoding }) as ProxyRequest;
       let appRequest = loggedAs(upstream);
-
-      // OAuth tokens for Anthropic must route through the native bridge (Node.js)
-      // to bypass TLS fingerprint detection on api.anthropic.com.
-      // Bridge does the fetch directly and streams response to proxy-server (no double hop).
-      if (credential.authMethod === 'oauth' && upstream.providerId === 'anthropic') {
-        if (!conn.open) return;
-
-        // Translation + OAuth direct-fetch is unsupported in the bridge HTTP
-        // path: the bridge streams the response back to its own HTTP server
-        // without round-tripping through the extension, so we have no place
-        // to insert the SSE rewriter that would translate chunks back to the
-        // source dialect.
-        if (upstream.translation) {
-          conn.reply({
-            type: 'proxy_http_error',
-            requestId,
-            status: 400,
-            code: 'TRANSLATION_NOT_SUPPORTED',
-            error: 'Cross-family translation is not supported on the bridge OAuth path. Bind this app to an Anthropic credential or remove the OAuth requirement.',
-          });
-          return;
-        }
-        // The setup-token request is rewritten as JSON (tool names, system prompt).
-        if (bodyEncoding) {
-          conn.reply({
-            type: 'proxy_http_error',
-            requestId,
-            status: 400,
-            error: 'A Claude setup token can only be used with a JSON request body',
-          });
-          return;
-        }
-
-        // Rewrite non-Claude-Code tool names (e.g. OpenClaw's `read`/`exec`) to
-        // PascalCase aliases so Anthropic's third-party detector accepts the
-        // request as Claude Code. When the rewriter fires, the request is from
-        // a third-party framework — also relocate its system prompt out of the
-        // system field (Anthropic also classifies on system content). The bridge
-        // reverses the tool name mapping on the streaming response.
-        const { body: rewrittenBody, toolNameMap } = rewriteToolNamesForClaudeCode(upstream.body);
-        const isThirdParty = Object.keys(toolNameMap).length > 0;
-        const finalBody = injectClaudeCodeSystemPrompt(rewrittenBody, {
-          relocateExisting: isThirdParty,
-        });
-
-        const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest, upstream.call);
-        if (!reservation.allowed) {
-          const refusal = allowanceRefusal(requestId, reservation.reason);
-          await logRefused(refusal.status as number, refusal.code as string, reservation.reason);
-          conn.reply(refusal);
-          return;
-        }
-        // The client already hung up, or the connection is gone: don't start
-        // a call nobody will read. (Once it runs, the bridge aborts it on
-        // hang-up by itself.)
-        if (signal.aborted || !conn.open) {
-          reservation.release();
-          return;
-        }
-        if (msg.reportsDirectFetch === true) {
-          // Only the bridge sees this response. It reports the status and
-          // usage once the response ends, also when it was cut off; log and
-          // charge it then, the same way recordProxyUsage does for responses
-          // the extension reads itself.
-          const finish = async (status: number, report?: Record<string, unknown>) => {
-            try {
-              await chargeDirectFetch(status, report);
-            } finally {
-              reservation.release();
-            }
-          };
-          const chargeDirectFetch = async (status: number, report?: Record<string, unknown>) => {
-            const tokens = (v: unknown) =>
-              typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : undefined;
-            const usage = report?.usage as Record<string, unknown> | undefined;
-            let inputTokens = tokens(usage?.inputTokens);
-            let outputTokens = tokens(usage?.outputTokens);
-            const responseChars = tokens(report?.responseChars) ?? 0;
-            // A successful call without readable usage, or one cut off before
-            // its final usage event, is charged an estimate (bytes / 4 each way).
-            // The bridge only takes this path for Anthropic setup tokens, whose
-            // replies are JSON or SSE.
-            if (status >= 200 && status < 300 && shouldEstimateUsage('anthropic', url, 'application/json') &&
-                (inputTokens == null || outputTokens == null || report?.complete !== true)) {
-              if (!inputTokens) inputTokens = Math.ceil((body?.length ?? 0) / 4);
-              if (!outputTokens) outputTokens = Math.ceil(responseChars / 4);
-            }
-            const logId = await logRequest(session, appRequest, status);
-            await updateLogEntry(logId, { inputTokens, outputTokens, model: requestedModel(appRequest), covered: 'subscription' });
-            browser.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: 'usageUpdated' }).catch(() => {});
-            await addUsage(session.appOrigin, providerId, (inputTokens ?? 0) + (outputTokens ?? 0));
-          };
-          // Without a report the connection ended first (the host died, or a
-          // new start replaced it): the client got an error, log one.
-          conn.awaitDirectDone(requestId, (report) => {
-            void finish(typeof report?.status === 'number' ? report.status : 502, report).catch(() => {});
-          });
-        } else {
-          // Older bridges don't report back; log what is known now.
-          reservation.release();
-          const model = requestedModel(appRequest);
-          logRequest(session, appRequest, 200).then((logId) => {
-            if (model) updateLogEntry(logId, { model });
-          });
-        }
-
-        conn.reply({
-          type: 'proxy_direct_fetch',
-          requestId,
-          url: upstream.url,
-          method,
-          headers: upstream.headers,
-          body: finalBody,
-          toolNameMap,
-          providerId: upstream.providerId,
-        });
-        return;
-      }
 
       // Check the allowance and hold what this request may use in one step,
       // as on the page path.
@@ -3316,7 +2840,16 @@ export default defineBackground(() => {
     if (!sp) return undefined;
 
     const credentials = await getStoredCredentials();
-    return credentials.find((c) => c.id === sp.credentialId);
+    return credentials.find((c) => c.id === sp.credentialId && !isRetired(c));
+  }
+
+  /** What an app is told when no key serves its requests to any of `providerIds`. */
+  async function noKeyMessage(session: Session, ...providerIds: string[]): Promise<string> {
+    const credentials = await getStoredCredentials();
+    const group = await getGroupForOrigin(session.appOrigin);
+    const held = credentials.filter((c) => !isRetired(c)).map((c) => c.providerId);
+    const retired = providerIds.find((id) => isRouteRetired(id, group, credentials));
+    return buildNoCredentialMessage(retired ?? providerIds[0], [...new Set(held)].sort(), group, retired !== undefined);
   }
 
   async function decryptCredentialKey(
@@ -3333,10 +2866,8 @@ export default defineBackground(() => {
       // So is a record with no secret, other than a local server's.
       const { passwordHash } = await browser.storage.local.get('passwordHash');
       const allowUnbound = typeof passwordHash === 'string' && isLegacyPasswordHash(passwordHash);
-      if (credential.authMethod === 'api_key') {
-        return await openCredentialSecret(credential, 'encryptedKey', credential.encryptedKey, password, allowUnbound);
-      }
-      return await openCredentialSecret(credential, 'encryptedAccessToken', credential.encryptedAccessToken, password, allowUnbound);
+      if (credential.authMethod !== 'api_key') throw new Error('No API key');
+      return await openCredentialSecret(credential, 'encryptedKey', credential.encryptedKey, password, allowUnbound);
     } catch {
       throw new Error('Failed to decrypt credential');
     }
@@ -3484,6 +3015,13 @@ export default defineBackground(() => {
     storageQueue = run.catch(() => {});
     return run;
   }
+
+  // At every start, and at an unlock in case the write failed then. Until it
+  // is through, routing serves nothing from their entries anyway.
+  function deleteStoredSetupTokens() {
+    deleteSetupTokens(browser.storage.local, { exclusive: serializedStorage }).catch(() => {});
+  }
+  deleteStoredSetupTokens();
 
   // Lifetime tokens per app and provider (usageTotals), which allowances are
   // checked against. Kept apart from the request log: that holds only the
@@ -4220,6 +3758,37 @@ export default defineBackground(() => {
 
   // --- Groups (alias layer) ---
 
+  /**
+   * A new Anthropic API key takes the place of what is left of Claude setup
+   * tokens: first in the groups, then the entries go. The other way round,
+   * a failure in between would leave groups on a key that is gone.
+   */
+  async function replaceRetired(newId: string): Promise<void> {
+    const retired = new Set((await getStoredCredentials()).filter((c) => isRetired(c) && c.providerId === 'anthropic').map((c) => c.id));
+    if (retired.size === 0) return;
+    const moved = <T extends { credentialId?: string }>(pinned: T): T =>
+      (pinned.credentialId && retired.has(pinned.credentialId) ? { ...pinned, credentialId: newId } : pinned);
+    const changed = await changeRoutingState((routing) => {
+      const groups = routing.groups.map((g) => {
+        const backup = g.backup && moved(g.backup);
+        const next = moved(g);
+        return backup === g.backup ? next : { ...next, backup };
+      });
+      return groups.every((g, i) => g === routing.groups[i]) ? { result: true } : { routing: { ...routing, groups }, result: true };
+    });
+    if (!changed) return;
+    await serializedStorage(async () => {
+      const stored = await getStoredCredentials();
+      const added = stored.find((c) => c.id === newId);
+      const at = stored.findIndex((c) => retired.has(c.id));
+      if (!added || at < 0) return;
+      // In the entry's place: an app without a group gets the first key of
+      // its provider, and an older one must not get ahead of the new.
+      const credentials = stored.map((c, i) => (i === at ? added : c)).filter((c, i) => i === at || (c.id !== newId && !retired.has(c.id)));
+      await browser.storage.local.set({ credentials });
+    });
+  }
+
   /** `group` without its credential pin. */
   function withoutPin(group: Group): Group {
     const { credentialId: _pin, ...rest } = group;
@@ -4277,7 +3846,7 @@ export default defineBackground(() => {
       const cred = creds.find((c) => c.id === credentialId);
       if (!cred) return { error: 'Backup key not found' };
       if (cred.providerId !== providerId) return { error: 'Backup key does not match its provider' };
-      if (cred.authMethod !== 'api_key') return { error: 'A backup has to be an API key' };
+      if (isRetired(cred)) return { error: 'A backup has to be an API key' };
     }
     const model = parsed.model?.trim();
     return { backup: { providerId, ...(credentialId ? { credentialId } : {}), ...(model ? { model } : {}) } };
@@ -4298,7 +3867,7 @@ export default defineBackground(() => {
     if (error) return { error };
     if (input.credentialId) {
       const cred = creds.find((c) => c.id === input.credentialId);
-      if (!cred) return { error: 'Credential not found' };
+      if (!cred || isRetired(cred)) return { error: 'Credential not found' };
       if (cred.providerId !== input.providerId) return { error: 'Credential does not match provider' };
     }
     const model = input.model?.trim() || undefined;
@@ -4351,7 +3920,8 @@ export default defineBackground(() => {
           next = withoutPin(next);
         } else {
           const cred = creds.find((c) => c.id === patch.credentialId);
-          if (!cred) return fail('Credential not found');
+          // A group can stay on what is left of a setup token, not move to it.
+          if (!cred || (isRetired(cred) && cred.id !== current.credentialId)) return fail('Credential not found');
           if (cred.providerId !== next.providerId) return fail('Credential does not match provider');
           next.credentialId = patch.credentialId;
         }

@@ -313,14 +313,6 @@ describe('background: the bridge fits a local tool\'s request to the model it na
     expect(JSON.parse(upstream(h).body)).toEqual({ ...OPENCLAW_BODY, thinking: { type: 'adaptive', display: 'summarized' } });
   });
 
-  it('fits a setup-token request before the bridge sends it', async () => {
-    const { h, sessionKey, bridge } = await unpinned([{ id: 'oat', providerId: 'anthropic', key: 'sk-ant-oat01-test', authMethod: 'oauth' }]);
-    const requestId = send(bridge, sessionKey, JSON.stringify({ ...OPENCLAW_BODY, thinking: { type: 'disabled' } }));
-    await h.until(() => bridge.fromExtension.some((m) => m.requestId === requestId && m.type === 'proxy_direct_fetch'), 5_000, 'the direct fetch');
-    const direct = bridge.fromExtension.find((m) => m.requestId === requestId && m.type === 'proxy_direct_fetch')!;
-    expect(JSON.parse(direct.body as string)).not.toHaveProperty('thinking');
-  });
-
   it('sends a request that already fits byte for byte', async () => {
     const { h, sessionKey, bridge } = await unpinned([{ id: 'a1', providerId: 'anthropic', key: 'sk-ant-REAL' }]);
     const body = '{ "model": "claude-opus-5-5", "max_tokens": 64, "thinking": { "type": "adaptive" }, "messages": [] }';

@@ -1,13 +1,13 @@
 import { KEYLESS_PROVIDERS } from './wallet-upgrade';
+import { isSetupToken } from './setup-tokens';
 import {
   encrypt as coreEncrypt,
   decrypt as coreDecrypt,
   credentialAad,
   PROVIDERS,
   resolveProviderBaseUrl,
-  type AuthMethod,
+  type ApiKeyCredential,
   type Credential,
-  type CredentialSecretField,
 } from '@byoky/core';
 
 /**
@@ -20,12 +20,11 @@ import {
  *
  *   payload = { version: 2, exportedAt: number, credentials: VaultFileCredential[] }
  *
- * Credential metadata sits in the clear inside the outer envelope. Each
- * secret is additionally encrypted on its own under the export password,
- * with the same scheme:
- *   encryptedKey           api_key credentials ('' for keyless local providers)
- *   encryptedAccessToken   oauth credentials (setup token or access token)
- *   encryptedRefreshToken  oauth credentials, optional
+ * Credential metadata sits in the clear inside the outer envelope. Each key
+ * is additionally encrypted on its own under the export password, with the
+ * same scheme (`encryptedKey`; '' for keyless local providers). Files from
+ * before 1.3.0 may hold Claude setup tokens too (authMethod 'oauth'): they
+ * are left out and counted.
  *
  * `baseUrl` is only written for providers without a fixed host (Azure
  * OpenAI, Ollama, LM Studio). Files written before this module may also
@@ -40,7 +39,7 @@ import {
  *
  * An imported file is untrusted input. On import:
  *   - more than MAX_VAULT_FILE_CREDENTIALS entries, a structurally malformed
- *     entry, or a key/access token that won't decrypt rejects the whole file;
+ *     entry, or a key that won't decrypt rejects the whole file;
  *   - an entry for an unknown provider, for a custom-host provider whose
  *     baseUrl isn't https (or http to loopback, for local providers), or
  *     with an empty key for a provider other than a local server, is
@@ -62,15 +61,11 @@ export interface VaultFileCredential {
   id: string;
   providerId: string;
   label: string;
-  authMethod: AuthMethod;
+  authMethod: 'api_key';
   createdAt: number;
   /** Only for providers without a fixed host. */
   baseUrl?: string;
-  /** oauth only: access-token expiry, epoch ms. */
-  expiresAt?: number;
   encryptedKey?: string;
-  encryptedAccessToken?: string;
-  encryptedRefreshToken?: string;
 }
 
 export interface VaultFilePayload {
@@ -92,17 +87,17 @@ const defaultCrypto: VaultFileCrypto = { encrypt: coreEncrypt, decrypt: coreDecr
 
 export type VaultImportResult =
   /**
-   * `skipped` counts every entry not added; `rejected` is the subset skipped
-   * for failing validation (the rest were duplicates).
+   * `skipped` counts every entry not added: the ones `rejected` for failing
+   * validation, the Claude `setupTokens`, and duplicates.
    */
-  | { ok: true; added: Credential[]; skipped: number; rejected: number }
+  | { ok: true; added: Credential[]; skipped: number; rejected: number; setupTokens: number }
   | { ok: false; error: string };
 
 /**
  * Serialize `credentials` (secrets encrypted under `masterPassword`, bound
  * to their record) into the contents of a `.byoky` file, re-encrypting
- * every secret under `exportPassword`. Throws if an API key or access token
- * can't be decrypted.
+ * every secret under `exportPassword`. What is left of a Claude setup token
+ * is left out. Throws if an API key can't be decrypted.
  */
 export async function exportVaultFile(
   credentials: Credential[],
@@ -110,7 +105,8 @@ export async function exportVaultFile(
   exportPassword: string,
   cipher: VaultFileCrypto = defaultCrypto,
 ): Promise<string> {
-  const exported = await Promise.all(credentials.map(async (cred): Promise<VaultFileCredential> => {
+  const keys = credentials.filter((c): c is ApiKeyCredential => c.authMethod === 'api_key');
+  const exported = await Promise.all(keys.map(async (cred): Promise<VaultFileCredential> => {
     const out: VaultFileCredential = {
       id: cred.id,
       providerId: cred.providerId,
@@ -120,16 +116,8 @@ export async function exportVaultFile(
     };
     const baseUrl = customBaseUrl(cred.providerId, cred.baseUrl);
     if (baseUrl) out.baseUrl = baseUrl;
-    const from = (field: CredentialSecretField) => ({ password: masterPassword, aad: credentialAad(cred, field) });
-    const to = { password: exportPassword };
-    if (cred.authMethod === 'api_key') {
-      out.encryptedKey = await reencrypt(cred.encryptedKey, from('encryptedKey'), to, cipher);
-    } else {
-      out.encryptedAccessToken = await reencrypt(cred.encryptedAccessToken, from('encryptedAccessToken'), to, cipher);
-      if (cred.expiresAt !== undefined) out.expiresAt = cred.expiresAt;
-      const refresh = await reencryptOptional(cred.encryptedRefreshToken, from('encryptedRefreshToken'), to, cipher);
-      if (refresh) out.encryptedRefreshToken = refresh;
-    }
+    const from = { password: masterPassword, aad: credentialAad(cred, 'encryptedKey') };
+    out.encryptedKey = await reencrypt(cred.encryptedKey, from, { password: exportPassword }, cipher);
     return out;
   }));
   const payload: VaultFilePayload = {
@@ -146,10 +134,6 @@ export async function exportVaultFile(
  * file credentials get fresh ids, and ones that duplicate a credential
  * already present (same provider, same secret, same baseUrl) are skipped.
  * See the module comment for which entries are skipped or rejected.
- *
- * A refresh token that won't decrypt is dropped and the credential kept:
- * older exports left it encrypted under the exporting wallet's master
- * password.
  */
 export async function importVaultFile(
   fileContents: string,
@@ -183,11 +167,16 @@ export async function importVaultFile(
   const now = Date.now();
   const fileCreds: VaultFileCredential[] = [];
   let rejected = 0;
+  let setupTokens = 0;
   for (const raw of payload.credentials) {
     const parsed = parseFileCredential(raw, now);
     if (parsed === 'malformed') return { ok: false, error: 'Invalid vault file format' };
     if (parsed === 'rejected') {
       rejected++;
+      continue;
+    }
+    if (parsed === 'setup-token') {
+      setupTokens++;
       continue;
     }
     fileCreds.push(parsed);
@@ -197,9 +186,8 @@ export async function importVaultFile(
   // the whole import.
   const fileSecrets: string[] = [];
   for (const cred of fileCreds) {
-    const encrypted = cred.authMethod === 'api_key' ? cred.encryptedKey : cred.encryptedAccessToken;
     try {
-      fileSecrets.push(await decryptSecret(encrypted, { password: importPassword }, cipher));
+      fileSecrets.push(await decryptSecret(cred.encryptedKey, { password: importPassword }, cipher));
     } catch {
       return { ok: false, error: 'Could not decrypt a credential in the file' };
     }
@@ -207,10 +195,9 @@ export async function importVaultFile(
 
   const seen = new Set<string>();
   for (const cred of existing) {
-    const field = cred.authMethod === 'api_key' ? 'encryptedKey' : 'encryptedAccessToken';
-    const encrypted = cred.authMethod === 'api_key' ? cred.encryptedKey : cred.encryptedAccessToken;
+    if (cred.authMethod !== 'api_key') continue;
     try {
-      const secret = await decryptSecret(encrypted, { password: masterPassword, aad: credentialAad(cred, field) }, cipher);
+      const secret = await decryptSecret(cred.encryptedKey, { password: masterPassword, aad: credentialAad(cred, 'encryptedKey') }, cipher);
       seen.add(duplicateKey(cred.providerId, secret, customBaseUrl(cred.providerId, cred.baseUrl)));
     } catch {
       // An unreadable stored credential can't be matched; it doesn't block the import.
@@ -222,6 +209,11 @@ export async function importVaultFile(
   for (let i = 0; i < fileCreds.length; i++) {
     const cred = fileCreds[i];
     const secret = fileSecrets[i];
+    // Saved as an API key by mistake.
+    if (isSetupToken(secret)) {
+      setupTokens++;
+      continue;
+    }
     const key = duplicateKey(cred.providerId, secret, cred.baseUrl);
     if (seen.has(key)) {
       duplicates++;
@@ -238,42 +230,29 @@ export async function importVaultFile(
     };
     // Stored secrets are bound to the new record (see credentialAad), a
     // local server's empty key too.
-    const to = (field: CredentialSecretField) => ({ password: masterPassword, aad: credentialAad(base, field) });
-    const primary = to(cred.authMethod === 'api_key' ? 'encryptedKey' : 'encryptedAccessToken');
-    const encryptedSecret = await cipher.encrypt(secret, primary.password, primary.aad);
-    if (cred.authMethod === 'api_key') {
-      added.push({ ...base, authMethod: 'api_key', encryptedKey: encryptedSecret });
-    } else {
-      const encryptedRefreshToken = await reencryptOptional(cred.encryptedRefreshToken, { password: importPassword }, to('encryptedRefreshToken'), cipher);
-      added.push({
-        ...base,
-        authMethod: 'oauth',
-        encryptedAccessToken: encryptedSecret,
-        ...(encryptedRefreshToken ? { encryptedRefreshToken } : {}),
-        ...(cred.expiresAt !== undefined ? { expiresAt: cred.expiresAt } : {}),
-      });
-    }
+    added.push({ ...base, authMethod: 'api_key', encryptedKey: await cipher.encrypt(secret, masterPassword, credentialAad(base, 'encryptedKey')) });
   }
 
-  return { ok: true, added, skipped: duplicates + rejected, rejected };
+  return { ok: true, added, skipped: duplicates + rejected + setupTokens, rejected, setupTokens };
 }
 
 /**
  * 'malformed' means the file is corrupt and the import should stop;
- * 'rejected' means this entry is refused but the rest can still go in.
+ * 'rejected' and 'setup-token' mean this entry is refused but the rest can
+ * still go in.
  */
-function parseFileCredential(raw: unknown, now: number): VaultFileCredential | 'malformed' | 'rejected' {
+function parseFileCredential(raw: unknown, now: number): VaultFileCredential | 'malformed' | 'rejected' | 'setup-token' {
   if (!raw || typeof raw !== 'object') return 'malformed';
   const c = raw as Record<string, unknown>;
   if (typeof c.providerId !== 'string' || !c.providerId) return 'malformed';
-  if (c.authMethod !== 'api_key' && c.authMethod !== 'oauth') return 'malformed';
-  if (c.authMethod === 'oauth' && (typeof c.encryptedAccessToken !== 'string' || !c.encryptedAccessToken)) return 'malformed';
-  if (c.authMethod === 'api_key' && c.encryptedKey !== undefined && typeof c.encryptedKey !== 'string') return 'malformed';
+  if (c.authMethod === 'oauth') return 'setup-token';
+  if (c.authMethod !== 'api_key') return 'malformed';
+  if (c.encryptedKey !== undefined && typeof c.encryptedKey !== 'string') return 'malformed';
 
   const provider = PROVIDERS[c.providerId];
   if (!provider) return 'rejected';
   // Only a local server's key may be empty; any other keyless entry is useless.
-  if (c.authMethod === 'api_key' && !c.encryptedKey && !KEYLESS_PROVIDERS.has(c.providerId)) return 'rejected';
+  if (!c.encryptedKey && !KEYLESS_PROVIDERS.has(c.providerId)) return 'rejected';
   let baseUrl: string | undefined;
   if (provider.requiresCustomBaseUrl) {
     const resolved = typeof c.baseUrl === 'string' ? resolveProviderBaseUrl(c.providerId, c.baseUrl) : null;
@@ -289,13 +268,10 @@ function parseFileCredential(raw: unknown, now: number): VaultFileCredential | '
     id: typeof c.id === 'string' ? c.id : '',
     providerId: c.providerId,
     label: label || provider.name,
-    authMethod: c.authMethod,
+    authMethod: 'api_key',
     createdAt,
     baseUrl,
-    expiresAt: c.authMethod === 'oauth' && typeof c.expiresAt === 'number' && Number.isFinite(c.expiresAt) ? c.expiresAt : undefined,
     encryptedKey: typeof c.encryptedKey === 'string' ? c.encryptedKey : undefined,
-    encryptedAccessToken: typeof c.encryptedAccessToken === 'string' ? c.encryptedAccessToken : undefined,
-    encryptedRefreshToken: typeof c.encryptedRefreshToken === 'string' ? c.encryptedRefreshToken : undefined,
   };
 }
 
@@ -323,19 +299,4 @@ async function decryptSecret(encrypted: string | undefined, key: SecretKey, ciph
 async function reencrypt(encrypted: string | undefined, from: SecretKey, to: SecretKey, cipher: VaultFileCrypto): Promise<string> {
   const plain = await decryptSecret(encrypted, from, cipher);
   return plain ? cipher.encrypt(plain, to.password, to.aad) : '';
-}
-
-/**
- * For refresh tokens: one that won't decrypt is already useless (see
- * importVaultFile), so it is dropped rather than failing the export.
- */
-async function reencryptOptional(encrypted: string | undefined, from: SecretKey, to: SecretKey, cipher: VaultFileCrypto): Promise<string | undefined> {
-  if (!encrypted) return undefined;
-  let plain: string;
-  try {
-    plain = await cipher.decrypt(encrypted, from.password, from.aad);
-  } catch {
-    return undefined;
-  }
-  return cipher.encrypt(plain, to.password, to.aad);
 }

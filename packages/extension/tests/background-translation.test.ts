@@ -215,32 +215,4 @@ describe('background: a routed stream\'s upstream error', () => {
     expect(JSON.parse(replies[1].chunk as string)).toEqual({ type: 'error', error: { type: 'rate_limit_error', message: 'You exceeded your current quota.' } });
   });
 
-  // The setup-token path (through the bridge host) only reaches Anthropic,
-  // which sends JSON errors; it takes the same rule all the same.
-  it('does so for a setup-token reply relayed by the bridge', async () => {
-    const h = await startBackground({
-      local: await walletStorage([{ id: 'oat', providerId: 'anthropic', key: 'sk-ant-oat01-x', authMethod: 'oauth' }], {
-        groups: [
-          { id: 'default', name: 'Default', providerId: '', createdAt: 1 },
-          { id: 'g', name: 'g', providerId: 'anthropic', model: 'claude-haiku-4-5', createdAt: 1 },
-        ],
-        appGroups: { [APP]: 'g' },
-      }),
-    });
-    await h.unlock();
-    const { payload } = await connectApproved(h, APP, { providers: [{ id: 'openai' }] });
-    const error = JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } });
-    h.nativeHost = (msg, conn) => {
-      if (msg.type === 'ping') conn.reply({ type: 'pong' });
-      if (msg.type === 'proxy') {
-        conn.reply({ type: 'proxy_response_meta', requestId: msg.requestId, status: 529, headers: { 'content-type': 'text/event-stream' } });
-        conn.reply({ type: 'proxy_response_chunk', requestId: msg.requestId, chunk: error });
-        conn.reply({ type: 'proxy_response_done', requestId: msg.requestId });
-      }
-    };
-    const r = await h.proxy(APP, { sessionKey: payload.sessionKey, ...STREAM.openai }).result;
-    expect(r.meta.status).toBe(529);
-    expect(r.text).not.toContain('[DONE]');
-    expect(JSON.parse(r.text).error).toMatchObject({ message: 'Overloaded' });
-  });
 });

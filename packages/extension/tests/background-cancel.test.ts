@@ -138,67 +138,6 @@ describe('background: the estimate a cancelled request is charged', () => {
   });
 });
 
-// --- Setup-token requests, which go through the bridge ---
-
-const SETUP_TOKEN = [{ id: 'oat', providerId: 'anthropic', key: 'sk-ant-oat01-test', authMethod: 'oauth' as const }];
-
-/** Connections that got the request itself (not just the probe). */
-const proxied = (h: Harness) => h.nativeConnections.filter((c) => c.fromExtension.some((m) => m.type === 'proxy'));
-
-describe('background: setup-token requests through the bridge', () => {
-  // F079: once the headers had arrived, a dying native host left the app's
-  // response body open forever.
-  it('ends the app\'s response with an error when the bridge dies mid-response', async () => {
-    const h = await startBackground({ local: await walletStorage(SETUP_TOKEN) });
-    await h.unlock();
-    const { payload } = await connectApproved(h, APP, { providers: [{ id: 'anthropic', required: true }] });
-    h.nativeHost = (msg, conn) => {
-      if (msg.type === 'ping') conn.reply({ type: 'pong' });
-      if (msg.type === 'proxy') {
-        conn.reply({ type: 'proxy_response_meta', requestId: msg.requestId, status: 200, headers: { 'content-type': 'text/event-stream' } });
-        conn.reply({ type: 'proxy_response_chunk', requestId: msg.requestId, chunk: 'event: ping\ndata: {}\n\n' });
-        conn.crash();
-      }
-    };
-    const r = await h.proxy(APP, chat(payload.sessionKey)).result;
-    expect(r.meta.status).toBe(200);
-    expect(r.text).toBe('event: ping\ndata: {}\n\n');
-    expect(r.error).toMatchObject({ status: 502, error: { code: 'BRIDGE_ERROR', message: 'Bridge disconnected mid-response' } });
-    // What it used is still recorded.
-    await h.until(() => requestLog(h)[0]?.status === 200, 5_000, 'the log entry');
-  });
-
-  // F080: a cancel during the bridge probe was lost; the request still went
-  // to the bridge and ran against the user's subscription.
-  it('drops a request cancelled during the bridge probe, unbilled', async () => {
-    const h = await startBackground({ local: await walletStorage(SETUP_TOKEN) });
-    await h.unlock();
-    const { payload } = await connectApproved(h, APP, { providers: [{ id: 'anthropic', required: true }] });
-    h.nativeHost = (msg, conn) => {
-      if (msg.type === 'ping') setTimeout(() => conn.reply({ type: 'pong' }), 300);
-    };
-    const { port } = h.proxy(APP, chat(payload.sessionKey));
-    await delay(50);
-    port.close();
-    await delay(600);
-    expect(proxied(h)).toHaveLength(0);
-    expect(requestLog(h)).toHaveLength(0);
-    expect(usage(h)).toBe(0);
-  });
-
-  it('shuts the bridge down and charges a request cancelled after it was sent', async () => {
-    const h = await startBackground({ local: await walletStorage(SETUP_TOKEN) });
-    await h.unlock();
-    const { payload } = await connectApproved(h, APP, { providers: [{ id: 'anthropic', required: true }] });
-    const { port } = h.proxy(APP, chat(payload.sessionKey));
-    await h.until(() => proxied(h).length === 1, 5_000, 'the request at the bridge');
-    port.close();
-    const [conn] = proxied(h) as FakeNativeConnection[];
-    await h.until(() => conn.closedByExtension, 5_000, 'the bridge shut down');
-    await h.until(() => requestLog(h)[0]?.status === 499, 5_000, 'a 499 entry');
-  });
-});
-
 describe('background: bridge HTTP proxy sessions', () => {
   // F085: an expired session answered 'Session has expired', then 'Session
   // not found or wallet locked', both of which the bridge turned into a

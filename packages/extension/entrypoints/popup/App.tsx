@@ -11,6 +11,7 @@ import { RequestHistory } from './pages/RequestHistory';
 import { Settings } from './pages/Settings';
 import { FloatingActionMenu } from './components/FloatingActionMenu';
 import { Raven } from './components/Raven';
+import { isRetired } from '@byoky/core';
 import { Modal } from './components/Modal';
 import { describeOrigin } from './utils/origin';
 
@@ -23,6 +24,7 @@ export default function App() {
   const nodFor = Math.max(unlockedAt ?? 0, approvedAt ?? 0) || null;
   const noddedFor = useRef<number | null>(null);
   useActivityPing(isUnlocked);
+  const keyCount = credentials.filter((c) => !isRetired(c)).length;
 
   useEffect(() => {
     init();
@@ -163,7 +165,7 @@ export default function App() {
         <div className="status-strip">
           <span className="status-strip-state">
             <span className="status-dot" />
-            Unlocked · {credentials.length} {credentials.length === 1 ? 'key' : 'keys'}
+            Unlocked · {keyCount} {keyCount === 1 ? 'key' : 'keys'}
           </span>
           {/* Nods once after an unlock and after each approval: a new one
               remounts it. */}

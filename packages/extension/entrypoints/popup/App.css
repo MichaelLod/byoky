@@ -939,65 +939,6 @@ html.popup .app {
 
 /* ── Auth method toggle ── */
 
-.auth-method-toggle {
-  display: flex;
-  border: 1px solid var(--seam-strong);
-  padding: 3px;
-  gap: 3px;
-  background: var(--bg-input);
-}
-
-.auth-toggle-btn {
-  flex: 1;
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  padding: 8px 12px;
-  cursor: pointer;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  transition: background 0.15s, color 0.15s;
-}
-
-.auth-toggle-btn:hover {
-  color: var(--text);
-}
-
-.auth-toggle-btn.active {
-  color: #FFFFFF;
-  background: var(--violet);
-}
-
-.oauth-info {
-  background: var(--ink);
-  border: 1px solid var(--border);
-  padding: 12px 14px;
-  margin-bottom: 16px;
-}
-
-.oauth-info p {
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
-.oauth-info code {
-  background: var(--crypt);
-  border: 1px solid var(--border);
-  padding: 1px 6px;
-  font-size: 12px;
-}
-
-.setup-steps {
-  padding-left: 18px;
-  margin: 4px 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.8;
-}
-
 .form-hint {
   font-size: 12px;
   color: var(--text-muted);
@@ -1033,30 +974,6 @@ html.popup .app {
 .warning-note code {
   background: var(--ink);
   padding: 4px 6px;
-}
-
-.bridge-status {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  background: var(--ink);
-}
-
-.bridge-status::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  background: currentColor;
-}
-
-.bridge-status.online {
-  color: var(--signal);
 }
 
 /* ── Request history: a log block ── */
@@ -2104,9 +2021,6 @@ html.popup .app {
 .usage-stat-card:nth-child(3) { animation-delay: 0.13s; }
 
 /* Bridge status fade in */
-.bridge-status {
-  animation: fade-in 0.2s ease-out both;
-}
 
 /* ── Credential card (expandable, renameable) ── */
 

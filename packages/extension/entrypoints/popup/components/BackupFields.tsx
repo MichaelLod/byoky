@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { PROVIDERS, autoRouteModelFor, isLocalServerProvider, modelsForProvider, type CredentialMeta, type Group, type GroupBackup } from '@byoky/core';
+import { PROVIDERS, autoRouteModelFor, isLocalServerProvider, isRetired, modelsForProvider, type CredentialMeta, type Group, type GroupBackup } from '@byoky/core';
 
 /** What the group editor holds of a backup. */
 export interface BackupDraft {
@@ -15,7 +15,7 @@ const nameOf = (providerId: string) => PROVIDERS[providerId]?.name ?? providerId
 export function backupDraft(group: Group | undefined, credentials: CredentialMeta[]): BackupDraft {
   const backup = group?.backup;
   if (!backup) return { credentialId: '', model: '', leavesDevice: false };
-  const credentialId = backup.credentialId ?? credentials.find((c) => c.providerId === backup.providerId && c.authMethod === 'api_key')?.id ?? '';
+  const credentialId = backup.credentialId ?? credentials.find((c) => c.providerId === backup.providerId && !isRetired(c))?.id ?? '';
   // Read when it was saved, if it applied to the group then.
   return { credentialId, model: backup.model ?? '', leavesDevice: leavesDevice(group.providerId, backup.providerId) };
 }
@@ -50,12 +50,11 @@ export function BackupFields({ providerId, credentialId, model, credentials, dra
   const uid = useId();
   const own = credentials.filter((c) => c.providerId === providerId);
   const ownKey = own.find((c) => c.id === credentialId) ?? own[0];
-  if (ownKey?.authMethod === 'oauth') {
-    return <p className="card-subtitle" style={{ marginBottom: '12px' }}>A group on a Claude setup token can&rsquo;t have a backup. Backups work between API keys.</p>;
-  }
+  // What is left of a setup token serves nothing, and no backup steps in for it.
+  if (ownKey && isRetired(ownKey)) return null;
   // The same provider's keys first: their answers are the most alike.
   const keys = credentials
-    .filter((c) => c.authMethod === 'api_key' && c.id !== credentialId)
+    .filter((c) => !isRetired(c) && c.id !== credentialId)
     .sort((a, b) => Number(b.providerId === providerId) - Number(a.providerId === providerId));
   const key = keys.find((c) => c.id === draft.credentialId);
   const gone = !!draft.credentialId && !credentials.some((c) => c.id === draft.credentialId);

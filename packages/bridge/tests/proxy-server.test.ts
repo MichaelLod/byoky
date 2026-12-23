@@ -221,7 +221,6 @@ describe('bridge token', () => {
 describe('extension replies', () => {
   it('tells the extension it reports direct fetches', async () => {
     await send(port, '/anthropic/v1/messages', { headers: { 'x-api-key': TOKEN }, body: '{}' });
-    expect((sent[0] as ProxyRequestOut).reportsDirectFetch).toBe(true);
   });
 
   it.each(Object.keys(STALE_REPLIES))('turns a dead session (%s) into a 401 with the reconnect hint', async (kind) => {

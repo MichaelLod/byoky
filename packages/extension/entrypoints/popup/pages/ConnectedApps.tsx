@@ -17,6 +17,7 @@ import {
   modelsForProvider,
   autoRouteModelFor,
   formatDollars,
+  isRetired,
 } from '@byoky/core';
 import { describeOrigin } from '../utils/origin';
 import { useFormInUse } from '../hooks/useFormInUse';
@@ -740,7 +741,9 @@ function GroupForm({
   // ids (labels, the model list) must not repeat.
   const uid = useId();
 
-  const matchingCreds = credentials.filter((c) => c.providerId === providerId);
+  const matchingCreds = credentials.filter((c) => c.providerId === providerId && !isRetired(c));
+  // What is left of a setup token can stay as it is, not be picked.
+  const retiredCred = credentials.find((c) => c.id === credentialId && c.providerId === providerId && isRetired(c));
   // The models offered: what the provider lists for the key this group would
   // use, and until that is there, or without it, core's own list. Either way
   // the user can type any other name. The phones do the same.
@@ -820,7 +823,7 @@ function GroupForm({
           ))}
         </select>
       </div>
-      {matchingCreds.length > 0 ? (
+      {matchingCreds.length > 0 || retiredCred ? (
         <div className="form-group">
           <label htmlFor={`${uid}-cred`}>Credential (optional)</label>
           <select id={`${uid}-cred`} value={credentialId} onChange={(e) => setCredentialId(e.target.value)}>
@@ -828,6 +831,7 @@ function GroupForm({
             {matchingCreds.map((c) => (
               <option key={c.id} value={c.id}>{c.label}</option>
             ))}
+            {retiredCred && <option value={retiredCred.id}>{retiredCred.label} · No longer supported</option>}
           </select>
         </div>
       ) : (

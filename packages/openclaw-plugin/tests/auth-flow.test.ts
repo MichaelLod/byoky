@@ -325,7 +325,7 @@ describe('what the plugin says about keys', () => {
     expect(texts.filter((t) => t.includes('API keys stay in the extension')).length).toBeGreaterThan(1);
   });
 
-  it('mentions the setup token on the login page and in the login notes', async () => {
+  it('says on the login page and in the login notes that keys stay in the wallet', async () => {
     registeredHome();
     const run = authRuns().byoky(context());
     await expect.poll(() => opened.length).toBe(1);
@@ -336,7 +336,7 @@ describe('what the plugin says about keys', () => {
     for (const text of [html, notes.join('\n')]) {
       expect(text).not.toMatch(unqualified);
       expect(text).toContain('API keys stay in your');
-      expect(text).toContain('setup token');
+      expect(text).not.toMatch(/setup token/i);
     }
   });
 });

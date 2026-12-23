@@ -38,78 +38,11 @@ async function startBridge(h: Harness, sessionKey: string, origin = APP, port = 
 
 /** The bridge relays a client's request to the extension. */
 function bridgeRequest(bridge: FakeNativeConnection, sessionKey: string, requestId: string, req: Record<string, unknown>) {
-  bridge.reply({ type: 'proxy_http', requestId, sessionKey, method: 'POST', headers: {}, reportsDirectFetch: true, ...req });
+  bridge.reply({ type: 'proxy_http', requestId, sessionKey, method: 'POST', headers: {}, ...req });
 }
 
 const usage = (h: Harness, provider: string) =>
   (h.local.data.usageTotals as Record<string, Record<string, number>> | undefined)?.[APP]?.[provider] ?? 0;
-
-// --- Claude setup tokens: the bridge makes the call and reports back ---
-
-const SETUP_TOKEN = [{ id: 'oat', providerId: 'anthropic', key: 'sk-ant-oat01-test', authMethod: 'oauth' as const }];
-/** Asks for 4000 output tokens: over the 1000-token allowance once held. */
-const BIG = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 4000, messages: [{ role: 'user', content: 'hi' }] });
-const SMALL = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] });
-
-async function setupTokenApp(): Promise<{ h: Harness; sessionKey: string }> {
-  const h = await startBackground({
-    local: await walletStorage(SETUP_TOKEN, { tokenAllowances: [{ origin: APP, totalLimit: 1000 }] }),
-  });
-  await h.unlock();
-  const { payload } = await connectApproved(h, APP, { providers: [{ id: 'anthropic' }] });
-  return { h, sessionKey: payload.sessionKey };
-}
-
-/** Sends a setup-token request on `bridge`; resolves once the extension answered it. */
-async function directFetch(h: Harness, bridge: FakeNativeConnection, sessionKey: string, requestId: string, body: string) {
-  bridgeRequest(bridge, sessionKey, requestId, { providerId: 'anthropic', url: ANTHROPIC_URL, body });
-  await h.until(() => bridge.fromExtension.some((m) => m.requestId === requestId), 5_000, `the extension's answer to ${requestId}`);
-  return bridge.fromExtension.find((m) => m.requestId === requestId);
-}
-
-describe('background: a setup-token request the bridge fetches itself', () => {
-  it('is logged and charged from the bridge\'s report, and its hold released', async () => {
-    const { h, sessionKey } = await setupTokenApp();
-    const bridge = await startBridge(h, sessionKey);
-    expect((await directFetch(h, bridge, sessionKey, 'r1', BIG)).type).toBe('proxy_direct_fetch');
-
-    bridge.reply({ type: 'proxy_direct_done', requestId: 'r1', status: 200, complete: true, responseChars: 40, usage: { inputTokens: 12, outputTokens: 30 } });
-    await h.until(() => usage(h, 'anthropic') === 42, 5_000, 'the usage charged');
-    expect(requestLog(h)).toEqual([expect.objectContaining({ status: 200, inputTokens: 12, outputTokens: 30 })]);
-    // The hold is gone: the next request fits the allowance.
-    expect((await directFetch(h, bridge, sessionKey, 'r2', SMALL)).type).toBe('proxy_direct_fetch');
-  });
-
-  it('is logged as failed, and its hold released, when the host dies', async () => {
-    const { h, sessionKey } = await setupTokenApp();
-    const first = await startBridge(h, sessionKey);
-    expect((await directFetch(h, first, sessionKey, 'r1', BIG)).type).toBe('proxy_direct_fetch');
-
-    first.crash();
-    await h.until(() => requestLog(h).length === 1, 5_000, 'the log entry');
-    expect(requestLog(h)[0]).toMatchObject({ status: 502 });
-
-    const second = await startBridge(h, sessionKey);
-    expect((await directFetch(h, second, sessionKey, 'r2', SMALL)).type).toBe('proxy_direct_fetch');
-  });
-
-  // F037: replacing the connection (`byoky-bridge connect` again, an
-  // OpenClaw login) shut the old host down without settling its requests:
-  // the hold stayed for the worker's lifetime, so an app with no usage was
-  // refused for its allowance, and the request was never logged.
-  it('is logged as failed, and its hold released, when a new start replaces the connection', async () => {
-    const { h, sessionKey } = await setupTokenApp();
-    const first = await startBridge(h, sessionKey);
-    expect((await directFetch(h, first, sessionKey, 'r1', BIG)).type).toBe('proxy_direct_fetch');
-
-    const second = await startBridge(h, sessionKey);
-    expect(first.closedByExtension).toBe(true);
-    await h.until(() => requestLog(h).length === 1, 5_000, 'the log entry');
-    expect(requestLog(h)[0]).toMatchObject({ status: 502 });
-
-    expect((await directFetch(h, second, sessionKey, 'r2', SMALL)).type).toBe('proxy_direct_fetch');
-  });
-});
 
 // --- API keys: the extension makes the call and streams it to the bridge ---
 
@@ -222,17 +155,6 @@ describe('background: refusals on the bridge carry a status and code', () => {
     expect(h.fetch).not.toHaveBeenCalled();
   });
 
-  it('a spending limit reached by a setup-token request: 429 QUOTA_EXCEEDED', async () => {
-    const { h, bridge, sessionKey } = await bridgeApp(await walletStorage(SETUP_TOKEN, {
-      tokenAllowances: [{ origin: APP, totalLimit: 10 }],
-      usageTotals: { [APP]: { anthropic: 50 } },
-    }), ['anthropic']);
-    expect(await bridgeAnswer(h, bridge, sessionKey, ANTHROPIC_CHAT)).toMatchObject({
-      type: 'proxy_http_error', status: 429, code: 'QUOTA_EXCEEDED',
-    });
-    expect(bridge.fromExtension.some((m) => m.type === 'proxy_direct_fetch')).toBe(false);
-  });
-
   it('apps paused after the limits were tampered with: 429 QUOTA_EXCEEDED, as on the page path', async () => {
     const local = await walletStorage(OPENAI_KEY, { tokenAllowances: [{ origin: APP, totalLimit: 1000 }] });
     delete local[ROUTING_MAC_KEY];
@@ -262,11 +184,6 @@ describe('background: refusals on the bridge carry a status and code', () => {
     expect(h.fetch).not.toHaveBeenCalled();
   });
 
-  it('a translated request to a setup token: 400 TRANSLATION_NOT_SUPPORTED', async () => {
-    const { h, bridge, sessionKey } = await bridgeApp(await walletStorage(SETUP_TOKEN, routedTo('anthropic')), ['openai']);
-    expect(await bridgeAnswer(h, bridge, sessionKey, OPENAI_CHAT))
-      .toMatchObject({ type: 'proxy_http_error', status: 400, code: 'TRANSLATION_NOT_SUPPORTED' });
-  });
 });
 
 // --- One bridge per app ---
@@ -362,37 +279,3 @@ describe('background: bridges of different apps', () => {
   });
 });
 
-// --- Setup-token page requests, which the bridge makes for the extension ---
-
-// F038: the bridge host drops a message over 20 MiB without a word, so the
-// app waited ten minutes, and its cancel then charged the request's whole
-// estimate (bytes / 4 plus max_tokens) for a call that never went out.
-describe('background: a setup-token page request too big for the bridge', () => {
-  it('is refused with a 413 at once, unsent and uncharged', async () => {
-    const h = await startBackground({
-      local: await walletStorage(SETUP_TOKEN, { tokenAllowances: [{ origin: APP, totalLimit: 10_000_000 }] }),
-    });
-    await h.unlock();
-    const { payload } = await connectApproved(h, APP, { providers: [{ id: 'anthropic' }] });
-    h.nativeHost = (msg, conn) => {
-      if (msg.type === 'ping') conn.reply({ type: 'pong' });
-      if (msg.type === 'proxy') {
-        conn.reply({ type: 'proxy_response_meta', requestId: msg.requestId, status: 200, headers: { 'content-type': 'application/json' } });
-        conn.reply({ type: 'proxy_response_chunk', requestId: msg.requestId, chunk: '{"usage":{"input_tokens":1,"output_tokens":1}}' });
-        conn.reply({ type: 'proxy_response_done', requestId: msg.requestId });
-      }
-    };
-    const huge = JSON.stringify({ model: 'claude-x', max_tokens: 10, messages: [{ role: 'user', content: 'x'.repeat(21 * 1024 * 1024) }] });
-
-    const r = await h.proxy(APP, { sessionKey: payload.sessionKey, providerId: 'anthropic', url: ANTHROPIC_URL, body: huge }).result;
-    expect(r.error).toMatchObject({ status: 413, error: { code: 'BRIDGE_ERROR', message: expect.stringContaining('up to 20 MB') } });
-    expect(h.nativeConnections).toEqual([]);
-    await h.settle(20);
-    expect(requestLog(h)).toEqual([]);
-    expect(usage(h, 'anthropic')).toBe(0);
-
-    // Nothing is held: a request that fits goes through.
-    const ok = await h.proxy(APP, { sessionKey: payload.sessionKey, providerId: 'anthropic', url: ANTHROPIC_URL, body: SMALL }).result;
-    expect(ok.done).toBe(true);
-  });
-});

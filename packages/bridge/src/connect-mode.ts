@@ -503,10 +503,12 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
           const available = Object.entries(providers)
             .filter(([, v]) => v && v.available)
             .map(([id]) => id);
-          if (available.length === 0) {
-            throw new Error('No matching providers in your wallet');
-          }
           const sessionKey = session.sessionKey || '';
+          if (available.length === 0) {
+            // The wallet knows why, and won't start the bridge for nothing.
+            const refused = await startBridge(sessionKey);
+            throw new Error((refused && refused.error) || 'No matching providers in your wallet');
+          }
           setStatus('Wallet connected — starting bridge proxy…');
           const bridgeResult = await startBridge(sessionKey);
           if (!bridgeResult || !bridgeResult.success) {
@@ -527,7 +529,7 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
           } else {
             // The CLI stops on this error; a retry here would reach nobody.
             await reportDone({ error: msg });
-            setStatus('Error: ' + msg + '. ' + ${retryJson}, 'error');
+            setStatus('Error: ' + msg.replace(/\\.$/, '') + '. ' + ${retryJson}, 'error');
             btn.style.display = 'none';
           }
         }

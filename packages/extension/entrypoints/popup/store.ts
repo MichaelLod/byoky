@@ -84,7 +84,6 @@ interface WalletState {
   openModal: (modal: 'add-credential') => void;
   closeModal: () => void;
   addApiKey: (providerId: string, label: string, apiKey: string, baseUrl?: string) => Promise<void>;
-  addSetupToken: (providerId: string, label: string, token: string) => Promise<void>;
   removeCredential: (id: string) => Promise<void>;
   renameCredential: (id: string, label: string) => Promise<boolean>;
   revokeSession: (sessionId: string) => Promise<void>;
@@ -337,23 +336,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
     set({ submitting: true, error: null });
     try {
       const result = await sendInternal('addCredential', {
-        providerId, label, value: apiKey, authMethod: 'api_key', baseUrl,
-      });
-      if (result.error) throw new Error(result.error as string);
-      await get().refreshData();
-      set({ modal: null });
-    } catch (e) {
-      set({ error: (e as Error).message });
-    } finally {
-      set({ submitting: false });
-    }
-  },
-
-  addSetupToken: async (providerId: string, label: string, token: string) => {
-    set({ submitting: true, error: null });
-    try {
-      const result = await sendInternal('addCredential', {
-        providerId, label, value: token, authMethod: 'oauth',
+        providerId, label, value: apiKey, baseUrl,
       });
       if (result.error) throw new Error(result.error as string);
       await get().refreshData();
@@ -549,7 +532,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
         authMethod: c.authMethod as AuthMethod,
         createdAt: c.createdAt as number,
         lastUsedAt: c.lastUsedAt as number | undefined,
-        maskedKey: c.authMethod === 'api_key' ? '••••••••' : c.authMethod === 'oauth' ? 'Setup Token' : undefined,
+        maskedKey: c.authMethod === 'api_key' ? '••••••••' : undefined,
       }),
     );
 

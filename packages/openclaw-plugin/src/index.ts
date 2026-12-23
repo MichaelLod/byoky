@@ -3,8 +3,6 @@
  *
  * Connects OpenClaw to the Byoky browser wallet via the Bridge HTTP proxy.
  * API keys never leave the browser extension — the bridge is a dumb relay.
- * (A Claude setup token is handed to the local bridge for each request:
- * Anthropic needs a non-browser TLS client for it.)
  *
  * Flow:
  * 1. `openclaw models auth login --provider byoky`
@@ -623,7 +621,7 @@ function buildAuthResult(
         .join(', ')}.`,
     );
   }
-  notes.push('API keys stay in your Byoky wallet; the bridge relays requests to it. A Claude setup token is the exception: Anthropic needs a non-browser client for it, so the bridge makes those calls, holding the token in memory only.');
+  notes.push('API keys stay in your Byoky wallet; the bridge relays requests to it.');
   notes.push('The bridge must be running for API calls to work.');
   if (defaultModel) notes.push(`Default model set to ${defaultModel}.`);
   notes.push('Run `/byoky` inside OpenClaw anytime to check bridge status.');
@@ -1054,7 +1052,7 @@ function buildAuthPage(requestProviderId: string | null, nonce: string): string 
     </p>
     <p class="security">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-      <span>API keys stay in your wallet; the local Byoky Bridge relays each call to it. A Claude setup token is the exception: the bridge makes those calls, holding the token in memory only.</span>
+      <span>API keys stay in your wallet; the local Byoky Bridge relays each call to it.</span>
     </p>
   </div>
   <script src="/auth-sdk.js"></script>
@@ -1131,11 +1129,13 @@ function buildAuthPage(requestProviderId: string | null, nonce: string): string 
             .filter(([, v]) => v && v.available)
             .map(([id]) => id);
 
-          if (available.length === 0) {
-            throw new Error('No matching providers in your wallet');
-          }
-
           const sessionKey = session.sessionKey || '';
+
+          if (available.length === 0) {
+            // The wallet knows why, and won't start the bridge for nothing.
+            const refused = await startBridge(sessionKey);
+            throw new Error((refused && refused.error) || 'No matching providers in your wallet');
+          }
 
           setStatus('Wallet connected — starting bridge proxy…', 'waiting');
           const bridgeResult = await startBridge(sessionKey);
