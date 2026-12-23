@@ -20,12 +20,17 @@ struct RootView: View {
         // Any touch in the app counts as activity for the idle auto-lock.
         .background(TouchActivityMonitor { wallet.noteActivity() })
         .onChange(of: scenePhase) { _, newPhase in
-            PrivacyCover.shared.update(for: newPhase)
+            // The Face ID prompt makes the app inactive too, with nothing
+            // to hide and nobody leaving.
+            if newPhase != .inactive || !wallet.biometricPromptRunning {
+                PrivacyCover.shared.update(for: newPhase)
+            }
             switch newPhase {
             case .background:
                 wallet.recordBackgroundTime()
             case .active:
                 wallet.checkAutoLock()
+                wallet.refreshBiometrics()
             default:
                 break
             }

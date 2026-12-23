@@ -47,16 +47,48 @@ final class WalletStore: ObservableObject {
     private let installedAppsKey = "installedApps"
     private let tokenLedgerKey = "tokenUsage"
     private let unlockLockoutKey = "unlockLockout"
+    private let autoLockKey = "autoLockMinutes"
+    private let biometricRecordKey = "biometricUnlock"
 
     private let appConsent = AppConsentStore()
 
+    /// How long the wallet stays open unused; the user's choice.
+    @Published private(set) var autoLockTime = AutoLockTime.standard
     /// Idle time after which the wallet locks, in the foreground or not.
-    let autoLockTimeout: TimeInterval = 900
+    var autoLockTimeout: TimeInterval { autoLockTime.seconds }
     /// Where auto-lock reads the time and how its idle timer waits.
     var autoLockClock = AutoLockClock.system
+    /// Where the 14 day rule reads the time.
+    var passwordClock: () -> Date = { Date() }
     private var backgroundTime: Date?
     private var lastActivity = Date()
     private var idleLockTask: Task<Void, Never>?
+
+    /// The keychain item that Face ID or Touch ID opens. Tests use a fake.
+    var biometrics: BiometricKeychain = SystemBiometricKeychain()
+    /// Whether the user turned on unlocking with biometrics.
+    @Published private(set) var biometricUnlock = false
+    /// The device's biometrics, as of the last `refreshBiometrics`.
+    @Published private(set) var biometricStatus = BiometricStatus(kind: .faceID, problem: .noHardware)
+    /// Why the lock screen wants the master password, or, once unlocked, why
+    /// biometric unlock was turned off.
+    @Published private(set) var biometricNotice: BiometricNotice?
+    @Published private(set) var biometricPromptRunning = false
+    /// Whether the lock screen shows the prompt by itself: after a launch or
+    /// a return to the app, not when the user has just locked the wallet or
+    /// it locked itself in the foreground, with nobody there.
+    private(set) var biometricPromptDue = true
+    /// From leaving the app until checkAutoLock on return.
+    private var inBackground = false
+
+    /// What the wallet keeps about biometric unlock outside the item only
+    /// biometrics can read.
+    private struct BiometricRecord: Codable {
+        /// The biometrics it was turned on with (`BiometricStatus.enrollment`).
+        var enrollment: Data?
+        /// Why the wallet turned it off, until the next master password.
+        var turnedOff: BiometricNotice?
+    }
 
     /// Requests in flight and the tokens each one holds.
     private var reservations: [UUID: TokenReservation] = [:]
@@ -89,6 +121,7 @@ final class WalletStore: ObservableObject {
         showRetiredFeaturesNotice = LegacyDataCleanup.shouldShowRetiredNotice()
         checkInitialized()
         restoreLockoutState()
+        loadAutoLockTime()
         loadInstalledApps()
     }
 
@@ -139,6 +172,10 @@ final class WalletStore: ObservableObject {
         }
         masterKey = key
         resetFailedAttempts()
+        // Nothing of an earlier wallet carries over.
+        try? keychain.delete(key: autoLockKey)
+        autoLockTime = .standard
+        forgetBiometricUnlock()
 
         // A new wallet starts empty, with the default group an unlock would
         // ensure. Without it, apps that connect right after setup don't show
@@ -158,10 +195,7 @@ final class WalletStore: ObservableObject {
     }
 
     func unlock(password: String) throws {
-        if let endTime = currentLockout().lockedUntil, Date() < endTime {
-            lockoutEndTime = endTime
-            throw WalletError.lockedOut(max(1, Int(endTime.timeIntervalSinceNow)))
-        }
+        try checkLockout()
 
         let hash = try keychain.loadString(key: passwordHashKey)
 
@@ -185,7 +219,15 @@ final class WalletStore: ObservableObject {
             throw WalletError.passwordHashFailed
         }
         masterKey = key
+        renewBiometricSecret()
+        try openWallet(password: password)
+    }
 
+    /// The rest of an unlock, with `masterKey` set. `password` is what the
+    /// migration of keys stored by old versions needs; a biometric unlock
+    /// has none and doesn't get here while there are such keys.
+    private func openWallet(password: String?) throws {
+        loadAutoLockTime()
         status = .unlocked
         try loadCredentials()
         try pruneRemovedProviders()
@@ -200,7 +242,7 @@ final class WalletStore: ObservableObject {
         loadInstalledApps()
         try ensureDefaultGroup()
         try? clearStaleCredentialPins()
-        try migrateCredentials(password: password)
+        if let password { try migrateCredentials(password: password) }
 
         AppGroupSync.shared.syncWalletState(
             isUnlocked: true,
@@ -219,6 +261,8 @@ final class WalletStore: ObservableObject {
         groups = []
         appGroups = [:]
         installedApps = []
+        biometricNotice = nil
+        biometricPromptDue = inBackground
         // Observers (the in-wallet browser) cancel their requests here.
         status = .locked
         backgroundTime = nil
@@ -255,6 +299,8 @@ final class WalletStore: ObservableObject {
         try? keychain.delete(key: tokenLedgerKey)
         try? keychain.delete(key: groupsKey)
         try? keychain.delete(key: appGroupsKey)
+        try? keychain.delete(key: autoLockKey)
+        forgetBiometricUnlock()
         // A full reset also removes anything the retired features left behind,
         // and the notice about them no longer applies to a fresh wallet.
         LegacyDataCleanup.purge()
@@ -270,6 +316,7 @@ final class WalletStore: ObservableObject {
         groups = []
         appGroups = [:]
         installedApps = []
+        autoLockTime = .standard
         UserDefaults.standard.removeObject(forKey: installedAppsKey)
         appConsent.clear()
 
@@ -538,10 +585,7 @@ final class WalletStore: ObservableObject {
     /// changing where a key is sent). Wrong attempts count toward the same
     /// lockout as unlocking; the PBKDF2 check runs off the main actor.
     private func confirmMasterPassword(_ password: String) async throws {
-        if let endTime = currentLockout().lockedUntil, Date() < endTime {
-            lockoutEndTime = endTime
-            throw WalletError.lockedOut(max(1, Int(endTime.timeIntervalSinceNow)))
-        }
+        try checkLockout()
         let storedHash = try keychain.loadString(key: passwordHashKey)
         let verified = await Task.detached(priority: .userInitiated) {
             CryptoService.shared.verifyPassword(password, hash: storedHash)
@@ -551,6 +595,14 @@ final class WalletStore: ObservableObject {
             throw WalletError.wrongPassword
         }
         resetFailedAttempts()
+        renewBiometricSecret()
+    }
+
+    /// Throws while a lockout is running.
+    private func checkLockout() throws {
+        guard let endTime = currentLockout().lockedUntil, Date() < endTime else { return }
+        lockoutEndTime = endTime
+        throw WalletError.lockedOut(max(1, Int(endTime.timeIntervalSinceNow)))
     }
 
     /// The stored lockout state, merged with the in-memory copy (whichever
@@ -634,6 +686,28 @@ final class WalletStore: ObservableObject {
         }
     }
 
+    /// Change how long the wallet stays open unused. A longer time takes the
+    /// master password, like an export: an unlocked phone alone must not be
+    /// enough to keep it open for longer. A shorter one doesn't.
+    func setAutoLockTime(_ time: AutoLockTime, masterPassword: String? = nil) async throws {
+        guard masterKey != nil else { throw WalletError.locked }
+        if time.rawValue > autoLockTime.rawValue {
+            guard let masterPassword else { throw WalletError.passwordRequired }
+            try await confirmMasterPassword(masterPassword)
+            // The wallet may have locked during the check.
+            guard masterKey != nil else { throw WalletError.locked }
+        }
+        try keychain.saveCodable(key: autoLockKey, value: time.rawValue)
+        autoLockTime = time
+        // The running timer waits for the old time.
+        startIdleTimer()
+    }
+
+    /// Read again on every unlock: at launch the keychain may still be shut.
+    private func loadAutoLockTime() {
+        autoLockTime = AutoLockTime(storedMinutes: try? keychain.loadCodable(key: autoLockKey, as: Int.self))
+    }
+
     /// Restart the idle clock.
     func noteActivity() {
         guard status == .unlocked else { return }
@@ -641,6 +715,8 @@ final class WalletStore: ObservableObject {
     }
 
     func recordBackgroundTime() {
+        inBackground = true
+        biometricPromptDue = true
         if status == .unlocked {
             backgroundTime = autoLockClock.now()
         }
@@ -650,7 +726,10 @@ final class WalletStore: ObservableObject {
     /// background) longer than the timeout. The idle timer can't fire while
     /// the app is suspended.
     func checkAutoLock() {
-        defer { backgroundTime = nil }
+        defer {
+            backgroundTime = nil
+            inBackground = false
+        }
         guard status == .unlocked else { return }
         let now = autoLockClock.now()
         let idle = now.timeIntervalSince(lastActivity)
@@ -679,6 +758,208 @@ final class WalletStore: ObservableObject {
     private func stopIdleTimer() {
         idleLockTask?.cancel()
         idleLockTask = nil
+    }
+
+    // MARK: - Biometric unlock
+    //
+    // Opt-in, and only ever a way past the lock screen: exports, address
+    // changes and a longer auto-lock time go through confirmMasterPassword.
+    // The secret is this wallet's key, in a keychain item that only the
+    // biometrics enrolled at the time can read (BiometricUnlock.swift).
+
+    /// Whether the lock screen offers the prompt now.
+    var canUnlockWithBiometrics: Bool {
+        biometricUnlock && biometricStatus.problem == nil
+    }
+
+    /// Look at the device's biometrics again: at launch, on return to the
+    /// app, and before each use. Turns biometric unlock off when other faces
+    /// or fingers are enrolled than it was turned on with. The keychain item
+    /// can't be read then anyway; this tells the user why without a prompt.
+    func refreshBiometrics() {
+        biometricStatus = biometrics.status()
+        let record = try? keychain.loadCodable(key: biometricRecordKey, as: BiometricRecord.self)
+        if let record, let why = record.turnedOff {
+            biometricUnlock = false
+            if status == .locked { biometricNotice = why }
+            return
+        }
+        biometricUnlock = record != nil
+        guard let record else { return }
+
+        switch biometricStatus.problem {
+        case .notEnrolled, .noPasscode:
+            turnOffBiometricUnlock(.changed)
+        case nil:
+            if let then = record.enrollment, let now = biometricStatus.enrollment, then != now {
+                turnOffBiometricUnlock(.changed)
+            }
+        default:
+            // Not usable for now, which says nothing about a change.
+            break
+        }
+    }
+
+    /// Turn it on. Takes the master password (wrong ones count toward the
+    /// unlock lockout), then the biometrics once: the system asks for its
+    /// permission the first time, and better here than at the next unlock.
+    func enableBiometricUnlock(masterPassword: String) async throws {
+        guard masterKey != nil else { throw WalletError.locked }
+        refreshBiometrics()
+        if let why = biometricStatus.explanation { throw WalletError.biometricsUnavailable(why) }
+        try await confirmMasterPassword(masterPassword)
+        do {
+            biometricPromptRunning = true
+            defer { biometricPromptRunning = false }
+            try await biometrics.authenticate(reason: Self.biometricReason)
+        } catch {
+            refreshBiometrics()
+            if let why = biometricStatus.explanation { throw WalletError.biometricsUnavailable(why) }
+            throw WalletError.biometricsNotConfirmed(biometricStatus.kind)
+        }
+        // The wallet may have locked meanwhile.
+        guard masterKey != nil else { throw WalletError.locked }
+        biometricStatus = biometrics.status()
+        do {
+            try saveBiometricSecret()
+        } catch {
+            forgetBiometricUnlock()
+            throw error
+        }
+        biometricNotice = nil
+        biometricUnlock = true
+    }
+
+    /// Turn it off and delete the secret. Throws, and stays on, when the
+    /// keychain won't delete it.
+    func disableBiometricUnlock() throws {
+        try biometrics.delete()
+        try keychain.delete(key: biometricRecordKey)
+        biometricUnlock = false
+        biometricNotice = nil
+    }
+
+    /// The lock screen shows the prompt by itself once per launch or return.
+    func takeBiometricPromptDue() -> Bool {
+        defer { biometricPromptDue = false }
+        return biometricPromptDue
+    }
+
+    /// Show the prompt and unlock with the key it releases. Whenever that
+    /// doesn't work the wallet stays locked and the password field is there;
+    /// `biometricNotice` says why, unless the user simply cancelled. Never
+    /// counts as a failed password attempt. During a lockout it is refused
+    /// like the password.
+    func unlockWithBiometrics() async {
+        guard status == .locked, !biometricPromptRunning else { return }
+        refreshBiometrics()
+        guard canUnlockWithBiometrics, (try? checkLockout()) != nil else { return }
+
+        let released: Data
+        do {
+            biometricPromptRunning = true
+            defer { biometricPromptRunning = false }
+            released = try await biometrics.load(reason: Self.biometricReason)
+        } catch {
+            guard status == .locked, biometricUnlock else { return }
+            switch error as? BiometricError {
+            case .cancelled: break
+            case .notRecognized: biometricNotice = .notRecognized
+            case .unavailable: refreshBiometrics()
+            case .gone: turnOffBiometricUnlock(.changed)
+            case .failed, nil: turnOffBiometricUnlock(.failed)
+            }
+            return
+        }
+
+        // Unlocked with the password, or reset, while the prompt was up.
+        guard status == .locked, biometricUnlock else { return }
+        // The key of another wallet (an older version that doesn't know this
+        // item was reset and set up again) opens nothing here.
+        guard let secret = try? JSONDecoder().decode(BiometricSecret.self, from: released),
+              let wallet = walletFingerprint(), secret.wallet == wallet else {
+            turnOffBiometricUnlock(.failed)
+            return
+        }
+        if let why = secret.passwordNeeded(at: passwordClock()) {
+            biometricNotice = why
+            return
+        }
+        guard !hasKeysToMigrate() else {
+            biometricNotice = .update
+            return
+        }
+
+        biometricNotice = nil
+        resetFailedAttempts()
+        masterKey = SymmetricKey(data: secret.key)
+        // Like after the password: once the key is there the wallet is open,
+        // and a part that can't be loaded shows as missing.
+        try? openWallet(password: nil)
+    }
+
+    private static let biometricReason = "Unlock your wallet"
+
+    /// The master password was just entered: start the 14 days over. Storing
+    /// the item again would bind it to whatever is enrolled now, so not
+    /// before refreshBiometrics has seen that nothing changed.
+    private func renewBiometricSecret() {
+        refreshBiometrics()
+        if canUnlockWithBiometrics {
+            do { try saveBiometricSecret() } catch { turnOffBiometricUnlock(.failed) }
+        }
+        if !biometricUnlock {
+            // Never on, or turned off for a reason the user has seen by now.
+            try? biometrics.delete()
+            try? keychain.delete(key: biometricRecordKey)
+        }
+        if biometricNotice?.turnedOff != true { biometricNotice = nil }
+    }
+
+    private func saveBiometricSecret() throws {
+        guard let key = masterKey, let wallet = walletFingerprint() else { throw WalletError.locked }
+        let secret = BiometricSecret(
+            key: key.withUnsafeBytes { Data($0) },
+            passwordEnteredAt: passwordClock(),
+            wallet: wallet
+        )
+        try biometrics.save(JSONEncoder().encode(secret))
+        try keychain.saveCodable(key: biometricRecordKey, value: BiometricRecord(enrollment: biometricStatus.enrollment))
+    }
+
+    /// The wallet can't or mustn't use the item any more: delete it, and
+    /// remember why until the next master password.
+    private func turnOffBiometricUnlock(_ why: BiometricNotice) {
+        try? biometrics.delete()
+        try? keychain.saveCodable(key: biometricRecordKey, value: BiometricRecord(turnedOff: why))
+        biometricUnlock = false
+        biometricNotice = why
+    }
+
+    /// Delete everything stored for biometric unlock, with the wallet.
+    private func forgetBiometricUnlock() {
+        try? biometrics.delete()
+        try? keychain.delete(key: biometricRecordKey)
+        biometricUnlock = false
+        biometricNotice = nil
+    }
+
+    /// Identifies the wallet a biometric secret belongs to: its password
+    /// hash and salt, both random per wallet.
+    private func walletFingerprint() -> Data? {
+        guard let hash = try? keychain.load(key: passwordHashKey),
+              let salt = try? keychain.load(key: masterSaltKey) else { return nil }
+        return Data(SHA256.hash(data: hash + salt))
+    }
+
+    /// Keys stored by a version before v2 encryption: converting them takes
+    /// the master password (`migrateCredentials`).
+    private func hasKeysToMigrate() -> Bool {
+        let stored = (try? keychain.loadCodable(key: credentialsKey, as: [Credential].self)) ?? []
+        return stored.contains { credential in
+            guard let encrypted = try? keychain.loadString(key: "key_\(credential.id)") else { return false }
+            return !encrypted.hasPrefix("v2:")
+        }
     }
 
     // MARK: - Credentials
@@ -1323,21 +1604,27 @@ struct PendingBackupFile: Identifiable, Equatable {
 enum WalletError: LocalizedError {
     case locked
     case wrongPassword
+    case passwordRequired
     case passwordHashFailed
     case credentialNotFound
     case lockedOut(Int)
     case invalidInput
     case invalidEndpoint
+    case biometricsUnavailable(String)
+    case biometricsNotConfirmed(BiometricStatus.Kind)
 
     var errorDescription: String? {
         switch self {
         case .locked: return "Wallet is locked"
         case .wrongPassword: return "Wrong password"
+        case .passwordRequired: return "Enter your wallet password"
         case .passwordHashFailed: return "Failed to hash password"
         case .credentialNotFound: return "Credential not found"
         case .lockedOut(let seconds): return "Too many attempts. Try again in \(seconds)s"
         case .invalidInput: return "Invalid input"
         case .invalidEndpoint: return "Enter a valid endpoint address"
+        case .biometricsUnavailable(let why): return why
+        case .biometricsNotConfirmed(let kind): return "\(kind.rawValue) wasn't confirmed, so it stays off"
         }
     }
 }

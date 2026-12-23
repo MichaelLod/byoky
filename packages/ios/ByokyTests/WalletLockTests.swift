@@ -367,4 +367,125 @@ final class WalletLockTests: XCTestCase {
         wallet.checkAutoLock()
         XCTAssertEqual(wallet.status, .unlocked)
     }
+
+    // MARK: - Auto-lock time
+
+    private let autoLockKey = "autoLockMinutes"
+
+    /// Waits for something the idle timer does on its own task.
+    @MainActor
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    /// A wallet from before there was a choice has nothing stored and locks
+    /// after 15 minutes, as it did.
+    @MainActor
+    func testTheTimeIsFifteenMinutesUntilTheUserChooses() throws {
+        let wallet = try freshWallet()
+        XCTAssertFalse(try KeychainService.shared.exists(key: autoLockKey))
+        XCTAssertEqual(wallet.autoLockTime, .fifteenMinutes)
+        XCTAssertEqual(wallet.autoLockTimeout, 900)
+        wallet.lock()
+        try wallet.unlock(password: password)
+        XCTAssertEqual(wallet.autoLockTime, .fifteenMinutes)
+    }
+
+    /// 5 minutes takes no password and counts from the moment it's chosen,
+    /// also for the timer already running.
+    @MainActor
+    func testAShorterTimeLocksSooner() async throws {
+        let clock = FakeClock(timerWakes: false)
+        let wallet = try freshWallet(clock: clock)
+        await waitUntil { clock.sleeps == [900] }
+
+        try await wallet.setAutoLockTime(.fiveMinutes)
+
+        XCTAssertEqual(wallet.autoLockTime, .fiveMinutes)
+        await waitUntil { clock.sleeps.count == 2 }
+        XCTAssertEqual(clock.sleeps, [900, 300], "the running timer still waits for the old time")
+
+        clock.advance(by: 299)
+        wallet.checkAutoLock()
+        XCTAssertEqual(wallet.status, .unlocked)
+        clock.advance(by: 2)
+        wallet.checkAutoLock()
+        XCTAssertEqual(wallet.status, .locked)
+    }
+
+    /// Left alone in the foreground, the wallet locks after the chosen time,
+    /// and the choice outlives the lock.
+    @MainActor
+    func testTheChosenTimeIsKept() async throws {
+        let clock = FakeClock(timerWakes: false)
+        let wallet = try freshWallet(clock: clock)
+        try await wallet.setAutoLockTime(.oneHour, masterPassword: password)
+        wallet.lock()
+
+        let running = FakeClock(timerWakes: true)
+        wallet.autoLockClock = running.clock
+        try wallet.unlock(password: password)
+        XCTAssertEqual(wallet.autoLockTime, .oneHour)
+        await waitForLock(wallet)
+        XCTAssertEqual(running.sleeps, [3600])
+    }
+
+    /// Keeping the wallet open for longer takes the master password.
+    @MainActor
+    func testALongerTimeTakesTheMasterPassword() async throws {
+        let wallet = try freshWallet()
+        do {
+            try await wallet.setAutoLockTime(.oneHour)
+            XCTFail("a longer time without the password")
+        } catch WalletError.passwordRequired {}
+        do {
+            try await wallet.setAutoLockTime(.oneHour, masterPassword: "not it")
+            XCTFail("a wrong password made the time longer")
+        } catch WalletError.wrongPassword {}
+        XCTAssertEqual(wallet.autoLockTime, .fifteenMinutes)
+        XCTAssertFalse(try KeychainService.shared.exists(key: autoLockKey))
+
+        try await wallet.setAutoLockTime(.fourHours, masterPassword: password)
+        XCTAssertEqual(wallet.autoLockTimeout, 4 * 3600)
+    }
+
+    /// Guesses there count toward the unlock lockout.
+    @MainActor
+    func testAutoLockPasswordGuessesCountTowardTheLockout() async throws {
+        let wallet = try freshWallet()
+        for attempt in 1...5 {
+            do {
+                try await wallet.setAutoLockTime(.oneHour, masterPassword: "guess \(attempt)")
+                XCTFail("guess \(attempt) was accepted")
+            } catch WalletError.wrongPassword {}
+        }
+        XCTAssertNotNil(wallet.lockoutEndTime)
+    }
+
+    /// A stored value that isn't one of the offered times means the default.
+    @MainActor
+    func testATamperedTimeMeansTheDefault() async throws {
+        let wallet = try freshWallet()
+        for stored in [Data("525600".utf8), Data("0".utf8), Data("-5".utf8), Data("\"60\"".utf8), Data("not json".utf8)] {
+            wallet.lock()
+            try KeychainService.shared.save(key: autoLockKey, data: stored)
+            try wallet.unlock(password: password)
+            XCTAssertEqual(wallet.autoLockTime, .fifteenMinutes, String(decoding: stored, as: UTF8.self))
+        }
+        wallet.lock()
+        try KeychainService.shared.save(key: autoLockKey, data: Data("60".utf8))
+        try wallet.unlock(password: password)
+        XCTAssertEqual(wallet.autoLockTime, .oneHour)
+    }
+
+    /// A new wallet starts with the default again.
+    @MainActor
+    func testResetForgetsTheTime() async throws {
+        let wallet = try freshWallet()
+        try await wallet.setAutoLockTime(.fourHours, masterPassword: password)
+        wallet.resetWallet()
+        XCTAssertFalse(try KeychainService.shared.exists(key: autoLockKey))
+        try wallet.createPassword(password)
+        XCTAssertEqual(wallet.autoLockTime, .fifteenMinutes)
+    }
 }

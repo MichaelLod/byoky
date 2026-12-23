@@ -8,6 +8,8 @@ struct SettingsView: View {
     @State private var showExportBackup = false
     @State private var showBackupPicker = false
     @State private var pickedBackup: PendingBackupFile?
+    @State private var passwordRequest: PasswordRequest?
+    @State private var securityError: String?
 
     @State private var debugSelfTestReport: String?
 
@@ -70,6 +72,10 @@ struct SettingsView: View {
                 }
             }
             #endif
+            .sheet(item: $passwordRequest) { request in
+                ConfirmPasswordView(request: request, confirm: confirmed)
+            }
+            .onAppear { wallet.refreshBiometrics() }
             .alert("Reset Wallet?", isPresented: $showResetWalletConfirm) {
                 Button("Cancel", role: .cancel) {}
                 Button("Reset", role: .destructive) {
@@ -179,13 +185,86 @@ struct SettingsView: View {
             .foregroundStyle(Theme.bone)
             .accessibilityIdentifier("settings.lock")
 
+            Picker("Lock After", selection: autoLockSelection) {
+                ForEach(AutoLockTime.allCases) { time in
+                    Text(time.label).tag(time)
+                }
+            }
+            .foregroundStyle(Theme.bone)
+            .accessibilityIdentifier("settings.autoLock")
+
+            Toggle("Unlock with \(wallet.biometricStatus.kind.rawValue)", isOn: biometricSelection)
+                .foregroundStyle(Theme.bone)
+                // Turning it off always works.
+                .disabled(!wallet.biometricUnlock && wallet.biometricStatus.problem != nil)
+                .accessibilityIdentifier("settings.biometrics")
+
+            if let securityError {
+                Text(securityError)
+                    .font(.callout)
+                    .foregroundStyle(Theme.alarm)
+            }
+
             infoRow("Encryption", value: "AES-256-GCM")
             infoRow("Key Derivation", value: "PBKDF2 (600K)")
             infoRow("Storage", value: "iOS Keychain")
         } header: {
             ListHeader("Security")
+        } footer: {
+            ListFooter(biometricFooter)
+                .accessibilityIdentifier("settings.biometricsNote")
         }
         .retroRow()
+    }
+
+    private var biometricFooter: String {
+        let kind = wallet.biometricStatus.kind.rawValue
+        if let why = wallet.biometricStatus.explanation { return why }
+        switch wallet.biometricNotice {
+        case .changed: return "\(kind) on this device was changed, so unlocking with it was turned off."
+        case .failed: return "Unlocking with \(kind) stopped working and was turned off."
+        default: break
+        }
+        return "Anyone whose face or finger is set up on this device can then unlock Byoky. Your password still works, and Byoky asks for it every two weeks, before an export and before a key's address changes."
+    }
+
+    /// A shorter time applies right away, a longer one takes the password.
+    private var autoLockSelection: Binding<AutoLockTime> {
+        Binding(get: { wallet.autoLockTime }, set: { time in
+            securityError = nil
+            Task {
+                do {
+                    try await wallet.setAutoLockTime(time)
+                } catch WalletError.passwordRequired {
+                    passwordRequest = .lockLater(time)
+                } catch {
+                    securityError = error.localizedDescription
+                }
+            }
+        })
+    }
+
+    /// The switch moves once the wallet has turned it on or off.
+    private var biometricSelection: Binding<Bool> {
+        Binding(get: { wallet.biometricUnlock }, set: { on in
+            securityError = nil
+            if on {
+                passwordRequest = .biometrics(wallet.biometricStatus.kind)
+            } else {
+                do {
+                    try wallet.disableBiometricUnlock()
+                } catch {
+                    securityError = error.localizedDescription
+                }
+            }
+        })
+    }
+
+    private func confirmed(_ request: PasswordRequest, _ password: String) async throws {
+        switch request {
+        case .lockLater(let time): try await wallet.setAutoLockTime(time, masterPassword: password)
+        case .biometrics: try await wallet.enableBiometricUnlock(masterPassword: password)
+        }
     }
 
     /// The Safari extension that ships with the app is a wallet of its own:

@@ -50,10 +50,13 @@ struct UnlockView: View {
         }
         .onAppear {
             updateLockoutState()
+            wallet.refreshBiometrics()
+            promptForBiometricsIfDue()
         }
         // A revealed password is hidden again once the app leaves the screen.
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { showPassword = false }
+            promptForBiometricsIfDue()
         }
     }
 
@@ -84,6 +87,17 @@ struct UnlockView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
+
+            // Why the password is needed although Face ID is (or was) on.
+            if let notice = wallet.biometricNotice {
+                Text(notice.message(wallet.biometricStatus.kind))
+                    .font(.callout)
+                    .foregroundStyle(Theme.amber)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+                    .accessibilityIdentifier("unlock.biometricNotice")
+            }
 
             VStack(alignment: .leading, spacing: 12) {
                 SectionLabel("Master password", color: Theme.fog)
@@ -146,6 +160,18 @@ struct UnlockView: View {
                 .buttonStyle(.retroPrimary)
                 .disabled(password.isEmpty || isLockedOut)
                 .accessibilityIdentifier("unlock.submit")
+
+                if wallet.canUnlockWithBiometrics {
+                    let kind = wallet.biometricStatus.kind
+                    Button {
+                        unlockWithBiometrics()
+                    } label: {
+                        Label("Unlock with \(kind.rawValue)", systemImage: kind.symbol)
+                    }
+                    .buttonStyle(.retroGhost)
+                    .disabled(isLockedOut || wallet.biometricPromptRunning)
+                    .accessibilityIdentifier("unlock.biometrics")
+                }
             }
             .padding(.top, 24)
 
@@ -178,6 +204,21 @@ struct UnlockView: View {
             }
         } else {
             lockoutRemaining = 0
+        }
+    }
+
+    /// Once after a launch or a return to the app; after that, or when the
+    /// wallet was locked with the app open, the button does it.
+    private func promptForBiometricsIfDue() {
+        guard scenePhase == .active, wallet.takeBiometricPromptDue() else { return }
+        unlockWithBiometrics()
+    }
+
+    private func unlockWithBiometrics() {
+        error = nil
+        Task {
+            await wallet.unlockWithBiometrics()
+            if wallet.isUnlocked { awake = true }
         }
     }
 

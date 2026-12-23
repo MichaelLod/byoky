@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import Security
 
 enum KeychainError: LocalizedError {
@@ -104,6 +105,67 @@ final class KeychainService {
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainError.deleteFailed(status)
+        }
+    }
+
+    // MARK: - Biometric items
+
+    /// Store an item that only the Face ID or Touch ID enrolled right now can
+    /// read. The device's secure hardware checks that. Adding or removing a
+    /// face or finger, or turning the passcode off, makes the item unreadable
+    /// for good, and it never leaves this device or enters a backup.
+    func saveBiometric(key: String, data: Data) throws {
+        guard let access = SecAccessControlCreateWithFlags(
+            nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .biometryCurrentSet, nil
+        ) else {
+            throw KeychainError.saveFailed(errSecParam)
+        }
+        // Not updated in place like the others: that would take a prompt.
+        // Deleting doesn't. If adding then fails there is no item, and the
+        // wallet asks for the password.
+        try delete(key: key)
+        let status = SecItemAdd([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecAttrAccessControl as String: access,
+            kSecValueData as String: data,
+        ] as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            throw KeychainError.saveFailed(status)
+        }
+    }
+
+    /// Read such an item with a context the user authenticated. Throws
+    /// `BiometricError`.
+    func loadBiometric(key: String, context: LAContext) throws -> Data {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationContext as String: context,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if let error = Self.biometricError(for: status) { throw error }
+        guard let data = result as? Data else { throw BiometricError.failed(errSecDecode) }
+        return data
+    }
+
+    /// What a keychain status says about a biometric item. An item made
+    /// unreadable by changed biometrics comes back as not found, or as an
+    /// authentication failure although the prompt succeeded.
+    static func biometricError(for status: OSStatus) -> BiometricError? {
+        switch status {
+        case errSecSuccess: return nil
+        case errSecItemNotFound, errSecAuthFailed: return .gone
+        // The user cancelled, or the device was locked meanwhile.
+        case errSecUserCanceled, errSecInteractionNotAllowed: return .cancelled
+        default: return .failed(status)
         }
     }
 

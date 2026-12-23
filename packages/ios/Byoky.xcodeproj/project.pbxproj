@@ -20,6 +20,7 @@
 		1FB75D9F7943391093D57044 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DFE5899F84197B2F2511CE0A /* Assets.xcassets */; };
 		22263AFB9C6D5754C814E291 /* AppsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1028C10BFBA170FC227D8520 /* AppsTabView.swift */; };
 		2344DF42F91595BF1B7AD8B0 /* BackupViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1698021D7C218591A207AEA /* BackupViews.swift */; };
+		24A0D05C1404CCBE4FA69E41 /* BiometricUnlockUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4F611EABDDAAC7C5FCC932 /* BiometricUnlockUITests.swift */; };
 		258EEEAE16BA339C7466F3EA /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = E73BC5475B3B3AAB9A85F440 /* Theme.swift */; };
 		2714E5DDAE8A60036E198BEC /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5619226B06840C897C0B2516 /* RootView.swift */; };
 		295805820B5C97410A88DC9E /* AddAppView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A1C5D12E32169FE1ADD016 /* AddAppView.swift */; };
@@ -46,6 +47,7 @@
 		6D87CA4CD76DF7AC19DD8393 /* RoutingResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E2D5F9CF6302B9D1D820573 /* RoutingResolverTests.swift */; };
 		6FEC0A158C0D4ED354DB509C /* PrivacyCoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F5D38E9F3B0327127A406EA /* PrivacyCoverTests.swift */; };
 		7132A2CDF55F65B6D684A748 /* Group.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6514E79E49F694CAF5CE711 /* Group.swift */; };
+		71863E7F34E478A4D87DC520 /* BiometricUnlock.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7B9227869A79802A071F9ED /* BiometricUnlock.swift */; };
 		74B074187B17D9EB545FDAA7 /* TranslationLiveSmokeTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FBDD24D2EACFEA1DF0FA23B /* TranslationLiveSmokeTest.swift */; };
 		7641980494574E8D7535D2C2 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 025A3D6E0A32412866DB3A82 /* SettingsView.swift */; };
 		76FA2C13DF843F2F2E7E0CF5 /* ViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E67372BB638FC0E494FB9AD4 /* ViewController.swift */; };
@@ -64,6 +66,7 @@
 		8CC52E00CCBC5C57B2E67097 /* IBMPlexMono-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3866E2F79C7887DB4532A475 /* IBMPlexMono-OFL.txt */; };
 		93248CAD3B98495CFAD897EF /* IBMPlexMono-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3866E2F79C7887DB4532A475 /* IBMPlexMono-OFL.txt */; };
 		93DE733DB3517BF7791580EF /* IBMPlexMono-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8683E637FCAB1334890BACB7 /* IBMPlexMono-Medium.ttf */; };
+		9E3B0FE45B77E0EF3AF019A6 /* BiometricUnlockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8443149EB32AC8B5D4538B6F /* BiometricUnlockTests.swift */; };
 		9E9512AC28EA06739A48CA1F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F78BFB7A6675DC135793CDF6 /* Assets.xcassets */; };
 		A0516EF4B0EF4339DBFE89DE /* InstalledAppsGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE56FB091E84E9FA60F85B10 /* InstalledAppsGrid.swift */; };
 		A289F885695AEDECA67491DF /* ChakraPetch-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 9FDF8AB95B400D60D974CF7D /* ChakraPetch-OFL.txt */; };
@@ -73,6 +76,7 @@
 		A6B4E8A342A7F6E0597A5730 /* Style.css in Resources */ = {isa = PBXBuildFile; fileRef = 6D4E0769A3926F6F3F9D9A36 /* Style.css */; };
 		A6FC6EFC40F18DEC8BA29F0B /* KeyModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48DB379BF5F1786DFD9AA81F /* KeyModelsTests.swift */; };
 		A74AE33D21024B03629FF492 /* RetroComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA8C19C5102A94BB530556EB /* RetroComponents.swift */; };
+		AC1E7A24A4493099F7F29AE9 /* ConfirmPasswordView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D317116C795BDEE15EC6DB6E /* ConfirmPasswordView.swift */; };
 		AEBA7F454469FC1935478195 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7068BDC28BA0A572F25D021 /* SafariWebExtensionHandler.swift */; };
 		B8892D299EB4DEFD5FFD80B5 /* ProxyPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 002AFF3060E3E2A27AD1CDFC /* ProxyPolicy.swift */; };
 		B95BE98248900520B468E737 /* ProxyPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70A9C8261C05288AFEC0AF15 /* ProxyPolicyTests.swift */; };
@@ -82,6 +86,7 @@
 		C90992A0290F62A29ABAE125 /* WalletStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3460CC27A2B3D9F360016904 /* WalletStore.swift */; };
 		D6BE09E5B629C97D232DD633 /* NativeBridgeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05C2E108EC58F3E09AC85704 /* NativeBridgeHandler.swift */; };
 		D83D90C01974F49A95E9727E /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFCA603A5E92A878E419B12F /* OnboardingView.swift */; };
+		E159239703D709CCDEA873EB /* AutoLockTime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5846EF95AAAE495F6052A11F /* AutoLockTime.swift */; };
 		E1F3C63E291CAFA4AD8DDEA8 /* ClaudeCodeShapingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E75B2D889D92C4DBC7615C8 /* ClaudeCodeShapingTests.swift */; };
 		E2599CE35400B3A427EDE583 /* ChakraPetch-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 54DFDAB7535EA21E233A0F5D /* ChakraPetch-SemiBold.ttf */; };
 		EB7D40E8DA178797F537056E /* mobile.js in Resources */ = {isa = PBXBuildFile; fileRef = 54F9FD4B4E6C8A71978FDB71 /* mobile.js */; };
@@ -195,6 +200,7 @@
 		54F9FD4B4E6C8A71978FDB71 /* mobile.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = mobile.js; sourceTree = "<group>"; };
 		5619226B06840C897C0B2516 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		57F7BF90B53E6F481C189526 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
+		5846EF95AAAE495F6052A11F /* AutoLockTime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoLockTime.swift; sourceTree = "<group>"; };
 		5C49197E9FF917FB760DE1C3 /* AppGroupSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGroupSync.swift; sourceTree = "<group>"; };
 		5CF4F7EC2191BF0AD327DC52 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		63FB8F0FF93941757D7EAA77 /* UsageMeteringTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageMeteringTests.swift; sourceTree = "<group>"; };
@@ -205,6 +211,7 @@
 		735CB11BAAECF0D90B452E41 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		7D6A7A4061250895749E7ADD /* BridgeSecurityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeSecurityTests.swift; sourceTree = "<group>"; };
 		7E75B2D889D92C4DBC7615C8 /* ClaudeCodeShapingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCodeShapingTests.swift; sourceTree = "<group>"; };
+		8443149EB32AC8B5D4538B6F /* BiometricUnlockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricUnlockTests.swift; sourceTree = "<group>"; };
 		8683E637FCAB1334890BACB7 /* IBMPlexMono-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "IBMPlexMono-Medium.ttf"; sourceTree = "<group>"; };
 		873BB1CDCFBE3C232CBB3AEA /* WalletView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletView.swift; sourceTree = "<group>"; };
 		89DFBFD38410B1E929388841 /* Credential.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Credential.swift; sourceTree = "<group>"; };
@@ -234,6 +241,8 @@
 		C3B5118B3A195AF66ECCB79E /* Script.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = Script.js; sourceTree = "<group>"; };
 		C4B71216FA68A3818CC6A692 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		CDB97EEA66B1280963D09F01 /* endpoint-policy.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "endpoint-policy.json"; sourceTree = "<group>"; };
+		CE4F611EABDDAAC7C5FCC932 /* BiometricUnlockUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricUnlockUITests.swift; sourceTree = "<group>"; };
+		D317116C795BDEE15EC6DB6E /* ConfirmPasswordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfirmPasswordView.swift; sourceTree = "<group>"; };
 		D7068BDC28BA0A572F25D021 /* SafariWebExtensionHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SafariWebExtensionHandler.swift; sourceTree = "<group>"; };
 		D7D35FC06C7114F0F66FC2E8 /* Byoky-macOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Byoky-macOS.entitlements"; sourceTree = "<group>"; };
 		DA8C19C5102A94BB530556EB /* RetroComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetroComponents.swift; sourceTree = "<group>"; };
@@ -249,6 +258,7 @@
 		F23283E953712EC1E60C89DB /* AppsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppsView.swift; sourceTree = "<group>"; };
 		F6A030A836CCE41CC0B1AE96 /* ByokyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ByokyApp.swift; sourceTree = "<group>"; };
 		F78BFB7A6675DC135793CDF6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F7B9227869A79802A071F9ED /* BiometricUnlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricUnlock.swift; sourceTree = "<group>"; };
 		F8E3AC629A4840595704D375 /* CryptoService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CryptoService.swift; sourceTree = "<group>"; };
 		FA0B67E3908C43E39B4C7BC4 /* WalletLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletLockTests.swift; sourceTree = "<group>"; };
 		FE56FB091E84E9FA60F85B10 /* InstalledAppsGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstalledAppsGrid.swift; sourceTree = "<group>"; };
@@ -270,6 +280,7 @@
 			children = (
 				5C49197E9FF917FB760DE1C3 /* AppGroupSync.swift */,
 				B4F3B0F07E12A02FFF8E8AD1 /* BackupFile.swift */,
+				F7B9227869A79802A071F9ED /* BiometricUnlock.swift */,
 				44B0F25CD3576AA6EE926141 /* ClaudeCodeShaping.swift */,
 				F8E3AC629A4840595704D375 /* CryptoService.swift */,
 				64FBAC3C6BEC76F7FEB974CA /* KeychainService.swift */,
@@ -393,6 +404,7 @@
 			children = (
 				9299172D894F0140FE036CB1 /* BackupFileTests.swift */,
 				AA571168629B8EA39032DDFA /* BackupFixture.swift */,
+				8443149EB32AC8B5D4538B6F /* BiometricUnlockTests.swift */,
 				7D6A7A4061250895749E7ADD /* BridgeSecurityTests.swift */,
 				7E75B2D889D92C4DBC7615C8 /* ClaudeCodeShapingTests.swift */,
 				A612886E07EF9C6FDB6FED6E /* InstalledAppTests.swift */,
@@ -415,6 +427,7 @@
 		921A9A4E885AB85EB98EFDEB /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				5846EF95AAAE495F6052A11F /* AutoLockTime.swift */,
 				89DFBFD38410B1E929388841 /* Credential.swift */,
 				E6514E79E49F694CAF5CE711 /* Group.swift */,
 				0558CF4019B73E39B5E6F2BF /* InstalledApp.swift */,
@@ -437,6 +450,7 @@
 			isa = PBXGroup;
 			children = (
 				A1698021D7C218591A207AEA /* BackupViews.swift */,
+				D317116C795BDEE15EC6DB6E /* ConfirmPasswordView.swift */,
 				025A3D6E0A32412866DB3A82 /* SettingsView.swift */,
 			);
 			path = Settings;
@@ -478,6 +492,7 @@
 		C704E0EF78DDD091165A7F49 /* ByokyUITests */ = {
 			isa = PBXGroup;
 			children = (
+				CE4F611EABDDAAC7C5FCC932 /* BiometricUnlockUITests.swift */,
 				2C9022E23EB29FE0138F8AAE /* ByokyMarketingTests.swift */,
 				1FE2FCEEC7F2B498F6F78EDB /* ByokySmokeTests.swift */,
 				4914D3B8620E6FB61BD01F2C /* OnboardingPasswordTests.swift */,
@@ -818,6 +833,7 @@
 			files = (
 				07B7F34AF8C5A4FEB7033A0F /* BackupFileTests.swift in Sources */,
 				F21132FD674E614D003A2687 /* BackupFixture.swift in Sources */,
+				9E3B0FE45B77E0EF3AF019A6 /* BiometricUnlockTests.swift in Sources */,
 				FFF648D0F8E1C7F116A9A7CA /* BridgeSecurityTests.swift in Sources */,
 				E1F3C63E291CAFA4AD8DDEA8 /* ClaudeCodeShapingTests.swift in Sources */,
 				7DA5A5B14CF0B75A65306E63 /* InstalledAppTests.swift in Sources */,
@@ -863,10 +879,13 @@
 				3F4812204ED4AEA4DFB1ACE2 /* AppRuntimeView.swift in Sources */,
 				22263AFB9C6D5754C814E291 /* AppsTabView.swift in Sources */,
 				2E66E9FCCBA7D9AF87AC6A73 /* AppsView.swift in Sources */,
+				E159239703D709CCDEA873EB /* AutoLockTime.swift in Sources */,
 				805456E2631BACCBF72331BB /* BackupFile.swift in Sources */,
 				2344DF42F91595BF1B7AD8B0 /* BackupViews.swift in Sources */,
+				71863E7F34E478A4D87DC520 /* BiometricUnlock.swift in Sources */,
 				37A41EB94C5EDE0EEE6DE20F /* ByokyApp.swift in Sources */,
 				FD9A6FCE48B4C9508FF7515E /* ClaudeCodeShaping.swift in Sources */,
+				AC1E7A24A4493099F7F29AE9 /* ConfirmPasswordView.swift in Sources */,
 				37C037BF17D918925D0B882D /* Credential.swift in Sources */,
 				F0356E78CAE92B5F3A0B67BD /* CryptoService.swift in Sources */,
 				7132A2CDF55F65B6D684A748 /* Group.swift in Sources */,
@@ -902,6 +921,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				24A0D05C1404CCBE4FA69E41 /* BiometricUnlockUITests.swift in Sources */,
 				A61154DF03CD67BF9A9BA941 /* ByokyMarketingTests.swift in Sources */,
 				0A0B8723BEEA1F628898918C /* ByokySmokeTests.swift in Sources */,
 				ED9639D2CB629C33F51CA6A2 /* OnboardingPasswordTests.swift in Sources */,
