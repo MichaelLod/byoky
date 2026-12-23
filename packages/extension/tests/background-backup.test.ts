@@ -131,6 +131,20 @@ describe('background: a group with a backup key', () => {
     expect(called()).toEqual(['FIRST']);
   });
 
+  it('isn\'t asked for a request the app cancelled', async () => {
+    const { h, sessionKey, answers, called } = await wallet(SECOND_KEY);
+    answers['sk-ant-SECOND'] = () => jsonResponse(CLAUDE('unwanted'));
+    h.fetch.mockImplementation((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+    }));
+    const { port } = h.proxy(APP, { sessionKey, providerId: 'anthropic', url: MESSAGES, body: JSON.stringify(ASK) });
+    await h.until(() => h.fetch.mock.calls.length === 1);
+    port.close();
+    await h.until(() => requestLog(h).length === 1);
+    expect(called()).toEqual(['FIRST']);
+    expect(requestLog(h)[0]).toMatchObject({ status: 499, credentialId: 'a1' });
+  });
+
   it('is left out when its key was deleted', async () => {
     const { answers, ask, called } = await wallet({ providerId: 'anthropic', credentialId: 'gone' });
     answers['sk-ant-FIRST'] = refusal(429);

@@ -38,6 +38,8 @@ export interface FakeProviders {
   holdNext(provider: FakeProviderId): { seen: Promise<SeenRequest>; release: () => void };
   /** Answers every request of `provider` with this error until called with null. */
   fail(provider: FakeProviderId, error: { status: number; headers?: Record<string, string> } | null): void;
+  /** The tokens every following reply reports. */
+  setUsage(usage: { input: number; output: number }): void;
 }
 
 const HOSTS = new Map<string, FakeProviderId>([
@@ -50,7 +52,8 @@ const HOSTS = new Map<string, FakeProviderId>([
 export const LISTED_OPENAI_MODELS = ['gpt-9-nova', 'gpt-5.5', 'text-embedding-3-small'];
 
 const REPLY = 'OK';
-const USAGE = { input: 12, output: 2 };
+const DEFAULT_USAGE = { input: 12, output: 2 };
+const USAGE = { ...DEFAULT_USAGE };
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -226,9 +229,11 @@ const HANDLERS: Record<FakeProviderId, (route: Route, req: SeenRequest, keys: Fa
 
 export async function installFakeProviders(ctx: BrowserContext, keys: FakeKeys): Promise<FakeProviders> {
   const holds = new Map<FakeProviderId, { arrived: (req: SeenRequest) => void; released: Promise<void> }>();
+  Object.assign(USAGE, DEFAULT_USAGE);
   const failures = new Map<FakeProviderId, { status: number; headers?: Record<string, string> }>();
   const fakes: FakeProviders = {
     requests: [],
+    setUsage(usage) { Object.assign(USAGE, usage); },
     fail(provider, error) {
       if (error) failures.set(provider, error);
       else failures.delete(provider);

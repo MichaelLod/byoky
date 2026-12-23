@@ -104,6 +104,26 @@ test('answers while the group\'s own key is over its limit', async () => {
   expect(log.slice(0, 3).map((e) => [e.status, e.backupFor?.status])).toEqual([[200, undefined], [200, 429], [200, 429]]);
 });
 
+test('an app that has spent its monthly cap is refused before any provider is asked', async () => {
+  const { fakes, popup } = wallet;
+  await popup.click('button[title="Connect"]');
+  await popup.getByRole('tab', { name: 'Sessions' }).click();
+  await popup.click('button:has-text("Set limit")');
+  await popup.getByLabel('Monthly cap in US dollars').fill('0.50');
+  await shot('cap-form', '.connected-app-card');
+  await popup.locator('.allowance-form button:has-text("Save")').click();
+  await expect(popup.locator('.allowance-section')).toContainText('/ $0.50');
+
+  // Claude Haiku 4.5: 100,000 new tokens and 80,000 written are 50 cents.
+  fakes!.setUsage({ input: 100_000, output: 80_000 });
+  expect((await ask()).error).toBeNull();
+  await expect(popup.locator('.allowance-section')).toContainText('≈ $0.50 this month');
+  const from = fakes!.requests.length;
+  expect((await ask()).error).toMatchObject({ status: 429, code: 'QUOTA_EXCEEDED', message: expect.stringContaining('has reached its cap of $0.50 for this month') });
+  expect(called(from)).toEqual([]);
+  await shot('cap-reached', '.connected-app-card');
+});
+
 test('the history says so', async () => {
   const { popup } = wallet;
   await popup.click('button[title="Connect"]');

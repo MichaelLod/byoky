@@ -20,7 +20,7 @@ import {
 import { describeOrigin } from '../utils/origin';
 import { useFormInUse } from '../hooks/useFormInUse';
 import { parseTokenLimit } from '../utils/token-limit';
-import { dollarField, parseDollars } from '../utils/cost';
+import { dollarField, estimated, parseDollars } from '../utils/cost';
 
 function timeAgo(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
@@ -200,7 +200,7 @@ export function ConnectedApps() {
           )}
           {(spent > 0 || cap != null) && (
             <div className="allowance-usage-row">
-              <span className="allowance-used">≈ {formatDollars(spent)} this month</span>
+              <span className="allowance-used">{estimated(spent)} this month</span>
               {cap != null && <span className={`allowance-limit ${capReached ? 'over' : ''}`}>/ {formatDollars(cap)}</span>}
             </div>
           )}

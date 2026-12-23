@@ -11,6 +11,7 @@ describe('estimated costs', () => {
     expect(text({ cost: 1_000_000 }, {})).toBe('≈ $1.00+');
     expect(text({}, {})).toBe('no price');
     expect(text({ cost: 0 })).toBe('≈ $0.00');
+    expect(text({ cost: 3 })).toBe('<$0.001');
   });
 
   it('name a subscription and the user\'s own machine', () => {

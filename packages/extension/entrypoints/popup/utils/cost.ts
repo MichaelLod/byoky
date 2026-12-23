@@ -24,12 +24,18 @@ export function sumCosts(entries: Entry[]): CostSum {
   return sum;
 }
 
+/** An estimated amount: `≈ $1.24`, or `<$0.001`. */
+export function estimated(microDollars: number): string {
+  const text = formatDollars(microDollars);
+  return text.startsWith('<') ? text : `≈ ${text}`;
+}
+
 /**
  * A sum in a few characters: `≈ $1.24`, `≈ $1.24+` when part of it has no
  * price, `no price`, `subscription`, `on your device`; empty for nothing.
  */
 export function costText(sum: CostSum): string {
-  if (sum.priced > 0) return `≈ ${formatDollars(sum.microDollars)}${sum.unpriced > 0 ? '+' : ''}`;
+  if (sum.priced > 0) return `${estimated(sum.microDollars)}${sum.unpriced > 0 ? '+' : ''}`;
   if (sum.unpriced > 0) return 'no price';
   if (sum.covered.subscription) return 'subscription';
   return sum.covered.local ? 'on your device' : '';
