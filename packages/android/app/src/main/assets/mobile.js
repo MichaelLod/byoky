@@ -2200,13 +2200,16 @@ ${str(format.definition).trim()}` : "";
       additionalProperties: false
     };
   }
+  var MAX_USER_LENGTH = 64;
+  var OPTIONAL_TOOLS = {
+    web_search: "web search",
+    web_search_preview: "web search",
+    image_generation: "image generation"
+  };
   var BUILT_IN_TOOLS = {
-    web_search: "OpenAI's web search tool (web_search)",
-    web_search_preview: "OpenAI's web search tool (web_search_preview)",
     file_search: "OpenAI's file search tool (file_search)",
     code_interpreter: "OpenAI's code interpreter (code_interpreter)",
     mcp: "a remote MCP server that OpenAI connects to (mcp)",
-    image_generation: "OpenAI's image generation tool (image_generation)",
     computer: "OpenAI's computer use tool (computer)",
     computer_use_preview: "OpenAI's computer use tool (computer_use_preview)"
   };
@@ -2214,6 +2217,7 @@ ${str(format.definition).trim()}` : "";
     const tools = [];
     const names = /* @__PURE__ */ new Map();
     const byKey = /* @__PURE__ */ new Map();
+    const leftOut = /* @__PURE__ */ new Set();
     const add = (tool, namespace, name, entry, parameters) => {
       const key = toolKey(namespace, name);
       const known = byKey.get(key);
@@ -2253,6 +2257,10 @@ ${str(format.definition).trim()}` : "";
             }
             throw unsupported("OpenAI's tool search (tool_search)", "Send the tools themselves instead.");
           default:
+            if (OPTIONAL_TOOLS[str(tool.type)]) {
+              leftOut.add(OPTIONAL_TOOLS[str(tool.type)]);
+              break;
+            }
             throw unsupported(
               BUILT_IN_TOOLS[str(tool.type)] ?? `the built-in tool ${str(tool.type) || "(unnamed)"}`,
               "Turn that tool off in the app, or move the app to a group that uses OpenAI."
@@ -2267,6 +2275,7 @@ ${str(format.definition).trim()}` : "";
     return {
       tools,
       names,
+      leftOut,
       flat: (namespace, name) => byKey.get(toolKey(namespace, name)) ?? flatToolName(str(namespace) || void 0, name)
     };
   }
@@ -2289,6 +2298,9 @@ ${str(format.definition).trim()}` : "";
     const ir = { model: typeof request.model === "string" ? request.model : void 0, system: [], messages: [] };
     if (str(request.instructions)) ir.system.push({ text: str(request.instructions) });
     parseInput(request.input, ir, declared);
+    if (declared.leftOut.size > 0) {
+      ir.system.push({ text: `Not available in this conversation: ${[...declared.leftOut].join(" and ")}. If the task needs it, say so.` });
+    }
     if (typeof request.max_output_tokens === "number") ir.maxTokens = request.max_output_tokens;
     if (typeof request.temperature === "number") ir.temperature = request.temperature;
     if (typeof request.top_p === "number") ir.topP = request.top_p;
@@ -2309,6 +2321,9 @@ ${str(format.definition).trim()}` : "";
     if (choice === "auto" || choice === "none") ir.toolChoice = { type: choice };
     else if (choice === "required") ir.toolChoice = { type: "any" };
     else if (isRecord(choice)) {
+      if (OPTIONAL_TOOLS[str(choice.type)]) {
+        throw unsupported(`a forced ${OPTIONAL_TOOLS[str(choice.type)]} (tool_choice ${str(choice.type)})`, "Move the app to a group that uses OpenAI.");
+      }
       if ((choice.type === "function" || choice.type === "custom") && str(choice.name)) {
         ir.toolChoice = { type: "tool", name: declared.flat(choice.namespace, str(choice.name)) };
       } else if (choice.type === "allowed_tools") {
@@ -2500,7 +2515,7 @@ ${agentMessageText(item)}` }]);
       if (typeof ir.topP === "number") out.top_p = ir.topP;
     }
     if (typeof ir.stream === "boolean") out.stream = ir.stream;
-    if (ir.userId) out.user = ir.userId;
+    if (ir.userId && ir.userId.length <= MAX_USER_LENGTH) out.user = ir.userId;
     if (shared.serviceTier) out.service_tier = shared.serviceTier;
     if (shared.promptCacheKey) out.prompt_cache_key = shared.promptCacheKey;
     const text = {};
@@ -6691,6 +6706,7 @@ data: ${JSON.stringify(data)}
   function autoRouteModelFor(providerId) {
     return Object.prototype.hasOwnProperty.call(AUTO_ROUTE_MODELS, providerId) ? AUTO_ROUTE_MODELS[providerId] : void 0;
   }
+  var MAX_LIMIT_WAIT_MS = 60 * 6e4;
 
   // src/translate/mobile-entry.ts
   var urlImpl = installURLFallback() ? "fallback" : "native";

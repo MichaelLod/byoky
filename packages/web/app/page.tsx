@@ -779,7 +779,7 @@ function Security() {
     { icon: <LockIcon />, title: 'AES-256-GCM', desc: 'PBKDF2 600K iterations. Keychain / Keystore-backed on mobile.' },
     { icon: <ShieldIcon />, title: 'Zero key exposure', desc: 'Keys never leave the wallet. Apps get per-session tokens.' },
     { icon: <EyeIcon />, title: 'Full audit log', desc: 'Every request logged locally with origin, provider, and status.' },
-    { icon: <GaugeIcon />, title: 'Spending caps', desc: 'Token allowances per app. The proxy enforces limits.' },
+    { icon: <GaugeIcon />, title: 'Spending caps', desc: 'Dollars per month or tokens, per app. The wallet stops an app that reaches its cap.' },
     { icon: <ArchiveIcon />, title: 'Encrypted backup', desc: 'Export .byoky files protected by a separate password.' },
     { icon: <CloudOffIcon />, title: 'No servers', desc: 'No accounts, no cloud sync, no relay, no telemetry.' },
   ];

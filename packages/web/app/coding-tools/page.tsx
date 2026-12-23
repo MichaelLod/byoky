@@ -82,8 +82,12 @@ byoky-bridge run claude --model claude-sonnet-5-6`}</Code>
             model while the tool runs.
           </p>
           <p>
-            Give the tool a token limit too. When it is reached the wallet stops the tool&apos;s
-            requests, whatever the tool does.
+            Give the tool a cap in dollars per month too. When it is reached the wallet stops the
+            tool&apos;s requests, whatever the tool does. The amounts are estimates from list prices.
+          </p>
+          <p>
+            A group can also have a backup key. It answers when the first one is over its limit or its
+            provider is down, and the tool carries on.
           </p>
         </Step>
 

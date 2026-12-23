@@ -1333,8 +1333,10 @@ function Errors() {
       <h3>Handling quota errors</h3>
       <p>
         When the user has set a spending cap for your app in their wallet and it runs out, requests
-        fail with HTTP 429 and <code>code: 'QUOTA_EXCEEDED'</code>. Surface this to the user rather
-        than retrying:
+        fail with HTTP 429 and <code>code: 'QUOTA_EXCEEDED'</code>. A cap is a number of tokens, or
+        dollars per calendar month, which the wallet estimates from list prices. Under a dollar cap a
+        model without a known price is refused the same way. The message says which it was and when a
+        monthly cap starts again. Surface this to the user rather than retrying:
       </p>
       <Code lang="typescript">{`const fetch = session.createFetch('anthropic');
 const res = await fetch(url, { method: 'POST', headers, body });
@@ -1643,6 +1645,16 @@ function CrossProviderRouting() {
       <p>
         <strong>No code changes required.</strong> Your app keeps calling its preferred SDK; the
         wallet handles the translation. Live sessions reroute automatically.
+      </p>
+
+      <h3>Backup keys</h3>
+      <p>
+        A user can give a group a backup: another key, or another provider with a model. When the
+        group&apos;s own key is refused, out of credit or over its limit, or its provider is down
+        (HTTP 401, 402, 403, 429 or 5xx, or no connection), the wallet sends the same request to the
+        backup before your app has seen anything. Your app gets one ordinary reply, in the format it
+        asked in, and needs no change. Once a reply has begun, the wallet never switches: a stream that
+        breaks off is reported as broken. If the backup fails too, your app gets the first error.
       </p>
 
       <h3>OpenAI&apos;s Responses API</h3>

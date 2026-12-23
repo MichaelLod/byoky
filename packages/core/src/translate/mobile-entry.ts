@@ -46,6 +46,9 @@ import { installURLFallback } from './url-fallback.js';
 import { modelsForProvider, findModel } from '../models.js';
 import { chatModels, modelListRequest as _modelListRequest, parseModelsList } from '../list-models.js';
 import { autoRouteModelFor as _autoRouteModelFor } from '../routing.js';
+import { costOf as _costOf } from '../cost.js';
+import type { TokenUsage } from '../proxy-utils.js';
+import type { AuthMethod } from '../types.js';
 import {
   detectRequestCapabilities as _detectRequestCapabilities,
   rewriteToolNamesForClaudeCode as _rewriteToolNamesForClaudeCode,
@@ -281,6 +284,16 @@ interface MobileBridge {
   autoRouteModelFor(providerId: string): string | null;
 
   /**
+   * What a request cost, estimated from list prices (core costOf), as JSON:
+   * `{"microDollars":N}`, with `"covered":"subscription"` or `"local"` when it
+   * cost nothing extra, or null when the wallet knows no price. `usageJson`
+   * has inputTokens, outputTokens and, if any, the cached parts
+   * cacheReadTokens, cacheWriteTokens and cacheWriteLongTokens. `atMs` is the
+   * time of the request. With zero tokens it tells whether a price is known.
+   */
+  costOf(usageJson: string, providerId: string, model: string | null, authMethod: string, atMs: number): string | null;
+
+  /**
    * Point a request at the model a group pins within the app's own family
    * (a model override or same-family swap) and fit it to that model's
    * request rules. Mirrors `rewriteRequestModel` in the translate layer.
@@ -453,6 +466,10 @@ const bridge: MobileBridge = {
   },
   autoRouteModelFor(providerId) {
     return _autoRouteModelFor(providerId) ?? null;
+  },
+  costOf(usageJson, providerId, model, authMethod, atMs) {
+    const cost = _costOf(JSON.parse(usageJson) as TokenUsage, { providerId, model: model ?? undefined, authMethod: authMethod as AuthMethod }, new Date(atMs));
+    return cost && JSON.stringify(cost);
   },
   rewriteRequestModel(dstProviderId, url, body, model) {
     return orRefusal(() => _rewriteRequestModel({ dstProviderId, dstModel: model, url }, body));
