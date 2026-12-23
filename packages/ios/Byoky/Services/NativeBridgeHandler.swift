@@ -213,31 +213,29 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
     /// same-family swap or auto-routing) and `{available: false}` otherwise,
     /// so `session.providers[id].available` works for every requested id. An
     /// app that names no providers gets every provider the wallet holds a key
-    /// for, as before. Also returns the providers recorded on the session.
+    /// for, as before; what is left of a setup token is none, so whether its
+    /// provider has one that serves this app is `canServe`'s to say. Also
+    /// returns the providers recorded on the session.
     nonisolated static func connectProviders(
         requested: [String],
         credentials: [Credential],
         canServe: (String) -> Credential?
     ) -> (providers: [String: [String: Any]], sessionProviders: [String]) {
-        func authMethod(_ credential: Credential) -> String {
-            credential.authMethod == .apiKey ? "api_key" : "oauth"
-        }
         var providers: [String: [String: Any]] = [:]
         var sessionProviders: [String] = []
         if requested.isEmpty {
-            for credential in credentials where providers[credential.providerId] == nil {
-                providers[credential.providerId] = ["available": true, "authMethod": authMethod(credential)]
+            var seen: Set<String> = []
+            for credential in credentials where seen.insert(credential.providerId).inserted {
+                guard !credential.isRetired || canServe(credential.providerId) != nil else { continue }
+                providers[credential.providerId] = ["available": true, "authMethod": "api_key"]
                 sessionProviders.append(credential.providerId)
             }
             return (providers, sessionProviders)
         }
         for id in requested where providers[id] == nil {
-            if let credential = canServe(id) {
-                providers[id] = ["available": true, "authMethod": authMethod(credential)]
-                sessionProviders.append(id)
-            } else {
-                providers[id] = ["available": false, "authMethod": "api_key"]
-            }
+            let available = canServe(id) != nil
+            providers[id] = ["available": available, "authMethod": "api_key"]
+            if available { sessionProviders.append(id) }
         }
         return (providers, sessionProviders)
     }
@@ -342,8 +340,9 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         ) else {
             let message = RoutingResolver.noCredentialMessage(
                 requestedProviderId: app.providerId,
-                userCredentialProviderIds: Array(Set(credentials.map(\.providerId))).sorted(),
-                group: group
+                userCredentialProviderIds: Array(Set(credentials.keys.map(\.providerId))).sorted(),
+                group: group,
+                retired: RoutingResolver.isRetired(requestedProviderId: app.providerId, group: group, credentials: credentials)
             )
             deliverProxyError(requestId: app.requestId, code: "PROVIDER_UNAVAILABLE", message: message)
             return
@@ -377,7 +376,7 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             let served = try await UpstreamCall.fetch(
                 first,
                 backup: {
-                    guard let backup = prepareBackup(app, instead: routing, group: group, credentials: credentials),
+                    guard let backup = prepareBackup(app, group: group, credentials: credentials),
                           wallet.coverBackup(reservation, price: backup.price(for: estimate, at: wallet.now)) else { return nil }
                     return backup
                 },
@@ -396,20 +395,21 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
     }
 
     private func prepare(_ app: AppRequest, _ routing: RoutingDecision) throws -> UpstreamCall {
-        try UpstreamCall.prepare(app, routing: routing, timeout: upstreamTimeout, apiKey: wallet.decryptKey(for:))
+        do {
+            return try UpstreamCall.prepare(app, routing: routing, timeout: upstreamTimeout, apiKey: wallet.decryptKey(for:))
+        } catch WalletError.setupToken {
+            throw UpstreamRefusal(code: "PROVIDER_UNAVAILABLE", message: RoutingResolver.retiredMessage)
+        }
     }
 
     /// The call for the group's backup; nil without a usable one, or when the
-    /// request can't go there. Backups are between API keys only: a Claude
-    /// setup token neither has one nor is one.
+    /// request can't go there.
     private func prepareBackup(
-        _ app: AppRequest, instead first: RoutingDecision, group: Group?, credentials: [Credential]
+        _ app: AppRequest, group: Group?, credentials: [Credential]
     ) -> UpstreamCall? {
-        guard first.credential.authMethod == .apiKey,
-              let backup = RoutingResolver.resolveBackup(
-                  requestedProviderId: app.providerId, requestedModel: app.model, group: group, credentials: credentials
-              ),
-              backup.credential.authMethod == .apiKey else { return nil }
+        guard let backup = RoutingResolver.resolveBackup(
+            requestedProviderId: app.providerId, requestedModel: app.model, group: group, credentials: credentials
+        ) else { return nil }
         return try? prepare(app, backup)
     }
 
@@ -432,12 +432,7 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 deliverFailure(requestId: app.requestId, error: error)
             }
         } else {
-            // Give the app back its own tool names.
-            let toolNameRewriter = (200..<300).contains(httpResponse.statusCode)
-                ? ClaudeCodeResponseRewriter(toolNameMap: call.toolNameMap, streaming: isEventStream(httpResponse))
-                : nil
-            await streamResponse(requestId: app.requestId, httpResponse: httpResponse, bytes: served.bytes,
-                                 rewriter: toolNameRewriter, meter: &meter)
+            await streamResponse(requestId: app.requestId, httpResponse: httpResponse, bytes: served.bytes, meter: &meter)
         }
 
         meter.finish()
@@ -456,7 +451,6 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
     ) async throws {
         let engine = TranslationEngine.shared
         let httpResponse = served.response
-        let toolNameMap = served.call.toolNameMap
 
         deliverResponseHeaders(requestId: requestId, httpResponse: httpResponse)
 
@@ -483,9 +477,6 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 engine.translateErrorResponse(contextJson: ctxJson, body: $0, status: httpResponse.statusCode)
             })
         } else if isEventStream(httpResponse) {
-            // Undo tool renames on the Anthropic stream first, then
-            // translate it back to the app's dialect.
-            let toolNameRewriter = ClaudeCodeResponseRewriter(toolNameMap: toolNameMap, streaming: true)
             let streamHandle = try engine.createStreamTranslator(contextJson: ctxJson)
             var releasedExplicitly = false
             var buffer = Data()
@@ -495,23 +486,16 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 guard !upstream.isEmpty else { return }
                 deliverChunk(requestId, try engine.processStreamChunk(handle: streamHandle, chunk: upstream))
             }
-            func rewriteAndTranslate(_ text: String) throws {
-                guard !text.isEmpty else { return }
-                try translateAndDeliver(toolNameRewriter?.process(text) ?? text)
-            }
             var reader = served.bytes.makeAsyncIterator()
             while try await Self.readChunk(into: &buffer, from: &reader, limit: 4096, splitOnNewline: true) {
                 meter.consume(buffer)
-                try rewriteAndTranslate(decoder.decode(buffer))
+                try translateAndDeliver(decoder.decode(buffer))
                 buffer.removeAll(keepingCapacity: true)
             }
             meter.consume(buffer)
             meter.markComplete()
-            try rewriteAndTranslate(decoder.decode(buffer))
-            try rewriteAndTranslate(decoder.finish())
-            if let tail = toolNameRewriter?.finish() {
-                try translateAndDeliver(tail)
-            }
+            try translateAndDeliver(decoder.decode(buffer))
+            try translateAndDeliver(decoder.finish())
             let trailing = try engine.flushStreamTranslator(handle: streamHandle)
             releasedExplicitly = true
             deliverChunk(requestId, trailing)
@@ -529,12 +513,7 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             meter.consume(chunk)
             accumulated.append(chunk)
             meter.markComplete()
-            var upstreamBody = String(decoding: accumulated, as: UTF8.self)
-            if let toolNameRewriter = ClaudeCodeResponseRewriter(toolNameMap: toolNameMap, streaming: false) {
-                _ = toolNameRewriter.process(upstreamBody)
-                upstreamBody = toolNameRewriter.finish()
-            }
-            let translated = try engine.translateResponse(contextJson: ctxJson, body: upstreamBody)
+            let translated = try engine.translateResponse(contextJson: ctxJson, body: String(decoding: accumulated, as: UTF8.self))
             deliver(requestId: requestId, message: [
                 "type": "BYOKY_PROXY_RESPONSE_CHUNK",
                 "requestId": requestId, "chunk": translated,
@@ -616,14 +595,13 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         requestId: String,
         httpResponse: HTTPURLResponse,
         bytes: URLSession.AsyncBytes,
-        rewriter: ClaudeCodeResponseRewriter? = nil,
         meter: inout UsageMeter
     ) async {
         deliverResponseHeaders(requestId: requestId, httpResponse: httpResponse)
         let failure = await streamRawBytes(
             requestId: requestId, bytes: bytes,
             binary: !Self.isTextContentType(contentType(httpResponse)),
-            rewriter: rewriter, meter: &meter
+            meter: &meter
         )
         guard !Task.isCancelled else { return }
         if failure != nil {
@@ -696,7 +674,6 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         requestId: String,
         bytes: URLSession.AsyncBytes,
         binary: Bool = false,
-        rewriter: ClaudeCodeResponseRewriter? = nil,
         meter: inout UsageMeter
     ) async -> Error? {
         var buffer = Data()
@@ -708,9 +685,7 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 deliverBinaryChunk(requestId, chunk)
                 return
             }
-            let text = decoder.decode(chunk)
-            guard !text.isEmpty else { return }
-            deliverChunk(requestId, rewriter?.process(text) ?? text)
+            deliverChunk(requestId, decoder.decode(chunk))
         }
         var failure: Error?
         var reader = bytes.makeAsyncIterator()
@@ -726,13 +701,7 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         }
         meter.consume(buffer)
         emit(buffer)
-        if !binary {
-            let tail = decoder.finish()
-            if !tail.isEmpty { deliverChunk(requestId, rewriter?.process(tail) ?? tail) }
-            if let tail = rewriter?.finish() {
-                deliverChunk(requestId, tail)
-            }
-        }
+        if !binary { deliverChunk(requestId, decoder.finish()) }
         return failure
     }
 

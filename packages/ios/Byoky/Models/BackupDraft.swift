@@ -22,7 +22,7 @@ struct BackupDraft: Equatable {
     init(group: Group?, credentials: [Credential]) {
         guard let group, let backup = group.backup else { return }
         credentialId = backup.credentialId
-            ?? credentials.first { $0.providerId == backup.providerId && $0.authMethod == .apiKey }?.id ?? ""
+            ?? credentials.first { $0.providerId == backup.providerId && !$0.isRetired }?.id ?? ""
         model = backup.model ?? ""
         // Confirmed when it was saved, but only for a group that was local then.
         leavesDevice = Self.leavesDevice(from: group.providerId, to: backup.providerId)
@@ -53,14 +53,8 @@ struct BackupDraft: Equatable {
     /// Keys that can be the backup of a group on `providerId` that uses the
     /// key `own`. The same provider's first: their answers are the most alike.
     static func choices(providerId: String, own: String, credentials: [Credential]) -> [Credential] {
-        let keys = credentials.filter { $0.authMethod == .apiKey && $0.id != own }
+        let keys = credentials.filter { !$0.isRetired && $0.id != own }
         return keys.filter { $0.providerId == providerId } + keys.filter { $0.providerId != providerId }
-    }
-
-    /// Whether the group's own key is a Claude setup token, which takes no backup.
-    static func isOnSetupToken(providerId: String, own: String, credentials: [Credential]) -> Bool {
-        let keys = credentials.filter { $0.providerId == providerId }
-        return (keys.first { $0.id == own } ?? keys.first)?.authMethod == .oauth
     }
 
     /// A group's backup in one line, also when its key is gone.

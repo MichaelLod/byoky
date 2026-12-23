@@ -233,6 +233,7 @@ final class WalletStore: ObservableObject {
         loadAutoLockTime()
         status = .unlocked
         try loadCredentials()
+        deleteSetupTokens()
         try pruneRemovedProviders()
         try loadSessions()
         loadRequestLogs()
@@ -247,10 +248,12 @@ final class WalletStore: ObservableObject {
         try? clearStaleCredentialPins()
         if let password { try migrateCredentials(password: password) }
 
-        AppGroupSync.shared.syncWalletState(
-            isUnlocked: true,
-            providers: credentials.map(\.providerId)
-        )
+        syncUnlockedState()
+    }
+
+    /// Tell the Safari extension which providers there are keys for.
+    private func syncUnlockedState() {
+        AppGroupSync.shared.syncWalletState(isUnlocked: true, providers: credentials.keys.map(\.providerId))
     }
 
     func lock() {
@@ -419,7 +422,7 @@ final class WalletStore: ObservableObject {
 
     // MARK: - Backup (.byoky)
 
-    /// Encrypt every credential into the contents of a `.byoky` file. Requires
+    /// Encrypt every key into the contents of a `.byoky` file. Requires
     /// the wallet's master password again (an unlocked phone alone must not be
     /// enough to walk away with every key). Wrong attempts count toward the
     /// same lockout as unlocking. The PBKDF2-heavy work runs off the main
@@ -433,15 +436,16 @@ final class WalletStore: ObservableObject {
         try await confirmMasterPassword(masterPassword)
         guard masterKey != nil else { throw WalletError.locked }
 
-        let entries = try credentials.map { credential in
-            BackupFile.Entry(
+        let entries = try credentials.keys.compactMap { credential -> BackupFile.Entry? in
+            let secret = try readSecret(of: credential)
+            guard !SetupToken.matches(secret) else { return nil }
+            return BackupFile.Entry(
                 id: credential.id,
                 providerId: credential.providerId,
                 label: credential.label,
-                authMethod: credential.authMethod,
                 createdAt: credential.createdAt,
                 baseUrl: credential.baseUrl,
-                secret: try decryptKey(for: credential)
+                secret: secret
             )
         }
         return try await Task.detached(priority: .userInitiated) {
@@ -456,12 +460,14 @@ final class WalletStore: ObservableObject {
         let toAdd: [BackupFile.Entry]
         let duplicates: Int
         var unsupported: Int { contents.unsupportedCount }
+        var setupTokens: Int { contents.setupTokenCount }
     }
 
     struct BackupImportSummary: Equatable {
         var added: Int
         var duplicates: Int
         var unsupported: Int
+        var setupTokens: Int
     }
 
     /// Step 1 of an import: decrypt and validate the file off the main actor
@@ -488,8 +494,9 @@ final class WalletStore: ObservableObject {
 
     /// Step 2: store what the user confirmed. The merge is recomputed against
     /// the wallet as it is now; new keys get fresh ids, duplicates are
-    /// skipped, nothing existing is changed or removed, and either every new
-    /// key is stored or none is.
+    /// skipped, nothing existing is changed or removed (an Anthropic key from
+    /// a file doesn't take the place of a Claude setup token's entry), and
+    /// either every new key is stored or none is.
     func commitBackupImport(_ preview: BackupImportPreview) throws -> BackupImportSummary {
         guard let key = masterKey else { throw WalletError.locked }
         let plan = BackupFile.plan(preview.contents.entries, existing: try existingBackupEntries())
@@ -503,8 +510,8 @@ final class WalletStore: ObservableObject {
                     id: UUID().uuidString,
                     providerId: entry.providerId,
                     label: entry.label,
-                    authMethod: entry.authMethod,
-                    createdAt: entry.createdAt,
+                    authMethod: .apiKey,
+                    createdAt: dateOfImport(entry),
                     baseUrl: entry.baseUrl
                 )
                 if !entry.secret.isEmpty {
@@ -527,17 +534,21 @@ final class WalletStore: ObservableObject {
             throw error
         }
 
-        if !added.isEmpty {
-            AppGroupSync.shared.syncWalletState(
-                isUnlocked: true,
-                providers: credentials.map(\.providerId)
-            )
-        }
+        if !added.isEmpty { syncUnlockedState() }
         return BackupImportSummary(
             added: added.count,
             duplicates: plan.duplicateCount,
-            unsupported: preview.unsupported
+            unsupported: preview.unsupported,
+            setupTokens: preview.setupTokens
         )
+    }
+
+    /// The entry's own date, but before that of what is left of a setup token:
+    /// automatic routing takes a provider's newest key, and a newer one from
+    /// a file would get the token's apps, and their bill.
+    private func dateOfImport(_ entry: BackupFile.Entry) -> Date {
+        let retired = credentials.filter { $0.isRetired && $0.providerId == entry.providerId }.map(\.createdAt).min()
+        return min(entry.createdAt, retired?.addingTimeInterval(-0.001) ?? .distantFuture)
     }
 
     /// The wallet's keys in backup form, for duplicate detection. A stored
@@ -549,7 +560,6 @@ final class WalletStore: ObservableObject {
             return BackupFile.Entry(
                 providerId: credential.providerId,
                 label: credential.label,
-                authMethod: credential.authMethod,
                 createdAt: credential.createdAt,
                 baseUrl: Provider.find(credential.providerId)?.requiresCustomBaseUrl == true ? credential.baseUrl : nil,
                 secret: secret
@@ -959,7 +969,7 @@ final class WalletStore: ObservableObject {
     /// the master password (`migrateCredentials`).
     private func hasKeysToMigrate() -> Bool {
         let stored = (try? keychain.loadCodable(key: credentialsKey, as: [Credential].self)) ?? []
-        return stored.contains { credential in
+        return stored.keys.contains { credential in
             guard let encrypted = try? keychain.loadString(key: "key_\(credential.id)") else { return false }
             return !encrypted.hasPrefix("v2:")
         }
@@ -967,10 +977,14 @@ final class WalletStore: ObservableObject {
 
     // MARK: - Credentials
 
-    func addCredential(providerId: String, label: String, apiKey: String, authMethod: AuthMethod = .apiKey, baseUrl: String? = nil) throws {
+    /// An Anthropic key takes the place of what is left of Claude setup
+    /// tokens: in the list, since an app without a group uses its provider's
+    /// first key, and in the groups that named one.
+    func addCredential(providerId: String, label: String, apiKey: String, baseUrl: String? = nil) throws {
         guard let key = masterKey else { throw WalletError.locked }
+        guard !SetupToken.matches(apiKey) else { throw WalletError.setupToken }
 
-        let credential = Credential.create(providerId: providerId, label: label, authMethod: authMethod, baseUrl: baseUrl)
+        let credential = Credential.create(providerId: providerId, label: label, baseUrl: baseUrl)
         // Local providers may legitimately have an empty key (unauthenticated
         // server). Only encrypt + store ciphertext when a key was supplied.
         if !apiKey.isEmpty {
@@ -978,13 +992,33 @@ final class WalletStore: ObservableObject {
             try keychain.saveString(key: "key_\(credential.id)", value: "v2:" + encrypted)
         }
 
-        credentials.append(credential)
+        let retired = credentials.filter { $0.isRetired && $0.providerId == providerId }.map(\.id)
+        credentials.insert(credential, at: credentials.firstIndex { retired.contains($0.id) } ?? credentials.endIndex)
         try saveCredentials()
+        if !retired.isEmpty { replace(Set(retired), with: credential.id) }
 
-        AppGroupSync.shared.syncWalletState(
-            isUnlocked: true,
-            providers: credentials.map(\.providerId)
-        )
+        syncUnlockedState()
+    }
+
+    /// Move the groups from the entries of `retired` setup tokens to a new
+    /// key, then remove those. When the groups can't be saved, both stay as
+    /// they were: the key has been added all the same.
+    private func replace(_ retired: Set<String>, with id: String) {
+        let before = groups
+        for idx in groups.indices {
+            if let pinned = groups[idx].credentialId, retired.contains(pinned) { groups[idx].credentialId = id }
+            if let backup = groups[idx].backup?.credentialId, retired.contains(backup) { groups[idx].backup?.credentialId = id }
+        }
+        do {
+            if groups != before { try saveGroups() }
+        } catch {
+            groups = before
+            return
+        }
+        // An entry stays as long as its token can't be deleted.
+        credentials.removeAll { retired.contains($0.id) && (try? keychain.delete(key: "key_\($0.id)")) != nil }
+        // Not saved, they are back at the next unlock, with no group on them.
+        try? saveCredentials()
     }
 
     func updateCredentialLabel(id: String, newLabel: String) throws {
@@ -1022,13 +1056,19 @@ final class WalletStore: ObservableObject {
         // like the extension does; a stale pin would fail every request.
         try clearStaleCredentialPins()
 
-        AppGroupSync.shared.syncWalletState(
-            isUnlocked: true,
-            providers: credentials.map(\.providerId)
-        )
+        syncUnlockedState()
     }
 
+    /// The key to send. Never a setup token, also while one couldn't be
+    /// deleted yet (`deleteSetupTokens`).
     func decryptKey(for credential: Credential) throws -> String {
+        guard !credential.isRetired else { throw WalletError.setupToken }
+        let secret = try readSecret(of: credential)
+        guard !SetupToken.matches(secret) else { throw WalletError.setupToken }
+        return secret
+    }
+
+    private func readSecret(of credential: Credential) throws -> String {
         guard let key = masterKey else { throw WalletError.locked }
 
         // Local providers (Ollama, LM Studio) may be stored with no key at
@@ -1050,6 +1090,26 @@ final class WalletStore: ObservableObject {
 
     // MARK: - Migration
 
+    /// Delete the Claude setup tokens an earlier version stored, also as an
+    /// Anthropic API key, which 1.2.0 let through. Their entries stay, without
+    /// a token, until the user decides what their apps use
+    /// (`Credential.isRetired`). Runs on every unlock: one that couldn't be
+    /// deleted is tried again.
+    private func deleteSetupTokens() {
+        let asKeys = Set(credentials.keys.filter { credential in
+            credential.providerId == "anthropic" && (try? readSecret(of: credential)).map(SetupToken.matches) == true
+        }.map(\.id))
+        var saved = true
+        if !asKeys.isEmpty {
+            credentials = credentials.map { asKeys.contains($0.id) ? $0.retired : $0 }
+            saved = (try? saveCredentials()) != nil
+        }
+        // One stays until its entry is known to say what it was.
+        for credential in credentials where credential.isRetired && (saved || !asKeys.contains(credential.id)) {
+            try? keychain.delete(key: "key_\(credential.id)")
+        }
+    }
+
     /// Drop any stored credentials that reference providers we've removed from
     /// the registry (e.g. replicate, huggingface, the legacy "azure-openai" id).
     /// Runs once per unlock; cheap if there's nothing to do.
@@ -1066,7 +1126,7 @@ final class WalletStore: ObservableObject {
     private func migrateCredentials(password: String) throws {
         guard let key = masterKey else { return }
 
-        for credential in credentials {
+        for credential in credentials.keys {
             let encrypted: String
             do {
                 encrypted = try keychain.loadString(key: "key_\(credential.id)")
@@ -1446,6 +1506,7 @@ final class WalletStore: ObservableObject {
 
     /// Drop group pins to keys that no longer exist (removed here, or left
     /// behind by older builds). The group then uses any key of its provider.
+    /// What is left of a setup token exists, so its groups keep their pin.
     private func clearStaleCredentialPins() throws {
         let ids = Set(credentials.map(\.id))
         var changed = false
@@ -1502,6 +1563,7 @@ final class WalletStore: ObservableObject {
         case providerInvalid
         case credentialNotFound
         case credentialMismatch
+        case credentialRetired
         case backupProviderInvalid
         case backupKeyNotFound
         case backupKeyMismatch
@@ -1517,6 +1579,7 @@ final class WalletStore: ObservableObject {
             case .providerInvalid: return "Invalid provider"
             case .credentialNotFound: return "Credential not found"
             case .credentialMismatch: return "Credential does not match provider"
+            case .credentialRetired: return "Claude setup tokens are no longer supported. Pick an API key."
             case .backupProviderInvalid: return "Invalid backup provider"
             case .backupKeyNotFound: return "Backup key not found"
             case .backupKeyMismatch: return "Backup key does not match its provider"
@@ -1534,7 +1597,7 @@ final class WalletStore: ObservableObject {
         if let id = backup.credentialId {
             guard let key = credentials.first(where: { $0.id == id }) else { throw GroupError.backupKeyNotFound }
             guard key.providerId == backup.providerId else { throw GroupError.backupKeyMismatch }
-            guard key.authMethod == .apiKey else { throw GroupError.backupNotAnAPIKey }
+            guard !key.isRetired else { throw GroupError.backupNotAnAPIKey }
         }
         return GroupBackup(providerId: backup.providerId, credentialId: backup.credentialId, model: backup.model.trimmedNilIfEmpty)
     }
@@ -1553,6 +1616,7 @@ final class WalletStore: ObservableObject {
         if let credentialId {
             guard let cred = credentials.first(where: { $0.id == credentialId }) else { throw GroupError.credentialNotFound }
             guard cred.providerId == providerId else { throw GroupError.credentialMismatch }
+            guard !cred.isRetired else { throw GroupError.credentialRetired }
         }
         if groups.contains(where: { $0.name.lowercased() == trimmed.lowercased() }) {
             throw GroupError.nameDuplicate
@@ -1602,6 +1666,8 @@ final class WalletStore: ObservableObject {
             if let value {
                 guard let cred = credentials.first(where: { $0.id == value }) else { throw GroupError.credentialNotFound }
                 guard cred.providerId == next.providerId else { throw GroupError.credentialMismatch }
+                // A group on one may stay there, but none is moved to it.
+                guard !cred.isRetired || value == groups[idx].credentialId else { throw GroupError.credentialRetired }
                 next.credentialId = value
             } else {
                 next.credentialId = nil
@@ -1691,6 +1757,7 @@ enum WalletError: LocalizedError {
     case lockedOut(Int)
     case invalidInput
     case invalidEndpoint
+    case setupToken
     case biometricsUnavailable(String)
     case biometricsNotConfirmed(BiometricStatus.Kind)
 
@@ -1704,6 +1771,7 @@ enum WalletError: LocalizedError {
         case .lockedOut(let seconds): return "Too many attempts. Try again in \(seconds)s"
         case .invalidInput: return "Invalid input"
         case .invalidEndpoint: return "Enter a valid endpoint address"
+        case .setupToken: return SetupToken.refusal
         case .biometricsUnavailable(let why): return why
         case .biometricsNotConfirmed(let kind): return "\(kind.rawValue) wasn't confirmed, so it stays off"
         }

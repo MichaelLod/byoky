@@ -13,6 +13,7 @@ enum WalletStatsTarget: Identifiable, Equatable {
 struct WalletView: View {
     @EnvironmentObject var wallet: WalletStore
     @State private var showAddCredential = false
+    @State private var showAddAnthropicKey = false
     @State private var showSettings = false
     @State private var statsTarget: WalletStatsTarget?
     @State private var renamingCredential: Credential?
@@ -68,6 +69,9 @@ struct WalletView: View {
             }
             .sheet(isPresented: $showAddCredential) {
                 AddCredentialView()
+            }
+            .sheet(isPresented: $showAddAnthropicKey) {
+                AddCredentialView(provider: Provider.find("anthropic"))
             }
             .sheet(isPresented: $showSettings) {
                 NavigationStack {
@@ -126,15 +130,19 @@ struct WalletView: View {
                 Button("Cancel", role: .cancel) {
                     removingCredential = nil
                 }
-            } message: { _ in
-                Text("Apps using this key lose access to it. This can't be undone unless you have a backup that includes it.")
+            } message: { credential in
+                if !credential.isRetired {
+                    Text("Apps using this key lose access to it. This can't be undone unless you have a backup that includes it.")
+                } else if !wallet.credentials.keys.isEmpty {
+                    Text("Apps that used it will use the other keys in this wallet, which may cost money.")
+                }
             }
         }
     }
 
     /// Status, the screen title and Muninn keeping watch.
     private var header: some View {
-        let count = wallet.credentials.count
+        let count = wallet.credentials.keys.count
         return ScreenHeader(
             title: "Wallet",
             status: "Unlocked · \(count) key\(count == 1 ? "" : "s")"
@@ -186,20 +194,27 @@ struct WalletView: View {
 
     @ViewBuilder
     private var credentialsSection: some View {
-        SectionLabel("\(wallet.credentials.count) credential\(wallet.credentials.count == 1 ? "" : "s")")
+        let count = wallet.credentials.keys.count
+        SectionLabel("\(count) credential\(count == 1 ? "" : "s")")
             .walletListRow(top: 10, bottom: 2)
 
         ForEach(wallet.credentials) { credential in
-            CredentialRow(
-                credential: credential,
-                usage: providerUsage(for: credential.providerId),
-                onOpenStats: { statsTarget = .credential(credential.id) },
-                onEditEndpoint: { editingEndpointFor = credential },
-                onRename: {
-                    renameDraft = credential.label
-                    renamingCredential = credential
+            SwiftUI.Group {
+                if credential.isRetired {
+                    RetiredCredentialRow(credential: credential, onAddKey: { showAddAnthropicKey = true })
+                } else {
+                    CredentialRow(
+                        credential: credential,
+                        usage: providerUsage(for: credential.providerId),
+                        onOpenStats: { statsTarget = .credential(credential.id) },
+                        onEditEndpoint: { editingEndpointFor = credential },
+                        onRename: {
+                            renameDraft = credential.label
+                            renamingCredential = credential
+                        }
+                    )
                 }
-            )
+            }
             .walletListRow(top: 5, bottom: 5)
         }
         // Swipe-to-delete asks first; a full swipe used to remove the key
@@ -385,6 +400,43 @@ struct CredentialUsage {
     var outputTokens: Int
 }
 
+/// What is left of a Claude setup token: why it no longer works, and what to
+/// do instead. There is nothing to open, rename or count.
+struct RetiredCredentialRow: View {
+    let credential: Credential
+    let onAddKey: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 14) {
+                ProviderTile(providerId: credential.providerId, size: 40)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(credential.label)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Theme.bone)
+                    Text("No longer supported")
+                        .uppercaseDisplay()
+                        .font(.mono(11, relativeTo: .caption2))
+                        .tracking(0.8)
+                        .foregroundStyle(Theme.amber)
+                }
+            }
+
+            Text("Byoky no longer supports Claude subscriptions, because Anthropic's terms don't allow it. The token has been deleted here. Add an Anthropic API key to go on.")
+                .font(.caption)
+                .foregroundStyle(Theme.fog)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button("Add API key", action: onAddKey)
+                .buttonStyle(.retroGhost)
+                .accessibilityIdentifier("wallet.credential.retired.addKey")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .retroCard(border: Theme.seamStrong)
+    }
+}
+
 struct CredentialRow: View {
     let credential: Credential
     let usage: CredentialUsage
@@ -513,13 +565,12 @@ struct CredentialRow: View {
         .accessibilityIdentifier("wallet.credential.rename")
     }
 
-    /// Named as in Add Credential and the backup preview.
     private var badge: some View {
-        Text(credential.authMethod == .apiKey ? "API Key" : "Setup Token")
+        Text("API Key")
             .uppercaseDisplay()
             .font(.mono(11, relativeTo: .caption2))
             .tracking(0.8)
-            .foregroundStyle(credential.authMethod == .apiKey ? Theme.fog : Theme.phosphor)
+            .foregroundStyle(Theme.fog)
             .lineLimit(1)
             .fixedSize()
     }

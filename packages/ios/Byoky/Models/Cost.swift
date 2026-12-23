@@ -9,7 +9,7 @@ enum RequestCost: Equatable {
     case covered(Coverage)
 
     enum Coverage: String, Codable {
-        /// A Claude setup token.
+        /// A Claude setup token. Only in logs from before 1.3.0.
         case subscription
         /// A server on the user's own machine.
         case local

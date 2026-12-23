@@ -21,7 +21,8 @@ final class BackupRuleTests: XCTestCase {
                 createdAt: Date(timeIntervalSince1970: 0)
             )
             let credentials = try XCTUnwrap(c["credentials"] as? [[String: Any]], name).map { k in
-                Credential(id: k["id"] as? String ?? "", providerId: k["providerId"] as? String ?? "", label: "key", authMethod: .apiKey,
+                Credential(id: k["id"] as? String ?? "", providerId: k["providerId"] as? String ?? "", label: "key",
+                           authMethod: try XCTUnwrap(AuthMethod(rawValue: k["authMethod"] as? String ?? "api_key"), name),
                            createdAt: Date(timeIntervalSince1970: ((k["createdAt"] as? NSNumber)?.doubleValue ?? 0) / 1000), baseUrl: nil)
             }
             let decision = RoutingResolver.resolveBackup(requestedProviderId: requested, requestedModel: "m", group: group, credentials: credentials)
@@ -92,13 +93,6 @@ final class BackupRuleTests: XCTestCase {
 
     func testChoicesAreAPIKeysWithTheGroupsProviderFirst() {
         XCTAssertEqual(BackupDraft.choices(providerId: "anthropic", own: "a1", credentials: all).map(\.id), ["a2", "o1", "d1", "l1"])
-    }
-
-    func testASetupTokenTakesNoBackup() {
-        XCTAssertTrue(BackupDraft.isOnSetupToken(providerId: "anthropic", own: "oat", credentials: all))
-        XCTAssertFalse(BackupDraft.isOnSetupToken(providerId: "anthropic", own: "", credentials: all))
-        XCTAssertTrue(BackupDraft.isOnSetupToken(providerId: "anthropic", own: "", credentials: [token, claude]))
-        XCTAssertFalse(BackupDraft.isOnSetupToken(providerId: "openai", own: "", credentials: all))
     }
 
     func testAnotherProviderNeedsAModelUnlessRoutingHasOne() {
@@ -182,16 +176,15 @@ final class BackupProxyTests: XCTestCase {
     private var first: Credential!
     private var group: Group!
 
-    /// A group on the key `sk-ant-FIRST`, with `sk-ant-SECOND`, `sk-OPENAI`
-    /// and a setup token in the wallet too.
-    private func start(backup: (([String: Credential]) -> GroupBackup)?, own: String = "FIRST", model: String? = nil) async throws {
+    /// A group on the key `sk-ant-FIRST`, with `sk-ant-SECOND` and
+    /// `sk-OPENAI` in the wallet too.
+    private func start(backup: (([String: Credential]) -> GroupBackup)?, model: String? = nil) async throws {
         harness = try await BridgeHarness.make(self, provider: "openai")
         let wallet = harness.wallet
         try wallet.addCredential(providerId: "anthropic", label: "FIRST", apiKey: "sk-ant-api03-FIRST")
         try wallet.addCredential(providerId: "anthropic", label: "SECOND", apiKey: "sk-ant-api03-SECOND")
-        try wallet.addCredential(providerId: "anthropic", label: "TOKEN", apiKey: "sk-ant-oat01-TOKEN", authMethod: .oauth)
         let keys = Dictionary(uniqueKeysWithValues: wallet.credentials.map { ($0.label, $0) })
-        first = keys[own]
+        first = keys["FIRST"]
         group = try wallet.createGroup(name: "G", providerId: "anthropic", credentialId: first.id, model: model, backup: backup?(keys))
         try wallet.setAppGroup(origin: BridgeHarness.origin, groupId: group.id)
     }
@@ -320,21 +313,12 @@ final class BackupProxyTests: XCTestCase {
         XCTAssertEqual(called, ["FIRST"])
     }
 
-    func testASetupTokenNeverHasOne() async throws {
-        try await start(backup: second, own: "TOKEN")
-        StubUpstream.script(["TOKEN": Self.refusal(429), "SECOND": Self.claude("unwanted")])
-        let reply = try await send()
-        XCTAssertEqual(reply.status, 429)
-        XCTAssertEqual(called, ["TOKEN"])
-    }
-
     func testTheStoreRefusesWhatCannotWork() async throws {
         try await start(backup: nil)
         let keys = Dictionary(uniqueKeysWithValues: wallet.credentials.map { ($0.label, $0) })
         func refusal(_ backup: GroupBackup, id: String? = nil) -> String? {
             do { try wallet.updateGroup(id: id ?? group.id, backup: .some(backup)); return nil } catch { return error.localizedDescription }
         }
-        XCTAssertEqual(refusal(.init(providerId: "anthropic", credentialId: keys["TOKEN"]!.id)), "A backup has to be an API key")
         XCTAssertEqual(refusal(.init(providerId: "openai", credentialId: keys["SECOND"]!.id)), "Backup key does not match its provider")
         XCTAssertEqual(refusal(.init(providerId: "openai", credentialId: "gone")), "Backup key not found")
         XCTAssertEqual(refusal(.init(providerId: "nope")), "Invalid backup provider")

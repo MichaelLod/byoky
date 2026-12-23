@@ -326,44 +326,6 @@ extension ButtonStyle where Self == BracketButtonStyle {
     static func bracket(_ color: Color) -> BracketButtonStyle { BracketButtonStyle(color: color) }
 }
 
-/// A square segmented control; the selected option is filled violet.
-struct RetroSegmentedPicker<Value: Hashable>: View {
-    struct Option {
-        let value: Value
-        let title: String
-        var accessibilityIdentifier: String?
-    }
-
-    let options: [Option]
-    @Binding var selection: Value
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(options, id: \.value) { option in
-                let selected = option.value == selection
-                Button {
-                    selection = option.value
-                } label: {
-                    Text(option.title)
-                        .uppercaseDisplay()
-                        .font(.mono(13, weight: .medium, relativeTo: .subheadline))
-                        .tracking(0.8)
-                        .foregroundStyle(selected ? .white : Theme.fog)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(selected ? Theme.violet : .clear)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier(option.accessibilityIdentifier ?? "")
-            }
-        }
-        .background(Theme.void)
-        .overlay(Rectangle().strokeBorder(Theme.seamStrong, lineWidth: 1))
-        .accessibilityElement(children: .contain)
-    }
-}
-
 // MARK: - Fields, cards and lists
 
 extension View {

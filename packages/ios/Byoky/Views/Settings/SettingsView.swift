@@ -94,7 +94,7 @@ struct SettingsView: View {
             } label: {
                 Label("Export Backup", systemImage: "square.and.arrow.up")
             }
-            .disabled(wallet.credentials.isEmpty)
+            .disabled(wallet.credentials.keys.isEmpty)
             .accessibilityIdentifier("settings.exportBackup")
 
             Button {
@@ -106,7 +106,7 @@ struct SettingsView: View {
         } header: {
             ListHeader("Backup")
         } footer: {
-            ListFooter(wallet.credentials.isEmpty
+            ListFooter(wallet.credentials.keys.isEmpty
                 ? "Add a key before exporting. You can import a .byoky backup from the Byoky extension or another device."
                 : "Keys in this app live only on this device. Export an encrypted .byoky file to back them up or move them to another device — the Byoky extension (also in Safari) and Android app can import it too.")
         }

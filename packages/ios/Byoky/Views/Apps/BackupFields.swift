@@ -17,30 +17,19 @@ struct BackupFields: View {
     private var isGone: Bool { !draft.credentialId.isEmpty && !wallet.credentials.contains { $0.id == draft.credentialId } }
 
     var body: some View {
-        if BackupDraft.isOnSetupToken(providerId: providerId, own: ownKey, credentials: wallet.credentials) {
+        picker
+        if let key { modelField(key) }
+        if let key, BackupDraft.leavesDevice(from: providerId, to: key.providerId) {
             Section {
-                Text("A group on a Claude setup token can’t have a backup. Backups work between API keys.")
-                    .font(.caption)
-                    .foregroundStyle(Theme.fog)
-            } header: {
-                ListHeader("Backup key (optional)")
-            }
-            .retroRow()
-        } else {
-            picker
-            if let key { modelField(key) }
-            if let key, BackupDraft.leavesDevice(from: providerId, to: key.providerId) {
-                Section {
-                    Toggle(isOn: $draft.leavesDevice) {
-                        Text("When \(name(providerId)) doesn’t answer, prompts leave this device and go to \(name(key.providerId)). I want that.")
-                            .font(.callout)
-                            .foregroundStyle(Theme.bone)
-                    }
-                    .tint(Theme.violet)
-                    .accessibilityIdentifier("groupEditor.backup.leavesDevice")
+                Toggle(isOn: $draft.leavesDevice) {
+                    Text("When \(name(providerId)) doesn’t answer, prompts leave this device and go to \(name(key.providerId)). I want that.")
+                        .font(.callout)
+                        .foregroundStyle(Theme.bone)
                 }
-                .retroRow(border: Theme.amber)
+                .tint(Theme.violet)
+                .accessibilityIdentifier("groupEditor.backup.leavesDevice")
             }
+            .retroRow(border: Theme.amber)
         }
     }
 

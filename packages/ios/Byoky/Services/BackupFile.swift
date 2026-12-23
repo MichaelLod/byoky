@@ -21,7 +21,7 @@ extension UTType {
 /// its own under the export password with the same scheme:
 ///
 ///     encryptedKey          api_key credentials ("" for keyless local servers)
-///     encryptedAccessToken  oauth credentials (Anthropic setup token)
+///     encryptedAccessToken  oauth credentials (only written before 1.3.0)
 ///
 /// `baseUrl` is only written for providers without a fixed host. Older files
 /// may also carry `lastUsedAt`, `gifts` / `giftedCredentials`; they are ignored.
@@ -33,8 +33,9 @@ extension UTType {
 ///     base URL (`Provider.customBaseUrl`), are skipped;
 ///   - `baseUrl` is dropped for fixed-host providers, `createdAt` is capped
 ///     at now, and labels are trimmed to 200 characters.
-/// iOS additionally skips credentials it can't use (OAuth other than an
-/// Anthropic setup token, expired OAuth, a non-local entry with no key).
+/// iOS additionally skips credentials it can't use (another provider's OAuth,
+/// a non-local entry with no key). Claude setup tokens are skipped everywhere,
+/// also one that was saved as an API key, and counted by themselves.
 ///
 /// Everything here is synchronous and runs one PBKDF2 (600k iterations) per
 /// secret, so callers run it off the main actor.
@@ -78,7 +79,6 @@ enum BackupFile {
         var id: String?
         var providerId: String
         var label: String
-        var authMethod: AuthMethod
         var createdAt: Date
         var baseUrl: String?
         var secret: String
@@ -90,6 +90,8 @@ enum BackupFile {
         /// Skipped entries: unknown providers, missing or unsafe base URLs,
         /// and credentials iOS can't use.
         var unsupportedCount: Int
+        /// Claude setup tokens, which were left out.
+        var setupTokenCount = 0
     }
 
     struct MergePlan: Equatable {
@@ -117,18 +119,14 @@ enum BackupFile {
                 "id": entry.id ?? UUID().uuidString,
                 "providerId": entry.providerId,
                 "label": entry.label,
-                "authMethod": entry.authMethod.rawValue,
+                "authMethod": AuthMethod.apiKey.rawValue,
                 "createdAt": epochMillis(entry.createdAt),
             ]
             if let baseUrl = entry.baseUrl, !baseUrl.isEmpty,
                Provider.find(entry.providerId)?.requiresCustomBaseUrl == true {
                 out["baseUrl"] = baseUrl
             }
-            let encrypted = entry.secret.isEmpty ? "" : try crypto.encrypt(plaintext: entry.secret, password: password)
-            switch entry.authMethod {
-            case .apiKey: out["encryptedKey"] = encrypted
-            case .oauth: out["encryptedAccessToken"] = encrypted
-            }
+            out["encryptedKey"] = entry.secret.isEmpty ? "" : try crypto.encrypt(plaintext: entry.secret, password: password)
             credentials.append(out)
             progress?(Double(index + 1) / totalSteps)
         }
@@ -217,8 +215,15 @@ enum BackupFile {
 
         var usable: [FileCredential] = []
         var unsupported = 0
+        var setupTokens = 0
         for credential in parsed {
-            if isUsable(credential, now: now) { usable.append(credential) } else { unsupported += 1 }
+            if credential.isSetupToken {
+                setupTokens += 1
+            } else if isUsable(credential) {
+                usable.append(credential)
+            } else {
+                unsupported += 1
+            }
         }
 
         let totalSteps = Double(usable.count + 1)
@@ -237,18 +242,21 @@ enum BackupFile {
             } else {
                 secret = ""
             }
+            progress?(Double(index + 2) / totalSteps)
+            if SetupToken.matches(secret) {
+                setupTokens += 1
+                continue
+            }
             entries.append(Entry(
                 id: nil,
                 providerId: credential.providerId,
                 label: credential.label,
-                authMethod: credential.authMethod,
                 createdAt: credential.createdAt,
                 baseUrl: credential.baseUrl,
                 secret: secret
             ))
-            progress?(Double(index + 2) / totalSteps)
         }
-        return Contents(entries: entries, unsupportedCount: unsupported)
+        return Contents(entries: entries, unsupportedCount: unsupported, setupTokenCount: setupTokens)
     }
 
     /// Merge, never replace: everything new is added; entries that duplicate
@@ -277,9 +285,10 @@ enum BackupFile {
         let createdAt: Date
         /// Sanitized: nil unless the provider needs one and it's safe.
         let baseUrl: String?
-        let expiresAt: Date?
         /// encryptedKey for api_key, encryptedAccessToken for oauth.
         let encryptedSecret: String?
+
+        var isSetupToken: Bool { providerId == "anthropic" && authMethod == .oauth }
 
         /// Field rules match `parseFileCredential` in vault-file.ts.
         init?(_ raw: Any, now: Date) {
@@ -313,18 +322,11 @@ enum BackupFile {
             // only a safe one is kept; fixed-host providers lose it here.
             let rawBaseUrl = c["baseUrl"] as? String
             baseUrl = Provider.customBaseUrl(for: providerId, credentialBaseUrl: rawBaseUrl) != nil ? rawBaseUrl : nil
-            expiresAt = number(c["expiresAt"]).map { Date(timeIntervalSince1970: $0 / 1000) }
         }
     }
 
-    private static func isUsable(_ credential: FileCredential, now: Date) -> Bool {
-        guard let provider = Provider.find(credential.providerId) else { return false }
-        if credential.authMethod == .oauth {
-            // iOS can only use Anthropic setup tokens, and can't refresh an
-            // expired OAuth access token.
-            guard credential.providerId == "anthropic" else { return false }
-            if let expiresAt = credential.expiresAt, expiresAt <= now { return false }
-        }
+    private static func isUsable(_ credential: FileCredential) -> Bool {
+        guard credential.authMethod == .apiKey, let provider = Provider.find(credential.providerId) else { return false }
         // Azure/Ollama/LM Studio need a safe base URL of their own.
         if provider.requiresCustomBaseUrl && credential.baseUrl == nil { return false }
         if !Provider.isLocal(credential.providerId) && (credential.encryptedSecret ?? "").isEmpty { return false }
