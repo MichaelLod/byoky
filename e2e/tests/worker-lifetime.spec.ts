@@ -220,7 +220,7 @@ test.describe('the extension background outlives a long request and a pending co
       expect(await wallet.send('setupWallet', { passwordHash: await hashPassword(PASSWORD) })).toEqual({ success: true });
       expect(await wallet.send('unlock', { password: PASSWORD })).toEqual({ success: true });
       expect(await wallet.send('addCredential', {
-        providerId: 'ollama', label: 'local', value: '', authMethod: 'api_key', baseUrl: `http://localhost:${upstreamPort}`,
+        providerId: 'ollama', label: 'local', value: '', baseUrl: `http://localhost:${upstreamPort}`,
       })).toEqual({ success: true });
 
       const ctx = setup.contexts()[0];

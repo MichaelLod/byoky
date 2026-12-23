@@ -74,7 +74,7 @@ async function setupWallet(w: Wallet) {
   await w.popup.waitForSelector('#confirm', { timeout: 10_000 });
   await w.popup.fill('#confirm', PASSWORD);
   await w.popup.click('button:has-text("Create wallet")');
-  await expect(w.popup.locator('text=No API keys or tokens yet')).toBeVisible({ timeout: 30_000 });
+  await expect(w.popup.locator('text=No API keys yet')).toBeVisible({ timeout: 30_000 });
 }
 
 async function addCredential(w: Wallet, providerId: string, label: string, apiKey: string) {
@@ -83,14 +83,6 @@ async function addCredential(w: Wallet, providerId: string, label: string, apiKe
   await w.popup.click('button.fab-button');
   await w.popup.waitForSelector('#provider');
   await w.popup.selectOption('#provider', providerId);
-  // Anthropic setup tokens (sk-ant-oat01-…) must route through the OAuth
-  // auth-method path so the extension adds the required
-  // anthropic-dangerous-direct-browser-access header. Without this,
-  // browser-origin requests are 401'd by Anthropic.
-  const isSetupToken = providerId === 'anthropic' && apiKey.startsWith('sk-ant-oat01-');
-  if (isSetupToken) {
-    await w.popup.click('.auth-toggle-btn:has-text("Setup Token")');
-  }
   await w.popup.fill('#label', label);
   await w.popup.fill('#apiKey', apiKey);
   await w.popup.click('button:has-text("Save")');

@@ -160,10 +160,6 @@ async function openAddCredential(popup: Page) {
 
 async function fillCredential(popup: Page, providerId: ProviderId, label: string, apiKey: string) {
   await popup.selectOption('#provider', providerId);
-  // Anthropic setup tokens (sk-ant-oat01-…) go through the Setup Token toggle.
-  if (providerId === 'anthropic' && apiKey.startsWith('sk-ant-oat01-')) {
-    await popup.click('.auth-toggle-btn:has-text("Setup Token")').catch(() => {});
-  }
   await popup.fill('#label', label);
   await popup.fill('#apiKey', apiKey);
 }
@@ -258,7 +254,7 @@ test('capture extension popup screens for marketing', async () => {
     await popup.click('button:has-text("Create wallet")');
 
     // ── 2. Empty wallet ──────────────────────────────────────────────────
-    await expect(popup.locator('text=No API keys or tokens yet')).toBeVisible({ timeout: 30_000 });
+    await expect(popup.locator('text=No API keys yet')).toBeVisible({ timeout: 30_000 });
     await snap(popup, '05-dashboard-empty');
 
     // ── 3. Add credential (form is always captured; filled only with a key)

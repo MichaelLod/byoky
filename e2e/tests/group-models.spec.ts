@@ -16,7 +16,7 @@ test.beforeAll(async () => {
   await popup.click('button:has-text("Continue")');
   await popup.fill('#confirm', PASSWORD);
   await popup.click('button:has-text("Create wallet")');
-  await expect(popup.locator('text=No API keys or tokens yet')).toBeVisible({ timeout: 30_000 });
+  await expect(popup.locator('text=No API keys yet')).toBeVisible({ timeout: 30_000 });
   const keys = loadApiKeys();
   for (const provider of LIVE ? (['openai', 'anthropic', 'gemini'] as const) : (['openai'] as const)) {
     await popup.click('button.fab-button');

@@ -72,9 +72,9 @@ test.describe('byoky-bridge run', () => {
     await popup.click('button:has-text("Continue")');
     await popup.fill('#confirm', PASSWORD);
     await popup.click('button:has-text("Create wallet")');
-    await expect(popup.locator('text=No API keys or tokens yet')).toBeVisible({ timeout: 30_000 });
+    await expect(popup.locator('text=No API keys yet')).toBeVisible({ timeout: 30_000 });
     const added = await internal<{ error?: string }>(popup, 'addCredential', {
-      providerId: 'openai', label: 'OpenAI', value: loadApiKeys().openai, authMethod: 'api_key',
+      providerId: 'openai', label: 'OpenAI', value: loadApiKeys().openai,
     });
     expect(added.error ?? null).toBeNull();
 

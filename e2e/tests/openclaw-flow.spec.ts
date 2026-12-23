@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { LIVE, bridgeBin, cleanupWallet, launchWallet, loadSetupToken, startServer, type Wallet } from '../fixtures';
+import { LIVE, bridgeBin, cleanupWallet, launchWallet, loadApiKeys, startServer, type Wallet } from '../fixtures';
 import { getManifestLocations } from '../../packages/bridge/src/native-manifest';
 import { execSync } from 'node:child_process';
 import { spawn as spawnPty, type IPty } from '@lydell/node-pty';
@@ -9,7 +9,7 @@ import path from 'node:path';
 
 // Full-stack e2e: real extension + real @byoky/bridge (native messaging) + real
 // OpenClaw CLI + real @byoky/openclaw-plugin + real api.anthropic.com. Drops an
-// sk-ant-oat setup token into the wallet, runs `openclaw models auth login`,
+// Anthropic API key into the wallet, runs `openclaw models auth login`,
 // approves the connection in the popup, then asks OpenClaw's agent to reply —
 // the request traverses OpenClaw → HTTP :19283 → byoky-bridge → native messaging
 // → extension background → api.anthropic.com, then back.
@@ -19,9 +19,8 @@ import path from 'node:path';
 //     plugin is installed from a `pnpm pack` of packages/openclaw-plugin
 //     unless BYOKY_OPENCLAW_PLUGIN names another spec or tarball
 //   - openclaw installed globally
-//   - ANTHROPIC_SETUP_TOKEN in .env.local (sk-ant-oat01-..., from
-//     `claude setup-token`); two agent calls (Haiku 4.5, Opus 5.5) count
-//     against its subscription
+//   - the keys in .env.local; two agent calls (Haiku 4.5, Opus 5.5) cost a
+//     few cents
 
 const PASSWORD = 'MyStr0ng!P@ssw0rd';
 
@@ -41,7 +40,7 @@ async function setupWallet(w: Wallet) {
   await w.popup.waitForSelector('#confirm', { timeout: 10_000 });
   await w.popup.fill('#confirm', PASSWORD);
   await w.popup.click('button:has-text("Create wallet")');
-  await expect(w.popup.locator('text=No API keys or tokens yet')).toBeVisible({ timeout: 30_000 });
+  await expect(w.popup.locator('text=No API keys yet')).toBeVisible({ timeout: 30_000 });
 }
 
 async function addCredential(w: Wallet, providerId: string, label: string, apiKey: string) {
@@ -50,10 +49,6 @@ async function addCredential(w: Wallet, providerId: string, label: string, apiKe
   await w.popup.click('button.fab-button');
   await w.popup.waitForSelector('#provider');
   await w.popup.selectOption('#provider', providerId);
-  const isSetupToken = providerId === 'anthropic' && apiKey.startsWith('sk-ant-oat01-');
-  if (isSetupToken) {
-    await w.popup.click('.auth-toggle-btn:has-text("Setup Token")');
-  }
   await w.popup.fill('#label', label);
   await w.popup.fill('#apiKey', apiKey);
   await w.popup.click('button:has-text("Save")');
@@ -121,7 +116,7 @@ function packWorkspacePlugin(): string {
 }
 
 test.describe('OpenClaw + byoky extension + bridge full flow', () => {
-  test.skip(!LIVE, 'live only: needs a real setup token, OpenClaw and api.anthropic.com (pnpm test:e2e:live)');
+  test.skip(!LIVE, 'live only: needs a real API key, OpenClaw and api.anthropic.com (pnpm test:e2e:live)');
 
   test.beforeAll(async () => {
     // Isolated HOME so `openclaw plugins install` and the per-agent state
@@ -169,7 +164,7 @@ test.describe('OpenClaw + byoky extension + bridge full flow', () => {
       try { authProc.kill(); } catch { /* already exited */ }
       authProc = null;
     }
-    // The profile holds the setup token, the HOME a link to the real
+    // The profile holds the API key, the HOME a link to the real
     // ~/.byoky-bridge: rmSync removes the link, not what it points to.
     await cleanupWallet(wallet);
     for (const dir of [openclawHome, pluginPackDir]) {
@@ -181,8 +176,8 @@ test.describe('OpenClaw + byoky extension + bridge full flow', () => {
     await setupWallet(wallet);
   });
 
-  test('add anthropic setup token credential', async () => {
-    await addCredential(wallet, 'anthropic', 'OC Anthropic', loadSetupToken());
+  test('add an Anthropic API key', async () => {
+    await addCredential(wallet, 'anthropic', 'OC Anthropic', loadApiKeys().anthropic);
   });
 
   test('openclaw models auth login + approve in popup', async () => {

@@ -88,7 +88,7 @@ export default function ClaudeCodeTutorial() {
               rel="noopener noreferrer"
             >Anthropic&apos;s terms</a>{' '}
             keep them to its own apps. If you added a setup token to Byoky before, replace it with an
-            API key. The next version of the wallet no longer uses it.
+            API key. Since version 1.3.0 the wallet doesn&apos;t use it any more.
           </p>
         </Step>
 

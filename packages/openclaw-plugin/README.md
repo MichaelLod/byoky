@@ -1,6 +1,6 @@
 # @byoky/openclaw-plugin
 
-[OpenClaw](https://openclaw.ai) provider plugin that routes LLM API calls through your Byoky browser wallet. API keys never leave the extension; a Claude setup token is handed to the local bridge for each request, because Anthropic needs a non-browser client for it (see the [bridge README](../bridge/README.md#how-it-works)).
+[OpenClaw](https://openclaw.ai) provider plugin that routes LLM API calls through your Byoky browser wallet. API keys never leave the extension.
 
 ```
 OpenClaw → HTTP → Bridge (localhost) → Native Messaging → Extension → LLM API

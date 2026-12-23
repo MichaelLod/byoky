@@ -19,8 +19,8 @@ export default function Privacy() {
 
       <Section title="Summary">
         <p>
-          Byoky is a local wallet. Your API keys and OAuth tokens are encrypted on your device and
-          never leave it, except when the wallet sends a credential to the LLM provider it belongs
+          Byoky is a local wallet. Your API keys are encrypted on your device and
+          never leave it, except when the wallet sends a key to the LLM provider it belongs
           to in order to make a request that you, or an app you approved, initiated. Byoky does
           not operate any service that receives your keys, prompts, responses, or usage data:
           there are no Byoky accounts, no cloud sync, no relay, no gift or token-pool service, and
@@ -58,7 +58,7 @@ export default function Privacy() {
         </p>
         <ul>
           <li>
-            <strong>Authentication credentials.</strong> The API keys and OAuth tokens you
+            <strong>Authentication credentials.</strong> The API keys you
             voluntarily add to Byoky for LLM providers (Anthropic, OpenAI, Google Gemini,
             Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks AI,
             OpenRouter, Azure OpenAI).
@@ -149,7 +149,7 @@ export default function Privacy() {
         <ul>
           <li>
             <strong>LLM providers you have configured.</strong> When you make an LLM call,
-            the wallet forwards your prompt and the relevant API key or OAuth token directly to
+            the wallet forwards your prompt and the relevant API key directly to
             the provider you selected (Anthropic, OpenAI, Google Gemini, Mistral, Cohere, xAI,
             DeepSeek, Perplexity, Groq, Together AI, Fireworks AI, OpenRouter, or Azure
             OpenAI). The provider then handles the request under its own privacy policy, which

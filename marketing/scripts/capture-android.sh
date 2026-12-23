@@ -203,19 +203,15 @@ scroll_up() {
 
 # add_credential <provider name in the sheet> <key>
 add_credential() {
-  local provider="$1" key="$2" field="API Key"
+  local provider="$1" key="$2"
   # Empty wallet shows an "Add API Key" button; otherwise go through the FAB.
   if ! tap "Add API Key" first 2 2>/dev/null; then
     tap "Open add menu" && tap "Add credential"
   fi
   wait_for "Provider" 5 || return 1
   tap "${provider}" || return 1
-  if [ "${provider}" = "Anthropic" ] && [[ "${key}" == sk-ant-oat01-* ]]; then
-    tap "Setup Token" first
-    field="Setup Token"
-  fi
   # The label pre-fills with the provider name; only the key needs typing.
-  tap_field "${field}" last && type_text "${key}"
+  tap_field "API Key" last && type_text "${key}"
   hide_keyboard
   scroll_up
   tap "Save" last || return 1

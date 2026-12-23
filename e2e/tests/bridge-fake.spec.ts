@@ -1,33 +1,26 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LIVE, cleanupWallet, launchWallet, loadApiKeys, startServer, type ApiKeys, type Wallet } from '../fixtures';
 import fs from 'node:fs';
-import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 // The CLI/desktop path against the fakes: a local client → the real
 // byoky-bridge host (started by the browser over native messaging) → the
 // extension → the provider, and back.
 //
-// - API keys: the extension makes the upstream call from its service worker,
-//   so fake-providers.ts answers it, as on the page path.
-// - A Claude setup token: the bridge host makes the call itself, from Node.
-//   bridge-upstream-preload.mjs points it at a fake upstream run here, which
-//   streams its SSE in pieces, as a real server does.
+// The extension makes the upstream call from its service worker, so
+// fake-providers.ts answers it, as on the page path.
 //
 // The bridge host gets a HOME of its own, so its token is not the user's.
 // Clients send the requests the Anthropic and OpenAI SDKs send.
 
 declare const chrome: {
   runtime: { sendMessage: (message: unknown) => Promise<unknown> };
+  storage: { local: { get: (key: string) => Promise<Record<string, unknown>>; set: (items: Record<string, unknown>) => Promise<void> } };
 };
 
 const PASSWORD = 'Bridge-Fake-e2e-1';
-const PRELOAD = path.resolve(__dirname, '../bridge-upstream-preload.mjs');
-const SETUP_TOKEN = 'sk-ant-oat01-e2e-fake-setup-token';
-const CLAUDE_CODE_PREFIX = "You are Claude Code, Anthropic's official CLI for Claude.";
 
 interface Bridge {
   wallet: Wallet;
@@ -47,7 +40,7 @@ async function createWallet(w: Wallet) {
   await w.popup.click('button:has-text("Continue")');
   await w.popup.fill('#confirm', PASSWORD);
   await w.popup.click('button:has-text("Create wallet")');
-  await expect(w.popup.locator('text=No API keys or tokens yet')).toBeVisible({ timeout: 30_000 });
+  await expect(w.popup.locator('text=No API keys yet')).toBeVisible({ timeout: 30_000 });
 }
 
 function internal<T = Record<string, unknown>>(popup: Page, action: string, payload?: Record<string, unknown>): Promise<T> {
@@ -57,9 +50,9 @@ function internal<T = Record<string, unknown>>(popup: Page, action: string, payl
   );
 }
 
-async function addCredential(w: Wallet, providerId: string, value: string, authMethod: 'api_key' | 'oauth') {
+async function addCredential(w: Wallet, providerId: string, value: string) {
   const result = await internal<{ success?: boolean; error?: string }>(w.popup, 'addCredential', {
-    providerId, label: `Bridge ${providerId} ${authMethod}`, value, authMethod,
+    providerId, label: `Bridge ${providerId}`, value,
   });
   expect(result.error ?? null).toBeNull();
 }
@@ -116,17 +109,12 @@ async function startBridgeProxy(page: Page, sessionKey: string, port: number): P
   }), { sessionKey, port });
 }
 
-async function openBridge(label: string, credentials: Array<[string, string, 'api_key' | 'oauth']>, upstream?: string): Promise<Bridge> {
+async function openBridge(label: string, credentials: Array<[string, string]>): Promise<Bridge> {
   // byoky-e2e-*: the stale-dir sweep and CI's leftover check cover it.
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'byoky-e2e-bridge-home-'));
-  const bridgeEnv: Record<string, string> = { HOME: home };
-  if (upstream) {
-    bridgeEnv.NODE_OPTIONS = `--import ${pathToFileURL(PRELOAD).href}`;
-    bridgeEnv.BYOKY_E2E_ANTHROPIC_UPSTREAM = upstream;
-  }
-  const wallet = await launchWallet(label, await startServer(), { bridgeEnv });
+  const wallet = await launchWallet(label, await startServer(), { bridgeEnv: { HOME: home } });
   await createWallet(wallet);
-  for (const [providerId, value, authMethod] of credentials) await addCredential(wallet, providerId, value, authMethod);
+  for (const [providerId, value] of credentials) await addCredential(wallet, providerId, value);
   const sessionKey = await connectPage(wallet, [...new Set(credentials.map(([id]) => id))]);
   const port = await freePort();
   expect(await startBridgeProxy(wallet.page, sessionKey, port)).toEqual({ success: true, port });
@@ -187,8 +175,8 @@ test.describe('bridge: API keys, fake providers', () => {
   test.beforeAll(async () => {
     keys = loadApiKeys();
     bridge = await openBridge('bridge', [
-      ['anthropic', keys.anthropic, 'api_key'],
-      ['openai', keys.openai, 'api_key'],
+      ['anthropic', keys.anthropic],
+      ['openai', keys.openai],
     ]);
   });
 
@@ -303,190 +291,100 @@ test.describe('bridge: API keys, fake providers', () => {
   });
 });
 
-// ── Setup token: the bridge host calls the (fake) upstream itself ──
+// ── An update from 1.2.0, which still used Claude setup tokens ──
 
-interface UpstreamRequest {
-  method: string;
-  url: string;
-  headers: http.IncomingHttpHeaders;
-  body: {
-    system?: unknown;
-    messages?: Array<{ role: string; content: unknown }>;
-    tools?: Array<{ name: string }>;
-    stream?: boolean;
-  };
-  /** The connection closed before the answer was finished. */
-  hungUp: boolean;
-}
+test.describe('a wallet that held a Claude setup token', () => {
+  test.skip(LIVE, 'runs against the fakes');
 
-interface FakeUpstream {
-  url: string;
-  requests: UpstreamRequest[];
-  /** Stop the next stream after its first event, until the client hangs up. */
-  stallNext(): void;
-  close(): Promise<void>;
-}
-
-const UPSTREAM_USAGE = { input_tokens: 21, output_tokens: 5 };
-
-/**
- * A fake api.anthropic.com for the bridge host's own fetches. Answers a tool
- * call to the first tool it was given (by the name it was given), as JSON or
- * as SSE written in small pieces with pauses, split mid-event.
- */
-async function startFakeUpstream(): Promise<FakeUpstream> {
-  const requests: UpstreamRequest[] = [];
-  let stall = false;
-  const server = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk: Buffer) => { raw += chunk.toString('utf8'); });
-    req.on('end', async () => {
-      const seen: UpstreamRequest = {
-        method: req.method ?? '', url: req.url ?? '', headers: req.headers, body: JSON.parse(raw || '{}'), hungUp: false,
-      };
-      requests.push(seen);
-      res.on('close', () => { if (!res.writableFinished) seen.hungUp = true; });
-      const tool = seen.body.tools?.[0]?.name;
-      const content = [
-        { type: 'text', text: 'Reading it.' },
-        ...(tool ? [{ type: 'tool_use', id: 'toolu_e2e', name: tool, input: { path: 'README.md' } }] : []),
-      ];
-      if (!seen.body.stream) {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({
-          id: 'msg_e2e_upstream', type: 'message', role: 'assistant', model: 'claude-haiku-4-5-20251001',
-          content, stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null, usage: UPSTREAM_USAGE,
-        }));
-        return;
-      }
-      const events: Array<[string, unknown]> = [
-        ['message_start', { type: 'message_start', message: { id: 'msg_e2e_upstream', type: 'message', role: 'assistant', model: 'claude-haiku-4-5-20251001', content: [], stop_reason: null, usage: { input_tokens: UPSTREAM_USAGE.input_tokens, output_tokens: 1 } } }],
-        ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
-        ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Reading ' } }],
-        ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'it.' } }],
-        ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-        ...(tool ? [
-          ['content_block_start', { type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_e2e', name: tool, input: {} } }],
-          ['content_block_delta', { type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"path":"README.md"}' } }],
-          ['content_block_stop', { type: 'content_block_stop', index: 1 }],
-        ] as Array<[string, unknown]> : []),
-        ['message_delta', { type: 'message_delta', delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: UPSTREAM_USAGE.output_tokens } }],
-        ['message_stop', { type: 'message_stop' }],
-      ];
-      const transcript = events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join('');
-      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' });
-      if (stall) {
-        // The first event and a piece of the next, then nothing until the
-        // client hangs up.
-        stall = false;
-        res.write(transcript.slice(0, transcript.indexOf('\n\n') + 12));
-        return;
-      }
-      // Pieces of 37 bytes: event lines and JSON break across chunks.
-      for (let i = 0; i < transcript.length; i += 37) {
-        if (res.destroyed) return;
-        res.write(transcript.slice(i, i + 37));
-        await new Promise((r) => setTimeout(r, 5));
-      }
-      res.end();
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return {
-    url: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
-    requests,
-    stallNext() { stall = true; },
-    close: () => new Promise<void>((resolve) => {
-      server.closeAllConnections();
-      server.close(() => resolve());
-    }),
-  };
-}
-
-test.describe('bridge: Claude setup token, fake upstream', () => {
-  test.skip(LIVE, 'runs against a fake upstream; the live setup-token path is openclaw-flow');
-
-  let upstream: FakeUpstream;
+  let keys: ApiKeys;
   let bridge: Bridge;
+  const TOKEN_ENTRY = {
+    id: 'claude-max', providerId: 'anthropic', label: 'Claude Max', authMethod: 'oauth', createdAt: 1_760_000_000_000,
+    encryptedAccessToken: 'v2:as-1.2.0-stored-it',
+  };
+  const stored = () => bridge.wallet.popup.evaluate(async () =>
+    (await chrome.storage.local.get('credentials')).credentials as Array<Record<string, unknown>>);
+  const anthropicCalls = () => bridge.wallet.fakes!.requests.filter((r) => r.provider === 'anthropic');
+  const answerToPage = async () => {
+    const { page } = bridge.wallet;
+    await page.evaluate(async () => {
+      const w = window as unknown as { _testState: { response: unknown; proxyError: unknown }; _byoky: { sendAnthropic: () => Promise<void> } };
+      w._testState.response = null;
+      w._testState.proxyError = null;
+      await w._byoky.sendAnthropic();
+    });
+    return page.evaluate(() => {
+      const s = (window as unknown as { _testState: { response: unknown; proxyError: { status?: number; code?: string; message?: string } | null } })._testState;
+      return { response: s.response, proxyError: s.proxyError };
+    });
+  };
 
   test.beforeAll(async () => {
-    upstream = await startFakeUpstream();
-    bridge = await openBridge('bridge-oat', [['anthropic', SETUP_TOKEN, 'oauth']], upstream.url);
+    keys = loadApiKeys();
+    bridge = await openBridge('bridge-oat', [['openai', keys.openai]]);
+    await bridge.wallet.popup.evaluate(async (entry) => {
+      const { credentials } = await chrome.storage.local.get('credentials') as { credentials: unknown[] };
+      await chrome.storage.local.set({ credentials: [entry, ...credentials] });
+    }, TOKEN_ENTRY);
   });
 
   test.afterAll(async () => {
     await closeBridge(bridge);
-    await upstream?.close();
   });
 
-  // What OpenClaw sends: its own tool names and system prompt, and a beta
-  // that would put a subscription on long-context billing.
-  const agentRequest = (extra: Record<string, unknown> = {}) => ask({
-    system: 'You are a helpful agent.',
-    tools: [{ name: 'read', description: 'Read a file', input_schema: { type: 'object', properties: { path: { type: 'string' } } } }],
-    ...extra,
+  test('the update deletes the token and says so in the wallet', async () => {
+    // The browser starts again with the same profile.
+    const { ctx, page, userDataDir } = bridge.wallet;
+    const port = Number(new URL(page.url()).port);
+    await ctx.close();
+    bridge.wallet = await launchWallet('bridge-oat', port, { bridgeEnv: { HOME: bridge.home }, userDataDir });
+    await expect.poll(async () => JSON.stringify(await stored())).not.toContain('encryptedAccessToken');
+    const { popup } = bridge.wallet;
+    await popup.fill('#password', PASSWORD);
+    await popup.click('button:has-text("Unlock")');
+    const card = popup.locator('.credential-card', { hasText: 'Claude Max' });
+    await expect(card).toContainText('No longer supported', { timeout: 15_000 });
+    await expect(card).toContainText('Add an Anthropic API key to go on');
   });
-  const agentHeaders = (token: string) => anthropicHeaders(token, { 'anthropic-beta': 'context-1m-2025-08-07' });
 
-  test('the request reaches Anthropic shaped as Claude Code, with the token as Bearer', async () => {
-    const res = await fetch(`${bridge.base}/anthropic/v1/messages`, {
-      method: 'POST', headers: agentHeaders(bridge.token), body: agentRequest(),
+  test('its app hears why it gets nothing, and the OpenAI key isn\'t used instead', async () => {
+    await connectPage(bridge.wallet, ['anthropic', 'openai']);
+    const before = bridge.wallet.fakes!.requests.length;
+    const { proxyError } = await answerToPage();
+    expect(proxyError?.message).toContain('Byoky no longer supports Claude subscriptions');
+    expect(bridge.wallet.fakes!.requests).toHaveLength(before);
+  });
+
+  test('an API key added from there takes its place, for the app and for a local agent', async () => {
+    const { popup } = bridge.wallet;
+    await popup.bringToFront();
+    await popup.locator('.credential-card', { hasText: 'Claude Max' }).getByRole('button', { name: 'Add API key' }).click();
+    await expect(popup.locator('#provider')).toHaveValue('anthropic');
+    await popup.fill('#label', 'Claude API');
+    await popup.fill('#apiKey', 'sk-ant-oat01-another-token');
+    await popup.click('button:has-text("Save")');
+    await expect(popup.locator('.error')).toContainText('This is a Claude setup token');
+    await popup.fill('#apiKey', keys.anthropic);
+    await popup.click('button:has-text("Save")');
+    await expect(popup.locator('.credential-card', { hasText: 'Claude API' })).toBeVisible({ timeout: 15_000 });
+    await expect(popup.locator('.credential-card', { hasText: 'Claude Max' })).toHaveCount(0);
+
+    expect(await answerToPage()).toMatchObject({ proxyError: null, response: { content: [{ text: 'OK' }] } });
+    expect(anthropicCalls().at(-1)!.headers['x-api-key']).toBe(keys.anthropic);
+
+    // What OpenClaw sends: its own tool names and system prompt. They reach
+    // Anthropic as they are, under the client's own name.
+    const sessionKey = await bridge.wallet.page.evaluate(() =>
+      (window as unknown as { _testState: { session: { sessionKey: string } } })._testState.session.sessionKey);
+    const port = await freePort();
+    expect(await startBridgeProxy(bridge.wallet.page, sessionKey, port)).toEqual({ success: true, port });
+    const tools = [{ name: 'read', description: 'Read a file', input_schema: { type: 'object', properties: { path: { type: 'string' } } } }];
+    const res = await fetch(`http://127.0.0.1:${port}/anthropic/v1/messages`, {
+      method: 'POST', headers: anthropicHeaders(bridge.token), body: ask({ system: 'You are a helpful agent.', tools }),
     });
     expect(res.status).toBe(200);
-    const body = await res.json() as { content: Array<{ type: string; name?: string }> };
-    // Anthropic answered with the alias; the client gets its own name back.
-    expect(body.content.find((b) => b.type === 'tool_use')?.name).toBe('read');
-
-    expect(upstream.requests).toHaveLength(1);
-    const sent = upstream.requests[0];
-    expect(sent.url).toBe('/v1/messages');
-    expect(sent.headers['authorization']).toBe(`Bearer ${SETUP_TOKEN}`);
-    expect(sent.headers['x-api-key']).toBeUndefined();
-    expect(sent.headers['user-agent']).toMatch(/^claude-cli\//);
-    expect(sent.headers['x-app']).toBe('cli');
-    const betas = String(sent.headers['anthropic-beta']).split(',');
-    expect(betas).toContain('oauth-2025-04-20');
-    expect(betas).not.toContain('context-1m-2025-08-07');
-    expect(sent.body.system).toBe(CLAUDE_CODE_PREFIX);
-    expect(JSON.stringify(sent.body.messages?.[0].content)).toContain('<system_context>\\nYou are a helpful agent.');
-    expect(sent.body.tools?.map((t) => t.name)).toEqual(['Read']);
-    expect(JSON.stringify(sent)).not.toContain(bridge.token);
-  });
-
-  test('a stream split mid-event arrives whole, with the tool name mapped back', async () => {
-    const res = await fetch(`${bridge.base}/anthropic/v1/messages`, {
-      method: 'POST', headers: agentHeaders(bridge.token), body: agentRequest({ stream: true }),
-    });
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('text/event-stream');
-    const raw = await res.text();
-    expect(sseText(raw)).toBe('Reading it.');
-    expect(raw).toContain('"name":"read"');
-    expect(raw).not.toContain('"name":"Read"');
-    expect(raw).toContain('event: message_stop');
-  });
-
-  test('the wallet logs the usage the bridge read from the response', async () => {
-    await expect.poll(async () => {
-      const { log } = await internal<{ log: LogEntry[] }>(bridge.wallet.popup, 'getRequestLog');
-      return log.filter((e) => e.appOrigin === bridge.origin && e.providerId === 'anthropic')
-        .map((e) => [e.status, e.inputTokens, e.outputTokens]);
-    }, { timeout: 10_000 }).toEqual([
-      [200, UPSTREAM_USAGE.input_tokens, UPSTREAM_USAGE.output_tokens],
-      [200, UPSTREAM_USAGE.input_tokens, UPSTREAM_USAGE.output_tokens],
-    ]);
-  });
-
-  test('a client that hangs up mid-stream stops the bridge host\'s own call', async () => {
-    upstream.stallNext();
-    const client = new AbortController();
-    const res = await fetch(`${bridge.base}/anthropic/v1/messages`, {
-      method: 'POST', headers: agentHeaders(bridge.token), body: agentRequest({ stream: true }), signal: client.signal,
-    });
-    expect(res.status).toBe(200);
-    const reader = res.body!.getReader();
-    await reader.read();
-    client.abort();
-    await expect.poll(() => upstream.requests.at(-1)?.hungUp, { timeout: 10_000 }).toBe(true);
+    const sent = anthropicCalls().at(-1)!;
+    expect(sent.body).toMatchObject({ system: 'You are a helpful agent.', tools });
+    expect(JSON.stringify(sent.headers)).not.toMatch(/claude-cli|claude-code|oauth/);
   });
 });

@@ -146,7 +146,7 @@ wss.on('connection', async (ws) => {
 
 ### CLI / Local Apps (Bridge)
 
-CLI tools and desktop apps route API calls through the bridge, a localhost HTTP proxy that hands requests to the extension over native messaging. API keys never leave the extension. A Claude setup token is the exception: Anthropic needs a non-browser TLS client for it, so the extension hands it to the local bridge process for each request (your user, memory only, never logged).
+CLI tools and desktop apps route API calls through the bridge, a localhost HTTP proxy that hands requests to the extension over native messaging. API keys never leave the extension.
 
 ```
 CLI app → HTTP → Bridge (localhost) → Native Messaging → Extension → LLM API
@@ -170,7 +170,7 @@ export ANTHROPIC_API_KEY=$(byoky-bridge token)
 
 ### OpenClaw Integration
 
-Use your Byoky wallet as the key provider for [OpenClaw](https://openclaw.ai). The plugin connects through the bridge, so API keys stay in the extension even when the agent runs in your terminal. A Claude setup token is handed to the local bridge process for each request (memory only; see the [bridge README](packages/bridge/README.md#how-it-works)). See the [OpenClaw plugin](packages/openclaw-plugin) for setup.
+Use your Byoky wallet as the key provider for [OpenClaw](https://openclaw.ai). The plugin connects through the bridge, so API keys stay in the extension even when the agent runs in your terminal. See the [OpenClaw plugin](packages/openclaw-plugin) for setup.
 
 ```
 OpenClaw → HTTP → Bridge (localhost) → Native Messaging → Extension → LLM API
@@ -210,7 +210,7 @@ OpenClaw → HTTP → Bridge (localhost) → Native Messaging → Extension → 
 | Ollama (local) | Available |
 | LM Studio (local) | Available |
 
-> Claude Pro and Max plans aren't supported: [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) keep them to its own apps. Versions up to 1.2.0 accept a setup token; the next one no longer uses it.
+> Claude Pro and Max plans aren't supported: [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) keep them to its own apps. Since 1.3.0 Byoky no longer accepts setup tokens and deletes the ones earlier versions stored.
 
 ## Architecture
 

@@ -68,7 +68,7 @@ test('first run and setup fit the sidebar', async () => {
   await expectFits(side, 'confirm, with an error');
   await side.fill('#confirm', PASSWORD);
   await side.click('button:has-text("Create wallet")');
-  await expect(side.locator('text=No API keys or tokens yet')).toBeVisible({ timeout: 30_000 });
+  await expect(side.locator('text=No API keys yet')).toBeVisible({ timeout: 30_000 });
 });
 
 test('the dashboard, with a key, fits', async () => {

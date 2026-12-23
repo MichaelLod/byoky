@@ -744,7 +744,8 @@ interface ProviderStatus {
   // false: it can't right now; createFetch(id) requests will fail.
   available: boolean;
 
-  // How the credential authenticates upstream.
+  // Always 'api_key'. ('oauth', a Claude setup token, only from
+  // wallets before 1.3.0.)
   authMethod: 'api_key' | 'oauth';
 }`}</Code>
       <p>
@@ -1327,15 +1328,15 @@ function Errors() {
             ['TRANSLATION_NOT_SUPPORTED', 'A request routed to another provider family had a binary or multipart body, which translation can\'t convert (HTTP 400).', 'Send a JSON body, or ask the user to route your app to the provider you call.'],
             ['TRANSLATION_FAILED', 'The wallet couldn\'t translate a routed request or response between provider formats (HTTP 502).', 'Surface the message; the request may use a feature the destination provider lacks.'],
             ['SWAP_FAILED', 'The wallet couldn\'t point a routed request at the provider the user chose (HTTP 502).', 'Surface the message and ask the user to check the routing group in their wallet.'],
-            ['BRIDGE_UNAVAILABLE', 'The credential is a Claude setup token, which needs the Byoky Bridge, and the bridge isn\'t installed (or the browser is Safari) (HTTP 503).', 'Tell the user: they can install the bridge or add an Anthropic API key instead.'],
-            ['BRIDGE_ERROR', 'The Byoky Bridge failed while carrying a setup-token request (HTTP 502), or the request is over the 20 MB the bridge takes (HTTP 413).', 'A 502 is safe to retry once. A 413 is not: send less (smaller files), or ask the user for an Anthropic API key, which has no such limit.'],
+            ['BRIDGE_UNAVAILABLE', 'Only from wallets before 1.3.0: the user\'s credential is a Claude setup token, which Byoky no longer supports (HTTP 503).', 'Ask the user to update Byoky and add an Anthropic API key.'],
+            ['BRIDGE_ERROR', 'Only from wallets before 1.3.0: a request with a Claude setup token failed (HTTP 502), or was over 20 MB (HTTP 413).', 'Ask the user to update Byoky and add an Anthropic API key.'],
             ['ORIGIN_MISMATCH', 'A request came from a different origin than the page that connected (HTTP 403). Sessions belong to one origin.', 'Connect from the page that makes the requests.'],
             ['ORIGIN_UNSUPPORTED', <><code>connect()</code> ran in a sandboxed frame or a page with an opaque origin (a <code>data:</code> URL, for example), which can&apos;t hold a session.</>, 'Connect from a normal https page (or localhost).'],
             ['INVALID_REQUEST', <>The wallet rejected malformed <code>connect()</code> options, e.g. a provider entry without a string <code>id</code>, or more than 32 providers.</>, <>Fix the options: <code>providers</code> is a list of <code>{`{ id, required? }`}</code>.</>],
             ['WALLET_RELOADED', <>Byoky was updated or reloaded while this page was open, so the page lost its line to the wallet. Requests get HTTP 503 and <code>connect()</code> rejects with it; the session&apos;s <code>onDisconnect</code> fires.</>, 'Ask the user to reload the page. Retrying without a reload fails the same way.'],
             ['EXTENSION_ERROR', <>The wallet&apos;s line closed in the middle of a request, before it answered: Byoky was reloaded or updated, or its background stopped, while <code>connect()</code> or <code>session.getUsage()</code> waited. Both reject with it. A page already cut off when it asks gets <code>WALLET_RELOADED</code> instead.</>, 'Safe to retry once. If Byoky was reloaded, the retry fails with WALLET_RELOADED: ask the user to reload the page.'],
             ['INVALID_KEY', <>Only from <code>listModels()</code>: the models endpoint answered 401 or 403. Proxied requests never carry it; a provider&apos;s 401 reaches you as the provider sent it.</>, 'Prompt the user to check the credential in their wallet.'],
-            ['TOKEN_EXPIRED', 'Reserved; no wallet sends it. An expired Claude setup token comes back as Anthropic\'s own 401 response.', 'Nothing to handle. On a 401 from the provider, ask the user to replace the credential in their wallet.'],
+            ['TOKEN_EXPIRED', 'Reserved; no wallet sends it.', 'Nothing to handle. On a 401 from the provider, ask the user to replace the key in their wallet.'],
             ['PROXY_ERROR', <>Generic proxy-layer failure: the provider couldn&apos;t be reached, the extension crashed, a native message was dropped (HTTP 502), or a request got no response headers within <code>requestTimeout</code>.</>, 'Safe to retry once. Surface a generic error if it repeats.'],
             ['RELAY_CONNECTION_FAILED', <>Server side, from <code>handleConnection()</code>: the browser&apos;s relay socket closed, or sent no <code>relay:hello</code> within <code>helloTimeout</code>.</>, <>Catch it in your <code>connection</code> listener (an unhandled rejection ends the Node process) and drop that socket. Check the relay URL the page passes to <code>session.createRelay()</code>.</>],
             ['RELAY_DISCONNECTED', <>Server side: the browser went away mid-request (user closed the tab, network drop). Relay fetches and their response bodies reject with it.</>, <>Catch it like any failed fetch. The page reopens the relay with <code>session.createRelay(url)</code>.</>],

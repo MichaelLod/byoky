@@ -16,7 +16,7 @@ Byoky is a wallet for your AI API keys.
 Stop pasting API keys into every app. Byoky keeps your OpenAI, Anthropic, Gemini and other AI keys in one encrypted wallet. Apps connect to the wallet, you approve, and Byoky makes the API calls for them. The app never sees your key.
 
 ONE WALLET, EVERY PROVIDER
-Anthropic (API keys and Claude setup tokens), OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI, plus any OpenAI-compatible endpoint.
+Anthropic, OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI, plus any OpenAI-compatible endpoint.
 
 YOU STAY IN CONTROL
 • Every app asks before it connects. Approve once, or trust a site.
@@ -28,7 +28,7 @@ GROUPS AND CROSS-PROVIDER ROUTING
 Put apps in groups ("Work", "Personal") and pin each group to a key. Drag an app from a Claude group to a GPT group and Byoky translates requests and streaming responses on the fly. The app doesn't change a line.
 
 WORKS WITH YOUR TOOLS
-The open-source Byoky bridge lets Claude Code, OpenClaw and other CLI tools use your wallet through a localhost proxy. API keys stay in the extension. A Claude setup token is handed to the local bridge for each request, and the bridge makes that call to Anthropic from your computer.
+The open-source Byoky bridge lets Claude Code, OpenClaw and other CLI tools use your wallet through a localhost proxy. API keys stay in the extension.
 
 NO SERVERS
 No account. No cloud. No telemetry. Keys are encrypted on your device with AES-256-GCM, using a key derived from your password. Requests go straight from your wallet to the provider. To move keys to another device, export a password-protected .byoky file.
@@ -58,7 +58,7 @@ Byoky is a wallet for your AI API keys.
 Stop pasting API keys into every app. Byoky keeps your OpenAI, Anthropic, Gemini and other AI keys in one encrypted wallet. Apps connect to the wallet, you approve, and Byoky makes the API calls for them. The app never sees your key.
 
 ONE WALLET FOR ALL YOUR KEYS
-Add API keys and setup tokens from the major AI providers, or any OpenAI-compatible endpoint. The supported providers are listed at byoky.com/docs.
+Add API keys from the major AI providers, or any OpenAI-compatible endpoint. The supported providers are listed at byoky.com/docs.
 
 YOU STAY IN CONTROL
 • Every app asks before it connects. Approve once, or trust a site.
@@ -70,7 +70,7 @@ GROUPS AND CROSS-PROVIDER ROUTING
 Put apps in groups ("Work", "Personal") and pin each group to a key. Move an app to a group that uses another provider, and Byoky translates its requests and streaming responses on the fly. The app doesn't change a line.
 
 WORKS WITH YOUR TOOLS
-The open-source Byoky bridge lets command-line coding tools use your wallet through a localhost proxy. API keys stay in the extension. A setup token is handed to the local bridge for each request, and the bridge makes that call from your computer.
+The open-source Byoky bridge lets command-line coding tools use your wallet through a localhost proxy. API keys stay in the extension.
 
 NO SERVERS
 No account. No cloud. No telemetry. Keys are encrypted on your device with AES-256-GCM, using a key derived from your password. Requests go straight from your wallet to the provider. To move keys to another device, export a password-protected .byoky file.
@@ -142,7 +142,7 @@ BUILT-IN BROWSER
 Open any web app inside Byoky by its address. It connects to your wallet automatically, with no extension needed.
 
 ONE WALLET, EVERY PROVIDER
-Anthropic (API keys and Claude setup tokens), OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI and custom endpoints.
+Anthropic, OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI and custom endpoints.
 
 YOU STAY IN CONTROL
 • Approve every app before it connects.
@@ -185,7 +185,7 @@ Byoky is a wallet for your AI API keys, in Safari on your Mac.
 Stop pasting API keys into every app. Byoky keeps your OpenAI, Anthropic, Gemini and other AI keys in one encrypted wallet. Websites connect to the wallet, you approve, and Byoky makes the API calls for them. The site never sees your key.
 
 ONE WALLET, EVERY PROVIDER
-Anthropic (API keys and Claude setup tokens), OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI, plus any OpenAI-compatible endpoint.
+Anthropic, OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI, plus any OpenAI-compatible endpoint.
 
 YOU STAY IN CONTROL
 • Every site asks before it connects. Approve once, or trust a site.
@@ -231,7 +231,7 @@ BUILT-IN BROWSER
 Open any web app inside Byoky by its address. It connects to your wallet automatically, with no extension needed.
 
 ONE WALLET, EVERY PROVIDER
-Anthropic (API keys and Claude setup tokens), OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI and custom endpoints.
+Anthropic, OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI and custom endpoints.
 
 YOU STAY IN CONTROL
 • Approve every app before it connects.

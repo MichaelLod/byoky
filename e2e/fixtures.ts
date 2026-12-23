@@ -64,7 +64,7 @@ let sharedFile: string | null = null;
 
 // Exported so a spec (openclaw-flow.spec.ts) can stand up its own fresh
 // wallet without touching the shared fixture state.
-export { launchWallet, cleanupWallet, loadApiKeys, loadSetupToken, startServer, bridgeBin };
+export { launchWallet, cleanupWallet, loadApiKeys, startServer, bridgeBin };
 
 /**
  * Temp dirs the e2e runs create: the wallet profiles (launchWallet) and,
@@ -132,21 +132,6 @@ function loadApiKeys(): ApiKeys {
     );
   }
   return { anthropic, openai, gemini };
-}
-
-/**
- * Live mode: the Claude setup token (from `claude setup-token`) in
- * .env.local's ANTHROPIC_SETUP_TOKEN, for the OpenClaw flow.
- * ANTHROPIC_API_KEY stays an API key: the other live specs need one.
- */
-function loadSetupToken(): string {
-  const token = parseEnvFile(ENV_LOCAL_PATH).ANTHROPIC_SETUP_TOKEN;
-  if (!token?.startsWith('sk-ant-oat01-')) {
-    throw new Error(
-      'Missing ANTHROPIC_SETUP_TOKEN in .env.local — the OpenClaw flow needs a Claude setup token (sk-ant-oat01-..., see .env.local.example)',
-    );
-  }
-  return token;
 }
 
 function servePage(): Promise<http.Server> {
@@ -261,13 +246,15 @@ export interface LaunchOptions {
    * own (so its ~/.byoky-bridge/token is not the user's).
    */
   bridgeEnv?: Record<string, string>;
+  /** The profile of a wallet whose browser was closed, to start it again. */
+  userDataDir?: string;
 }
 
 async function launchWallet(label: string, port: number, opts: LaunchOptions = {}): Promise<Wallet> {
   // Create a named user-data-dir so we can drop a NativeMessagingHosts
   // manifest into it BEFORE launch — Chromium doesn't re-scan after start,
   // but it does read the manifest fresh on each connectNative() call.
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), `byoky-e2e-${label}-`));
+  const userDataDir = opts.userDataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), `byoky-e2e-${label}-`));
   installBridgeManifest(userDataDir, EXPECTED_EXTENSION_ID, opts.bridgeEnv);
 
   // Headless uses Chromium's new headless mode (channel 'chromium'), which
@@ -311,6 +298,15 @@ async function launchWallet(label: string, port: number, opts: LaunchOptions = {
   const popup = await ctx.newPage();
   await popup.goto(`chrome-extension://${extensionId}/popup.html`);
   await popup.waitForLoadState('domcontentloaded');
+  if (opts.userDataDir) {
+    // A known profile starts the extension with the browser, before the
+    // fakes were there to see its requests: have it start once more.
+    const cdp = await ctx.newCDPSession(popup);
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    await cdp.detach();
+    await popup.reload();
+  }
 
   const page = await ctx.newPage();
   await page.goto(`http://localhost:${port}/`);
