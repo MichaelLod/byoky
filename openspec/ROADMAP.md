@@ -16,7 +16,7 @@ and waiting for its release or out.
 ## Suggested releases
 
 - **1.1.4**: changes 1 and 2, released 2026-12-22 (Firefox and the Mac app follow: Mozilla's agreement has to be accepted, Apple is reviewing the Mac app's 1.1.3).
-- **1.2.0**: changes 3, 3b, 4, 5 and 6.
+- **1.2.0**: changes 3, 3b, 4, 5 and 6, released 2026-12-23 (the Mac app and Firefox follow, for the same reasons).
 
 ## Why this order
 
