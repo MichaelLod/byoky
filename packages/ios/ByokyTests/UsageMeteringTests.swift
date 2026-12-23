@@ -6,6 +6,32 @@ import XCTest
 /// ledger and reservations for requests in flight.
 final class UsageMeteringTests: XCTestCase {
 
+    /// "usage" in packages/core/tests/vectors/cost.json: what replies say,
+    /// cached parts included.
+    func testSharedUsageVectors() throws {
+        let cases = try XCTUnwrap(try SharedVectors.load("cost")["usage"] as? [[String: Any]])
+        XCTAssertGreaterThan(cases.count, 10)
+        for c in cases {
+            let name = c["name"] as? String ?? "?"
+            let e = try XCTUnwrap(c["expect"] as? [String: Int], name)
+            let expected = UsageParser.TokenUsage(
+                inputTokens: e["inputTokens"] ?? 0, outputTokens: e["outputTokens"] ?? 0,
+                cached: .init(read: e["cacheReadTokens"] ?? 0, write: e["cacheWriteTokens"] ?? 0, writeLong: e["cacheWriteLongTokens"] ?? 0)
+            )
+            XCTAssertEqual(UsageParser.parseUsage(providerId: c["providerId"] as? String ?? "", body: c["reply"] as? String ?? ""), expected, name)
+        }
+    }
+
+    /// A Claude stream cut off after its first event still tells what was cached.
+    func testACutOffStreamKeepsItsCachedParts() {
+        var meter = UsageMeter(providerId: "anthropic")
+        meter.consume(Data("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":11,\"cache_read_input_tokens\":900,\"output_tokens\":1}}}\n\n".utf8))
+        meter.finish()
+        let usage = UsageParser.settledUsage(statusCode: 200, meter: meter, shouldEstimate: true, requestBytes: 40)
+        XCTAssertEqual(usage?.inputTokens, 911)
+        XCTAssertEqual(usage?.cached, .init(read: 900))
+    }
+
     // MARK: - Display
 
     /// One format on every screen (Connected used to show 3,602 as "4K"
@@ -45,9 +71,9 @@ final class UsageMeteringTests: XCTestCase {
         ]
         XCTAssertEqual(logs.map(\.servedProviderId), Array(repeating: "openai", count: 6))
         XCTAssertEqual(ModelUsage.from(logs), [
-            ModelUsage(model: "gpt-5.5", requests: 3, tokens: 30, askedFor: ["claude-haiku-5-5"]),
-            ModelUsage(model: "gpt-6-luna", requests: 1, tokens: 7, askedFor: ["gpt-5.4"]),
-            ModelUsage(model: "llama-3.3-70b-versatile", requests: 1, tokens: 5),
+            ModelUsage(model: "gpt-5.5", requests: 3, tokens: 30, askedFor: ["claude-haiku-5-5"], cost: CostSum(Array(logs[0..<3]))),
+            ModelUsage(model: "gpt-6-luna", requests: 1, tokens: 7, askedFor: ["gpt-5.4"], cost: CostSum([logs[4]])),
+            ModelUsage(model: "llama-3.3-70b-versatile", requests: 1, tokens: 5, cost: CostSum([logs[3]])),
         ])
     }
 
@@ -126,11 +152,11 @@ final class UsageMeteringTests: XCTestCase {
     func testAnthropicCacheTokensCountAsInput() {
         XCTAssertEqual(
             UsageParser.parseUsage(providerId: "anthropic", body: #"{"usage":{"input_tokens":10,"cache_creation_input_tokens":200,"cache_read_input_tokens":3000,"output_tokens":5}}"#),
-            .init(inputTokens: 3210, outputTokens: 5)
+            .init(inputTokens: 3210, outputTokens: 5, cached: .init(read: 3000, write: 200))
         )
         let stream = #"data: {"type":"message_start","message":{"usage":{"input_tokens":4,"cache_read_input_tokens":1000,"output_tokens":1}}}"# + "\n\n"
             + #"data: {"type":"message_delta","usage":{"output_tokens":7}}"# + "\n\n"
-        XCTAssertEqual(UsageParser.parseUsage(providerId: "anthropic", body: stream), .init(inputTokens: 1004, outputTokens: 7))
+        XCTAssertEqual(UsageParser.parseUsage(providerId: "anthropic", body: stream), .init(inputTokens: 1004, outputTokens: 7, cached: .init(read: 1000)))
     }
 
     func testOpenAIStyleStreamsUseTheLastUsageFrame() {

@@ -7,12 +7,16 @@ import androidx.javascriptengine.IsolateTerminatedException
 import androidx.javascriptengine.JavaScriptIsolate
 import androidx.javascriptengine.JavaScriptSandbox
 import androidx.javascriptengine.SandboxDeadException
+import com.byoky.app.data.AuthMethod
+import com.byoky.app.data.RequestCost
+import com.byoky.app.data.UsageParser
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 
 /**
  * Bridges native code to the byoky cross-family translation layer.
@@ -260,6 +264,29 @@ class TranslationEngine private constructor(private val appContext: Context) {
             val expr = "(function(){var b=BYOKY_TRANSLATE;if(typeof b.autoRouteModelFor!=='function')return '';" +
                 "var m=b.autoRouteModelFor(${jsLiteral(providerId)});return m==null?'':String(m);})()"
             evalSync(expr).ifEmpty { null }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * What a request that used [input] and [output] tokens, [cached] of the
+     * input from or into the provider's cache, cost at the list prices of
+     * [at] (core `costOf`: one price table and one formula for every wallet).
+     * Null when no price is known, and without an engine to ask.
+     */
+    fun costOf(
+        input: Long, output: Long, cached: UsageParser.CacheParts,
+        providerId: String, model: String?, authMethod: AuthMethod, at: Long,
+    ): RequestCost? {
+        return try {
+            val usage = JSONObject().put("inputTokens", input).put("outputTokens", output)
+                .put("cacheReadTokens", cached.read).put("cacheWriteTokens", cached.write).put("cacheWriteLongTokens", cached.writeLong)
+            val method = if (authMethod == AuthMethod.OAUTH) "oauth" else "api_key"
+            val expr = "(function(){var b=BYOKY_TRANSLATE;if(typeof b.costOf!=='function')return '';" +
+                "return b.costOf(${jsLiteral(usage.toString())},${jsLiteral(providerId)}," +
+                "${model?.let(::jsLiteral) ?: "null"},'$method',$at)||'';})()"
+            RequestCost.fromJson(evalSync(expr))
         } catch (_: Throwable) {
             null
         }

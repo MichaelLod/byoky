@@ -326,7 +326,7 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             let app = AppRequest(requestId: requestId, providerId: providerId, url: urlString,
                                  method: method, headers: headers, body: prepared.body)
             let used = await serve(app, group: group, credentials: allCreds)
-            wallet.settleReservation(reservation, usedTokens: used.tokens)
+            wallet.settleReservation(reservation, usedTokens: used.tokens, cost: used.cost)
             wallet.noteActivity()
         }
     }
@@ -542,13 +542,18 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
     /// What a request counts against the app's allowance.
     private struct Used {
         var tokens = 0
+        var cost: RequestCost?
     }
 
-    /// Logs the request as the call that was made.
+    /// Logs the request with its cost, priced as the call that was made.
     private func log(
         _ app: AppRequest, call: UpstreamCall, statusCode: Int,
         usage: UsageParser.TokenUsage?, backupFor: BackupReason? = nil
     ) -> Used {
+        let cost = usage.flatMap {
+            TranslationEngine.shared.costOf($0, providerId: call.providerId, model: call.model,
+                                            authMethod: call.credential.authMethod, at: wallet.now)
+        }
         wallet.logRequest(
             appOrigin: appOrigin, providerId: app.providerId,
             method: app.method, url: call.loggedURL,
@@ -558,9 +563,10 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             actualModel: call.actualModel,
             groupId: call.actualProviderId == nil ? nil : wallet.groupForOrigin(appOrigin)?.id,
             credentialId: call.credential.id,
-            backupFor: backupFor
+            backupFor: backupFor,
+            cost: cost
         )
-        return Used(tokens: usage?.total ?? 0)
+        return Used(tokens: usage?.total ?? 0, cost: cost)
     }
 
     // MARK: - Session status / usage

@@ -48,6 +48,13 @@ class UsageLedger {
     private var epoch = 0L
     private val used = mutableMapOf<String, MutableMap<String, Usage>>()
     private val reserved = mutableMapOf<String, MutableMap<String, Long>>()
+    /**
+     * What each app has spent in [spendMonth] (`2026-12`), in millionths of a
+     * dollar. Only the current month is kept: a total of another one counts
+     * for nothing, and the next request replaces it.
+     */
+    private var spendMonth = ""
+    private val spent = mutableMapOf<String, Long>()
 
     /**
      * Admit one request of [origin] to [providerId] under [allowance], or
@@ -80,10 +87,11 @@ class UsageLedger {
 
     /**
      * Release [reservation] and add what the request actually [counted]
-     * (null: nothing, e.g. it never reached the provider). Returns whether
-     * the totals changed. Call it exactly once per admitted request.
+     * (null: nothing, e.g. it never reached the provider) and what that cost
+     * in [month] ([SpendMonth]). Returns whether the totals changed. Call it
+     * exactly once per admitted request.
      */
-    fun settle(reservation: Reservation, counted: Usage?): Boolean = synchronized(lock) {
+    fun settle(reservation: Reservation, counted: Usage?, microDollars: Long = 0, month: String = ""): Boolean = synchronized(lock) {
         // Admitted before the totals were cleared (wallet reset): drop it.
         if (reservation.epoch != epoch) return@synchronized false
         if (reservation.tokens > 0) {
@@ -97,7 +105,19 @@ class UsageLedger {
         if (counted == null) return@synchronized false
         val byProvider = used.getOrPut(reservation.origin) { mutableMapOf() }
         byProvider[reservation.providerId] = (byProvider[reservation.providerId] ?: Usage()) + counted
+        if (microDollars > 0) {
+            if (spendMonth != month) {
+                spendMonth = month
+                spent.clear()
+            }
+            spent[reservation.origin] = (spent[reservation.origin] ?: 0) + microDollars
+        }
         true
+    }
+
+    /** What [origin] has spent in [month], in millionths of a dollar. */
+    fun spent(origin: String, month: String): Long = synchronized(lock) {
+        if (spendMonth == month) spent[origin] ?: 0 else 0
     }
 
     /** Everything [origin] has used, all providers together. */
@@ -112,6 +132,7 @@ class UsageLedger {
     fun clear() = synchronized(lock) {
         used.clear()
         reserved.clear()
+        spent.clear()
         epoch++
     }
 
@@ -125,7 +146,11 @@ class UsageLedger {
             }
             root.put(origin, o)
         }
-        JSONObject().put("version", 1).put("usage", root).toString()
+        val json = JSONObject().put("version", 1).put("usage", root)
+        if (spent.isNotEmpty()) {
+            json.put("spend", JSONObject().put("month", spendMonth).put("apps", JSONObject(spent.toMap())))
+        }
+        json.toString()
     }
 
     companion object {
@@ -134,7 +159,13 @@ class UsageLedger {
             val ledger = UsageLedger()
             if (json.isNullOrEmpty()) return ledger
             try {
-                val root = JSONObject(json).optJSONObject("usage") ?: return ledger
+                val stored = JSONObject(json)
+                stored.optJSONObject("spend")?.let { spend ->
+                    ledger.spendMonth = spend.optString("month")
+                    val apps = spend.optJSONObject("apps") ?: JSONObject()
+                    for (origin in apps.keys()) apps.optLong(origin).takeIf { it > 0 }?.let { ledger.spent[origin] = it }
+                }
+                val root = stored.optJSONObject("usage") ?: return ledger
                 for (origin in root.keys()) {
                     val o = root.optJSONObject(origin) ?: continue
                     val byProvider = mutableMapOf<String, Usage>()
@@ -150,6 +181,7 @@ class UsageLedger {
                 }
             } catch (_: Exception) {
                 ledger.used.clear()
+                ledger.spent.clear()
             }
             return ledger
         }

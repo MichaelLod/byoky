@@ -6,10 +6,12 @@ import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.Credential
 import com.byoky.app.data.Group
 import com.byoky.app.data.Provider
+import com.byoky.app.data.RequestCost
 import com.byoky.app.data.RoutingDecision
 import com.byoky.app.data.RoutingTranslation
 import com.byoky.app.data.UsageLedger
 import com.byoky.app.data.UsageMeter
+import com.byoky.app.data.UsageParser
 import com.byoky.app.data.WalletStore
 import okhttp3.Call
 import okhttp3.Headers.Companion.toHeaders
@@ -225,7 +227,8 @@ class ProxyService(
             // ended): the provider still bills, so charge its estimate.
             CANCELLED_STATUS to cancelledUsage(app.body, app.binaryBody)
         }
-        wallet.settleUsage(reservation, counted)
+        val cost = counted?.let { priceOf(call, it, meter?.cached()) }
+        wallet.settleUsage(reservation, counted, cost)
         try {
             wallet.logRequest(
                 appOrigin = appOrigin,
@@ -240,11 +243,19 @@ class ProxyService(
                 groupId = group?.id,
                 credentialId = call.credential.id,
                 backupFor = exchange.served?.backupFor,
+                cost = cost,
             )
         } catch (_: Exception) {
             // The log is for display; it must not mask the request's outcome.
         }
     }
+
+    /** What the call that was made cost; null without a known price or an engine to ask. */
+    private fun priceOf(call: UpstreamCall, usage: UsageLedger.Usage, cached: UsageParser.CacheParts?): RequestCost? =
+        translationEngine?.takeIf { it.isSupported }?.costOf(
+            usage.inputTokens, usage.outputTokens, cached ?: UsageParser.CacheParts(),
+            call.providerId, call.model, call.credential.authMethod, wallet.now(),
+        )
 
     /** A request cancelled before any response: its prompt plus the output it asked for. */
     private fun cancelledUsage(body: ByteArray?, binaryBody: Boolean): UsageLedger.Usage {

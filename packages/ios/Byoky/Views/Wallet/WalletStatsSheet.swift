@@ -85,14 +85,12 @@ private struct CredentialStatsView: View {
 
     private var byModel: [ModelUsage] { ModelUsage.from(logs) }
 
-    private var byApp: [(origin: String, total: Int, requests: Int)] {
-        var map: [String: (total: Int, requests: Int)] = [:]
-        for e in logs {
-            let prev = map[e.appOrigin] ?? (0, 0)
-            map[e.appOrigin] = (prev.total + (e.inputTokens ?? 0) + (e.outputTokens ?? 0), prev.requests + 1)
+    private var byApp: [(origin: String, total: Int, requests: Int, cost: CostSum)] {
+        Dictionary(grouping: logs, by: \.appOrigin).map { origin, entries in
+            (origin: origin, total: entries.reduce(0) { $0 + ($1.inputTokens ?? 0) + ($1.outputTokens ?? 0) },
+             requests: entries.count, cost: CostSum(entries))
         }
-        return map.map { (origin: $0.key, total: $0.value.total, requests: $0.value.requests) }
-            .sorted { $0.total > $1.total }
+        .sorted { $0.total > $1.total }
     }
 
     var body: some View {
@@ -106,6 +104,10 @@ private struct CredentialStatsView: View {
 
                 if logs.isEmpty {
                     emptySection
+                }
+
+                if let cost = CostSum(logs).text {
+                    CostCard(amount: cost, note: CostSum(logs).note(provider: provider?.name ?? credential.providerId))
                 }
 
                 if !backups.isEmpty {
@@ -122,6 +124,7 @@ private struct CredentialStatsView: View {
                                 subtitle: ["\(row.requests) request\(row.requests == 1 ? "" : "s")", row.askedForText]
                                     .compactMap { $0 }.joined(separator: " · "),
                                 trailing: formatTokenCount(row.tokens) + " tokens",
+                                cost: row.cost.text,
                                 monospace: true
                             )
                         }
@@ -135,6 +138,7 @@ private struct CredentialStatsView: View {
                                 title: hostname(row.origin),
                                 subtitle: "\(row.requests) request\(row.requests == 1 ? "" : "s")",
                                 trailing: formatTokenCount(row.total) + " tokens",
+                                cost: row.cost.text,
                                 monospace: true
                             )
                         }
@@ -242,6 +246,44 @@ private struct StatCard: View {
     }
 }
 
+/// The estimate for everything shown, and what an estimate is. The amount
+/// goes under its caption when both don't fit on a line.
+private struct CostCard: View {
+    let amount: String
+    let note: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    SectionLabel("Estimated cost")
+                    Spacer(minLength: 12)
+                    value
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    SectionLabel("Estimated cost")
+                    value
+                }
+            }
+            Text(note)
+                .font(.caption)
+                .foregroundStyle(Theme.fog)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .retroCard()
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("walletStats.cost")
+    }
+
+    private var value: some View {
+        Text(amount)
+            .font(.mono(18, weight: .medium, relativeTo: .title3))
+            .foregroundStyle(Theme.bone)
+    }
+}
+
 /// How often a backup answered and why; the whole sentence, whatever the text size.
 private struct BackupRow: View {
     let use: BackupUse
@@ -265,10 +307,18 @@ private struct StatRow: View {
     let title: String
     var subtitle: String? = nil
     let trailing: String
+    /// Its estimated cost, under the tokens.
+    var cost: String?
     var monospace: Bool = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// Side by side; the amounts under the name at accessibility text sizes,
+    /// where they would leave each other no room.
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        return layout {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(monospace ? .mono(12, relativeTo: .caption) : .callout)
@@ -281,11 +331,20 @@ private struct StatRow: View {
                         .foregroundStyle(Theme.dim)
                 }
             }
-            Spacer()
-            Text(trailing)
-                .font(.mono(13, relativeTo: .callout))
-                .foregroundStyle(Theme.bone)
+            if !typeSize.isAccessibilitySize { Spacer() }
+            VStack(alignment: typeSize.isAccessibilitySize ? .leading : .trailing, spacing: 2) {
+                Text(trailing)
+                    .font(.mono(13, relativeTo: .callout))
+                    .foregroundStyle(Theme.bone)
+                if let cost {
+                    Text(cost)
+                        .font(.mono(11, relativeTo: .caption2))
+                        .foregroundStyle(Theme.fog)
+                }
+            }
+            .layoutPriority(1)
         }
         .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
     }
 }

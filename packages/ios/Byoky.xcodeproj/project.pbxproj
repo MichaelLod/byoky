@@ -39,6 +39,7 @@
 		3CF13FA8D76055FF9FCED7CA /* UnlockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B641D6799174E3DFA18348D0 /* UnlockView.swift */; };
 		3D8FE6C2B54C52362DC13D27 /* ProxyBody.swift in Sources */ = {isa = PBXBuildFile; fileRef = 534B0DE68429E0F532140580 /* ProxyBody.swift */; };
 		3F4812204ED4AEA4DFB1ACE2 /* AppRuntimeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A212D32C38490153E2379245 /* AppRuntimeView.swift */; };
+		40CB4CC7332A087DF01BA32A /* CostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B293064AD1C12D8AEBC0005 /* CostTests.swift */; };
 		426FDFDC86B1A14E24BE30EC /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = C1A34C8CE13B080396735755 /* Main.storyboard */; };
 		439BE283B91BBA02F22ABD3C /* WalletStatsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01EAB6145CA4C07024CC3BA /* WalletStatsSheet.swift */; };
 		491996E094E51064FAFA4268 /* WalletView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 873BB1CDCFBE3C232CBB3AEA /* WalletView.swift */; };
@@ -99,6 +100,7 @@
 		E2599CE35400B3A427EDE583 /* ChakraPetch-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 54DFDAB7535EA21E233A0F5D /* ChakraPetch-SemiBold.ttf */; };
 		EB7D40E8DA178797F537056E /* mobile.js in Resources */ = {isa = PBXBuildFile; fileRef = 54F9FD4B4E6C8A71978FDB71 /* mobile.js */; };
 		EC32070FC63F2D3078E675A2 /* ProviderURLTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBC3049BC4F0C1B1FA036957 /* ProviderURLTests.swift */; };
+		ED075D846E878D47DDACEF52 /* Cost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0A869B698EDA11E22FD6A81 /* Cost.swift */; };
 		ED9639D2CB629C33F51CA6A2 /* OnboardingPasswordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4914D3B8620E6FB61BD01F2C /* OnboardingPasswordTests.swift */; };
 		EDCFC6FBBCF55E5C76F2D323 /* claude-code-shaping.json in Resources */ = {isa = PBXBuildFile; fileRef = 50244694E4AC59A6FFAC5CB9 /* claude-code-shaping.json */; };
 		EE42BC6A7AC2993DC364DEA1 /* TranslationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F92F1285F0CC62D52543E84 /* TranslationEngine.swift */; };
@@ -213,6 +215,7 @@
 		5619226B06840C897C0B2516 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		57F7BF90B53E6F481C189526 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
 		5846EF95AAAE495F6052A11F /* AutoLockTime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoLockTime.swift; sourceTree = "<group>"; };
+		5B293064AD1C12D8AEBC0005 /* CostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CostTests.swift; sourceTree = "<group>"; };
 		5C49197E9FF917FB760DE1C3 /* AppGroupSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGroupSync.swift; sourceTree = "<group>"; };
 		5CF4F7EC2191BF0AD327DC52 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		6072CE4D35C3DB4452BC6F21 /* BackupDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupDraft.swift; sourceTree = "<group>"; };
@@ -247,6 +250,7 @@
 		AA571168629B8EA39032DDFA /* BackupFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupFixture.swift; sourceTree = "<group>"; };
 		AD49BDEC54C25469FDC97E99 /* ByokySafariExtension (macOS).appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "ByokySafariExtension (macOS).appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 		AFCA603A5E92A878E419B12F /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		B0A869B698EDA11E22FD6A81 /* Cost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cost.swift; sourceTree = "<group>"; };
 		B17804B334FCEF3BE7730678 /* Byoky.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Byoky.entitlements; sourceTree = "<group>"; };
 		B43E014DCAB9AF22FB314A7F /* MascotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MascotView.swift; sourceTree = "<group>"; };
 		B4F3B0F07E12A02FFF8E8AD1 /* BackupFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupFile.swift; sourceTree = "<group>"; };
@@ -427,6 +431,7 @@
 				8443149EB32AC8B5D4538B6F /* BiometricUnlockTests.swift */,
 				7D6A7A4061250895749E7ADD /* BridgeSecurityTests.swift */,
 				7E75B2D889D92C4DBC7615C8 /* ClaudeCodeShapingTests.swift */,
+				5B293064AD1C12D8AEBC0005 /* CostTests.swift */,
 				14EC0BBAE6C822C53B330906 /* DialectTests.swift */,
 				A612886E07EF9C6FDB6FED6E /* InstalledAppTests.swift */,
 				48DB379BF5F1786DFD9AA81F /* KeyModelsTests.swift */,
@@ -450,6 +455,7 @@
 			children = (
 				5846EF95AAAE495F6052A11F /* AutoLockTime.swift */,
 				6072CE4D35C3DB4452BC6F21 /* BackupDraft.swift */,
+				B0A869B698EDA11E22FD6A81 /* Cost.swift */,
 				89DFBFD38410B1E929388841 /* Credential.swift */,
 				E6514E79E49F694CAF5CE711 /* Group.swift */,
 				0558CF4019B73E39B5E6F2BF /* InstalledApp.swift */,
@@ -863,6 +869,7 @@
 				9E3B0FE45B77E0EF3AF019A6 /* BiometricUnlockTests.swift in Sources */,
 				FFF648D0F8E1C7F116A9A7CA /* BridgeSecurityTests.swift in Sources */,
 				E1F3C63E291CAFA4AD8DDEA8 /* ClaudeCodeShapingTests.swift in Sources */,
+				40CB4CC7332A087DF01BA32A /* CostTests.swift in Sources */,
 				9B6BBB0082404EAF0767007A /* DialectTests.swift in Sources */,
 				7DA5A5B14CF0B75A65306E63 /* InstalledAppTests.swift in Sources */,
 				A6FC6EFC40F18DEC8BA29F0B /* KeyModelsTests.swift in Sources */,
@@ -916,6 +923,7 @@
 				37A41EB94C5EDE0EEE6DE20F /* ByokyApp.swift in Sources */,
 				FD9A6FCE48B4C9508FF7515E /* ClaudeCodeShaping.swift in Sources */,
 				AC1E7A24A4493099F7F29AE9 /* ConfirmPasswordView.swift in Sources */,
+				ED075D846E878D47DDACEF52 /* Cost.swift in Sources */,
 				37C037BF17D918925D0B882D /* Credential.swift in Sources */,
 				F0356E78CAE92B5F3A0B67BD /* CryptoService.swift in Sources */,
 				7132A2CDF55F65B6D684A748 /* Group.swift in Sources */,

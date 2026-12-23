@@ -358,6 +358,21 @@ final class TranslationEngine {
         }
     }
 
+    /// What a request that used `usage` cost, estimated from the list prices
+    /// of `date` (core `costOf`: one price table and one formula for every
+    /// wallet). Nil when no price is known.
+    func costOf(_ usage: UsageParser.TokenUsage, providerId: String, model: String?, authMethod: AuthMethod, at date: Date) -> RequestCost? {
+        let counts = [
+            "inputTokens": usage.inputTokens, "outputTokens": usage.outputTokens,
+            "cacheReadTokens": usage.cached.read, "cacheWriteTokens": usage.cached.write, "cacheWriteLongTokens": usage.cached.writeLong,
+        ]
+        guard let json = try? JSONSerialization.data(withJSONObject: counts) else { return nil }
+        return optionalString("costOf", args: [
+            String(decoding: json, as: UTF8.self), providerId, model ?? NSNull(), authMethod.rawValue,
+            (date.timeIntervalSince1970 * 1000).rounded(),
+        ]).flatMap(RequestCost.init(json:))
+    }
+
     /// What `rewriteRequestModel` made of a request.
     enum ModelRewrite: Equatable {
         /// The body with the pinned model, fitted to that model's request rules.

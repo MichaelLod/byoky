@@ -12,7 +12,22 @@ import org.json.JSONObject
  */
 object UsageParser {
 
-    data class TokenUsage(val inputTokens: Int, val outputTokens: Int)
+    /**
+     * The parts of a prompt that were read from the provider's cache or
+     * written to it: [write] for the short time, [writeLong] for the long
+     * one. Only the price depends on them.
+     */
+    data class CacheParts(val read: Long = 0, val write: Long = 0, val writeLong: Long = 0) {
+        /** Never more parts than there is prompt, whatever a provider reports. */
+        fun within(input: Long): CacheParts {
+            val r = read.coerceIn(0, input)
+            val w = write.coerceIn(0, input - r)
+            return CacheParts(r, w, writeLong.coerceIn(0, input - r - w))
+        }
+    }
+
+    /** [inputTokens] is the whole prompt, cached or not: what limits count. */
+    data class TokenUsage(val inputTokens: Int, val outputTokens: Int, val cached: CacheParts = CacheParts())
 
     fun parseModel(body: ByteArray?): String? {
         if (body == null || body.size > 10_485_760) return null
@@ -43,8 +58,9 @@ object UsageParser {
     fun extractUsage(providerId: String, parsed: JSONObject): TokenUsage? {
         // Anthropic: { usage: { input_tokens, output_tokens, cache_*_input_tokens } }
         if (providerId == "anthropic") {
-            anthropicUsage(parsed.optJSONObject("usage"))?.let { (input, output) ->
-                if (input != null && output != null) return sanitize(input, output)
+            val usage = parsed.optJSONObject("usage")
+            anthropicUsage(usage)?.let { (input, output) ->
+                if (input != null && output != null) return sanitize(input, output, anthropicCacheParts(usage!!))
             }
         }
 
@@ -54,7 +70,7 @@ object UsageParser {
             if (meta != null && meta.has("promptTokenCount")) {
                 // Thinking tokens are billed as output.
                 val output = meta.optLong("candidatesTokenCount", 0) + meta.optLong("thoughtsTokenCount", 0)
-                return sanitize(meta.optLong("promptTokenCount", 0), output)
+                return sanitize(meta.optLong("promptTokenCount", 0), output, CacheParts(read = meta.optLong("cachedContentTokenCount", 0)))
             }
         }
 
@@ -74,7 +90,7 @@ object UsageParser {
         // OpenAI-compatible: { usage: { prompt_tokens, completion_tokens } }
         val usage = parsed.optJSONObject("usage")
         if (usage != null && usage.has("prompt_tokens") && usage.has("completion_tokens")) {
-            return sanitize(usage.optLong("prompt_tokens"), usage.optLong("completion_tokens"))
+            return sanitize(usage.optLong("prompt_tokens"), usage.optLong("completion_tokens"), openAICacheParts(usage.optJSONObject("prompt_tokens_details")))
         }
         // Embeddings report prompt tokens only.
         if (usage != null && usage.has("prompt_tokens") && !usage.has("completion_tokens") && !usage.has("input_tokens")) {
@@ -88,7 +104,7 @@ object UsageParser {
             parsed.optJSONObject("response")?.optJSONObject("usage")
         } else usage
         if (responses != null && responses.has("input_tokens") && responses.has("output_tokens")) {
-            return sanitize(responses.optLong("input_tokens"), responses.optLong("output_tokens"))
+            return sanitize(responses.optLong("input_tokens"), responses.optLong("output_tokens"), openAICacheParts(responses.optJSONObject("input_tokens_details")))
         }
         return null
     }
@@ -105,12 +121,35 @@ object UsageParser {
         return input to output
     }
 
+    /** Anthropic: the cached parts next to `input_tokens`, writes split by how long they last. */
+    internal fun anthropicCacheParts(usage: JSONObject): CacheParts {
+        val long = usage.optJSONObject("cache_creation")?.optLong("ephemeral_1h_input_tokens", 0) ?: 0
+        return CacheParts(
+            read = usage.optLong("cache_read_input_tokens", 0),
+            write = usage.optLong("cache_creation_input_tokens", 0) - long,
+            writeLong = long,
+        )
+    }
+
+    /** OpenAI, both APIs: the cached parts, which its prompt count includes. */
+    private fun openAICacheParts(details: JSONObject?): CacheParts {
+        if (details == null) return CacheParts()
+        val long = details.optJSONObject("cache_write_tokens_details")?.optLong("ttl_12h_tokens", 0) ?: 0
+        return CacheParts(
+            read = details.optLong("cached_tokens", 0),
+            write = details.optLong("cache_write_tokens", 0) - long,
+            writeLong = long,
+        )
+    }
+
     internal fun cohereTokens(usage: JSONObject?): TokenUsage? {
         val tokens = usage?.optJSONObject("tokens") ?: return null
         if (!tokens.has("input_tokens") || !tokens.has("output_tokens")) return null
         return sanitize(tokens.optLong("input_tokens"), tokens.optLong("output_tokens"))
     }
 
-    internal fun sanitize(input: Long, output: Long): TokenUsage =
-        TokenUsage(input.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), output.coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
+    internal fun sanitize(input: Long, output: Long, cached: CacheParts = CacheParts()): TokenUsage {
+        val i = input.coerceIn(0, Int.MAX_VALUE.toLong())
+        return TokenUsage(i.toInt(), output.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), cached.within(i))
+    }
 }

@@ -3,9 +3,29 @@ import Foundation
 /// Token usage in provider responses. Mirrors `parseUsage` /
 /// `extractUsageFromParsed` in packages/core/src/proxy-utils.ts.
 enum UsageParser {
+    /// The parts of a prompt that were read from the provider's cache or
+    /// written to it. Only the price depends on them.
+    struct CacheParts: Equatable {
+        var read = 0
+        /// Written for the short time, and for the long one.
+        var write = 0
+        var writeLong = 0
+    }
+
     struct TokenUsage: Equatable {
+        /// The whole prompt, cached or not: what limits count.
         let inputTokens: Int
         let outputTokens: Int
+        let cached: CacheParts
+
+        /// Never more parts than there is prompt, whatever a provider reports.
+        init(inputTokens: Int, outputTokens: Int, cached: CacheParts = CacheParts()) {
+            self.inputTokens = inputTokens
+            self.outputTokens = outputTokens
+            let read = min(cached.read, inputTokens)
+            let write = min(cached.write, inputTokens - read)
+            self.cached = CacheParts(read: read, write: write, writeLong: min(cached.writeLong, inputTokens - read - write))
+        }
 
         var total: Int { inputTokens + outputTokens }
     }
@@ -60,7 +80,7 @@ enum UsageParser {
             if (output ?? 0) == 0 { output = (meter.byteCount + 3) / 4 }
         }
         guard input != nil || output != nil else { return nil }
-        return TokenUsage(inputTokens: input ?? 0, outputTokens: output ?? 0)
+        return TokenUsage(inputTokens: input ?? 0, outputTokens: output ?? 0, cached: meter.reportedCache)
     }
 
     /// What a request may cost, judged from its body alone: the prompt at
@@ -93,7 +113,7 @@ enum UsageParser {
            let usage = parsed["usage"] as? [String: Any],
            let input = anthropicInputTokens(usage),
            let output = count(usage["output_tokens"]) {
-            return TokenUsage(inputTokens: input, outputTokens: output)
+            return TokenUsage(inputTokens: input, outputTokens: output, cached: anthropicCacheParts(usage))
         }
 
         // Gemini: { usageMetadata: { promptTokenCount, candidatesTokenCount } }.
@@ -102,7 +122,7 @@ enum UsageParser {
            let meta = parsed["usageMetadata"] as? [String: Any],
            let prompt = count(meta["promptTokenCount"]) {
             let output = (count(meta["candidatesTokenCount"]) ?? 0) + (count(meta["thoughtsTokenCount"]) ?? 0)
-            return TokenUsage(inputTokens: prompt, outputTokens: output)
+            return TokenUsage(inputTokens: prompt, outputTokens: output, cached: CacheParts(read: count(meta["cachedContentTokenCount"]) ?? 0))
         }
 
         // Cohere v2: { usage: { tokens: { input_tokens, output_tokens } } }
@@ -126,7 +146,7 @@ enum UsageParser {
         if let usage,
            let prompt = count(usage["prompt_tokens"]),
            let completion = count(usage["completion_tokens"]) {
-            return TokenUsage(inputTokens: prompt, outputTokens: completion)
+            return TokenUsage(inputTokens: prompt, outputTokens: completion, cached: openAICacheParts(usage["prompt_tokens_details"]))
         }
         // Embeddings report prompt tokens only.
         if let usage, let prompt = count(usage["prompt_tokens"]),
@@ -144,7 +164,7 @@ enum UsageParser {
         if let usage = responsesUsage,
            let input = count(usage["input_tokens"]),
            let output = count(usage["output_tokens"]) {
-            return TokenUsage(inputTokens: input, outputTokens: output)
+            return TokenUsage(inputTokens: input, outputTokens: output, cached: openAICacheParts(usage["input_tokens_details"]))
         }
 
         return nil
@@ -157,6 +177,27 @@ enum UsageParser {
     fileprivate static func anthropicInputTokens(_ usage: [String: Any]) -> Int? {
         guard let input = count(usage["input_tokens"]) else { return nil }
         return input + (count(usage["cache_creation_input_tokens"]) ?? 0) + (count(usage["cache_read_input_tokens"]) ?? 0)
+    }
+
+    /// Anthropic: the cached parts next to `input_tokens`, writes split by how long they last.
+    fileprivate static func anthropicCacheParts(_ usage: [String: Any]) -> CacheParts {
+        let long = count((usage["cache_creation"] as? [String: Any])?["ephemeral_1h_input_tokens"]) ?? 0
+        return CacheParts(
+            read: count(usage["cache_read_input_tokens"]) ?? 0,
+            write: max(0, (count(usage["cache_creation_input_tokens"]) ?? 0) - long),
+            writeLong: long
+        )
+    }
+
+    /// OpenAI, both APIs: the cached parts, which its prompt count includes.
+    private static func openAICacheParts(_ details: Any?) -> CacheParts {
+        guard let details = details as? [String: Any] else { return CacheParts() }
+        let long = count((details["cache_write_tokens_details"] as? [String: Any])?["ttl_12h_tokens"]) ?? 0
+        return CacheParts(
+            read: count(details["cached_tokens"]) ?? 0,
+            write: max(0, (count(details["cache_write_tokens"]) ?? 0) - long),
+            writeLong: long
+        )
     }
 
     /// A non-negative whole token count from a JSON number.
@@ -182,6 +223,7 @@ struct UsageMeter {
     /// carry only its input count. Set by `finish()`.
     private(set) var reportedInput: Int?
     private(set) var reportedOutput: Int?
+    private(set) var reportedCache = UsageParser.CacheParts()
 
     private var body = Data()
     private var bodyTooLarge = false
@@ -193,6 +235,7 @@ struct UsageMeter {
     // message_delta.
     private var anthropicInput: Int?
     private var anthropicOutput: Int?
+    private var anthropicCache = UsageParser.CacheParts()
 
     private static let dataPrefix = Data("data: ".utf8)
     private static let doneMarker = Data("[DONE]".utf8)
@@ -234,6 +277,7 @@ struct UsageMeter {
         if isEventStream && providerId == "anthropic" {
             reportedInput = anthropicInput
             reportedOutput = anthropicOutput
+            reportedCache = anthropicCache
         } else {
             var usage = lastUsage
             if !isEventStream, !bodyTooLarge, !body.isEmpty,
@@ -242,9 +286,10 @@ struct UsageMeter {
             }
             reportedInput = usage?.inputTokens
             reportedOutput = usage?.outputTokens
+            reportedCache = usage?.cached ?? UsageParser.CacheParts()
         }
         guard let input = reportedInput, let output = reportedOutput else { return nil }
-        return UsageParser.TokenUsage(inputTokens: input, outputTokens: output)
+        return UsageParser.TokenUsage(inputTokens: input, outputTokens: output, cached: reportedCache)
     }
 
     private mutating func appendToLine(_ bytes: Data) {
@@ -277,6 +322,7 @@ struct UsageMeter {
                let usage = (parsed["message"] as? [String: Any])?["usage"] as? [String: Any],
                let input = UsageParser.anthropicInputTokens(usage) {
                 anthropicInput = input
+                anthropicCache = UsageParser.anthropicCacheParts(usage)
             } else if type == "message_delta",
                       let usage = parsed["usage"] as? [String: Any],
                       let output = UsageParser.count(usage["output_tokens"]) {

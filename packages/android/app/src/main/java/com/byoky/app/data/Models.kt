@@ -114,6 +114,13 @@ data class RequestLog(
     val credentialId: String? = null,
     /** Set when the group's backup served the request. */
     val backupFor: BackupReason? = null,
+    /**
+     * Its estimated cost in millionths of a dollar, at the list prices of
+     * that day. Null when the wallet knows no price.
+     */
+    val cost: Long? = null,
+    /** Why it cost nothing extra. */
+    val covered: RequestCost.Coverage? = null,
 ) {
     /**
      * The provider that answered: where routing sent the request, or else the
@@ -182,6 +189,7 @@ data class ModelUsage(
     val requests: Int = 0,
     val tokens: Int = 0,
     val askedFor: List<String> = emptyList(),
+    val cost: CostSum = CostSum(),
 ) {
     /** "asked for a", "asked for a, b", "asked for a, b and 2 more". */
     val askedForText: String?
@@ -203,6 +211,7 @@ data class ModelUsage(
                     requests = usage.requests + 1,
                     tokens = usage.tokens + (entry.inputTokens ?: 0) + (entry.outputTokens ?: 0),
                     askedFor = if (asked == null) usage.askedFor else usage.askedFor + asked,
+                    cost = usage.cost + entry,
                 )
             }
             return byModel.values.sortedWith(compareByDescending<ModelUsage> { it.tokens }.thenBy { it.model })

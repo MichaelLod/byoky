@@ -2,6 +2,7 @@ package com.byoky.app.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UsageMeterTest {
@@ -47,7 +48,7 @@ class UsageMeterTest {
 
         """.trimIndent()
         val m = meter("anthropic", eventStream = true).feed(sse)
-        assertEquals(UsageParser.TokenUsage(1125, 15), m.usage())
+        assertEquals(UsageParser.TokenUsage(1125, 15, UsageParser.CacheParts(read = 1000, write = 100)), m.usage())
         assertEquals(UsageLedger.Usage(1, 1125, 15), m.counted(estimate = true))
     }
 
@@ -158,5 +159,31 @@ class UsageMeterTest {
         assertNull(meter("openai", status = 302).feed("").counted(estimate = true))
         assertNull(UsageMeter("openai").counted(estimate = true)) // never got a response
         assertEquals(UsageLedger.Usage(1, 0, 0), meter("openai").feed("{\"data\":[]}").counted(estimate = false))
+    }
+
+    /** "usage" in packages/core/tests/vectors/cost.json: what replies say, cached parts included. */
+    @Test
+    fun sharedUsageVectors() {
+        val cases = com.byoky.app.proxy.SharedVectors.load("cost.json").getJSONArray("usage")
+        assertTrue(cases.length() > 10)
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val name = c.getString("name")
+            val e = c.getJSONObject("expect")
+            val expected = UsageParser.TokenUsage(
+                e.getInt("inputTokens"), e.getInt("outputTokens"),
+                UsageParser.CacheParts(e.optLong("cacheReadTokens"), e.optLong("cacheWriteTokens"), e.optLong("cacheWriteLongTokens")),
+            )
+            assertEquals(name, expected, UsageParser.parseUsage(c.getString("providerId"), c.getString("reply")))
+        }
+    }
+
+    /** A Claude stream cut off after its first event still tells what was cached. */
+    @Test
+    fun aCutOffStreamKeepsItsCachedParts() {
+        val meter = UsageMeter("anthropic").apply { status = 200; contentType = "text/event-stream" }
+        meter.onText("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":11,\"cache_read_input_tokens\":900,\"output_tokens\":1}}}\n\n")
+        assertEquals(911L, meter.counted(estimate = true)?.inputTokens)
+        assertEquals(UsageParser.CacheParts(read = 900), meter.cached())
     }
 }

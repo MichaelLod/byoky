@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -17,11 +18,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.byoky.app.data.BackupUse
+import com.byoky.app.data.CostSum
 import com.byoky.app.data.Credential
 import com.byoky.app.data.Provider
 import com.byoky.app.data.ModelUsage
 import com.byoky.app.data.RequestLog
 import com.byoky.app.data.formatTokens
+import com.byoky.app.proxy.TranslationEngine
 import com.byoky.app.ui.components.CapsText
 import com.byoky.app.ui.components.RetroBottomSheet
 import com.byoky.app.ui.components.SectionLabel
@@ -64,6 +67,7 @@ private fun MissingStats() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CredentialStatsContent(
     credential: Credential,
@@ -95,15 +99,20 @@ private fun CredentialStatsContent(
     val totalInput = filtered.sumOf { it.inputTokens ?: 0 }
     val totalOutput = filtered.sumOf { it.outputTokens ?: 0 }
 
-    data class AppRow(val origin: String, val requests: Int, val total: Int)
+    data class AppRow(val origin: String, val requests: Int, val total: Int, val cost: CostSum)
 
     val byModel = remember(filtered) { ModelUsage.from(filtered) }
 
     val byApp = remember(filtered) {
         filtered.groupBy { it.appOrigin }.map { (origin, entries) ->
-            AppRow(origin, entries.size, entries.sumOf { (it.inputTokens ?: 0) + (it.outputTokens ?: 0) })
+            AppRow(origin, entries.size, entries.sumOf { (it.inputTokens ?: 0) + (it.outputTokens ?: 0) }, CostSum.of(entries))
         }.sortedByDescending { it.total }
     }
+
+    // Without the engine nothing has a price: tokens only, then.
+    val context = LocalContext.current
+    val showsCosts = remember { TranslationEngine.get(context).isSupported }
+    val cost = remember(filtered) { CostSum.of(filtered) }
 
     Column(
         modifier = Modifier
@@ -148,6 +157,21 @@ private fun CredentialStatsContent(
             )
         }
 
+        cost.text?.takeIf { showsCosts }?.let { amount ->
+            Column(modifier = Modifier.fillMaxWidth().panel(background = Ash).padding(14.dp)) {
+                // The amount goes on a line of its own when both don't fit.
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SectionLabel("Estimated cost")
+                    Text(amount, style = MonoStyle.copy(fontSize = 16.sp, lineHeight = 22.sp), fontWeight = FontWeight.Medium, color = Bone)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(cost.note(provider?.name ?: credential.providerId), color = Fog, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+        }
+
         if (backups.isNotEmpty()) {
             SectionCard(title = "Backup") {
                 backups.forEach { use ->
@@ -174,6 +198,7 @@ private fun CredentialStatsContent(
                             row.askedForText,
                         ).joinToString(" · "),
                         value = "${formatTokens(row.tokens)} tokens",
+                        cost = row.cost.text.takeIf { showsCosts },
                     )
                 }
             }
@@ -186,6 +211,7 @@ private fun CredentialStatsContent(
                         title = hostnameOf(row.origin),
                         subtitle = "${row.requests} request${if (row.requests == 1) "" else "s"}",
                         value = "${formatTokens(row.total)} tokens",
+                        cost = row.cost.text.takeIf { showsCosts },
                     )
                 }
             }
@@ -254,6 +280,8 @@ private fun KeyValueRow(
     title: String,
     subtitle: String?,
     value: String,
+    /** Its estimated cost, under the value. */
+    cost: String? = null,
 ) {
     Row(
         modifier = Modifier
@@ -273,7 +301,10 @@ private fun KeyValueRow(
                 Text(subtitle, style = MonoStyle.copy(fontSize = 11.sp), color = Dim)
             }
         }
-        Text(value, style = MonoStyle.copy(fontSize = 13.sp), fontWeight = FontWeight.Medium, color = Bone)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(value, style = MonoStyle.copy(fontSize = 13.sp), fontWeight = FontWeight.Medium, color = Bone)
+            if (cost != null) Text(cost, style = MonoStyle.copy(fontSize = 11.sp), color = Fog)
+        }
     }
 }
 

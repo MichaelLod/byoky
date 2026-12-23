@@ -25,9 +25,9 @@ class ModelUsageTest {
         assertEquals(List(6) { "openai" }, logs.map { it.servedProviderId })
         assertEquals(
             listOf(
-                ModelUsage("gpt-5.5", requests = 3, tokens = 30, askedFor = listOf("claude-haiku-5-5")),
-                ModelUsage("gpt-6-luna", requests = 1, tokens = 7, askedFor = listOf("gpt-5.4")),
-                ModelUsage("llama-3.3-70b-versatile", requests = 1, tokens = 5),
+                ModelUsage("gpt-5.5", requests = 3, tokens = 30, askedFor = listOf("claude-haiku-5-5"), cost = CostSum(unpriced = 3)),
+                ModelUsage("gpt-6-luna", requests = 1, tokens = 7, askedFor = listOf("gpt-5.4"), cost = CostSum(unpriced = 1)),
+                ModelUsage("llama-3.3-70b-versatile", requests = 1, tokens = 5, cost = CostSum(unpriced = 1)),
             ),
             ModelUsage.from(logs),
         )

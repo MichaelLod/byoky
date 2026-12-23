@@ -44,6 +44,11 @@ struct RequestLog: Identifiable, Codable {
     var credentialId: String?
     /// Set when the group's backup served the request.
     var backupFor: BackupReason?
+    /// Its estimated cost in millionths of a dollar, at the list prices of
+    /// that day. Nil when the wallet knows no price.
+    var cost: Int?
+    /// Why it cost nothing extra.
+    var covered: RequestCost.Coverage?
 
     /// The provider that answered: where routing sent the request, or else
     /// the one the app asked for. What a key's statistics count by.
@@ -109,6 +114,7 @@ struct ModelUsage: Equatable {
     var tokens = 0
     /// In the order of the log (newest first), without `model` itself.
     var askedFor: [String] = []
+    var cost = CostSum()
 
     /// "asked for a", "asked for a, b", "asked for a, b and 2 more".
     var askedForText: String? {
@@ -125,6 +131,7 @@ struct ModelUsage: Equatable {
             var usage = byModel[served] ?? ModelUsage(model: served)
             usage.requests += 1
             usage.tokens += (entry.inputTokens ?? 0) + (entry.outputTokens ?? 0)
+            usage.cost.add(entry)
             if let asked = entry.model, asked != served, !usage.askedFor.contains(asked) {
                 usage.askedFor.append(asked)
             }
@@ -317,6 +324,9 @@ struct AllowanceCheck {
 struct TokenUsageLedger: Codable, Equatable {
     /// origin → providerId → tokens
     private(set) var tokens: [String: [String: Int]] = [:]
+    /// What the apps have spent this month. Nil in a ledger from before
+    /// costs were counted, and until the first request with one.
+    private(set) var spend: MonthlySpend?
 
     func total(origin: String) -> Int {
         tokens[origin]?.values.reduce(0, +) ?? 0
@@ -329,6 +339,17 @@ struct TokenUsageLedger: Codable, Equatable {
     mutating func add(_ count: Int, origin: String, providerId: String) {
         guard count > 0 else { return }
         tokens[origin, default: [:]][providerId, default: 0] += count
+    }
+
+    func spent(origin: String, at date: Date) -> Int {
+        spend?.spent(origin: origin, at: date) ?? 0
+    }
+
+    mutating func addSpend(_ microDollars: Int, origin: String, at date: Date) {
+        guard microDollars > 0 else { return }
+        var month = spend ?? MonthlySpend(at: date)
+        month.add(microDollars, origin: origin, at: date)
+        spend = month
     }
 
     /// Usage recorded before the ledger existed: the successful requests

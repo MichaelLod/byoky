@@ -50,8 +50,8 @@ class WalletStore(
     context: Context,
     /** Where the password for fingerprint unlock is sealed; tests use a fake. */
     biometricBox: BiometricUnlock.SecretBox = KeystoreSecretBox(),
-    /** Where the 14 day rule and provider limits read the time. */
-    wallClock: () -> Long = System::currentTimeMillis,
+    /** Where the 14 day rule, provider limits and monthly spending read the time. */
+    private val wallClock: () -> Long = System::currentTimeMillis,
 ) {
     /** App context, retained for lazy access to TranslationEngine when logging
      *  requests (capability fingerprint detection runs through the JS bridge). */
@@ -1014,6 +1014,7 @@ class WalletStore(
         groupId: String? = null,
         credentialId: String? = null,
         backupFor: BackupReason? = null,
+        cost: RequestCost? = null,
     ) {
         var sanitizedUrl = url
         val queryIndex = url.indexOf('?')
@@ -1059,6 +1060,8 @@ class WalletStore(
             sessionId = _sessions.value.firstOrNull { it.appOrigin == appOrigin }?.id,
             credentialId = credentialId,
             backupFor = backupFor,
+            cost = cost?.takeIf { it.covered == null }?.microDollars,
+            covered = cost?.covered,
         )
 
         synchronized(logLock) {
@@ -1081,14 +1084,20 @@ class WalletStore(
         return ledger.admit(allowance, origin, providerId) { UsageLedger.estimate(body, binaryBody) }
     }
 
-    /** Release the reservation and add what the request [counted] to the persisted totals. */
-    fun settleUsage(reservation: UsageLedger.Reservation, counted: UsageLedger.Usage?) {
+    /** Release the reservation and add what the request [counted], and its [cost], to the persisted totals. */
+    fun settleUsage(reservation: UsageLedger.Reservation, counted: UsageLedger.Usage?, cost: RequestCost? = null) {
         synchronized(usageLock) {
-            if (ledger.settle(reservation, counted)) {
+            if (ledger.settle(reservation, counted, cost?.microDollars ?: 0, SpendMonth.of(wallClock()))) {
                 prefs.edit().putString(USAGE_KEY, ledger.toJson()).apply()
             }
         }
     }
+
+    /** The wallet's clock, which tests can set. */
+    fun now(): Long = wallClock()
+
+    /** What [origin] has spent this calendar month, estimated, in millionths of a dollar. */
+    fun spentThisMonth(origin: String): Long = ledger.spent(origin, SpendMonth.of(wallClock()))
 
     fun usageTotal(origin: String): UsageLedger.Usage = ledger.total(origin)
 
@@ -1505,6 +1514,8 @@ class WalletStore(
                         backupFor = obj.optJSONObject("backupFor")?.let {
                             BackupReason(it.optString("credentialId"), it.optInt("status"))
                         },
+                        cost = if (obj.has("cost")) obj.optLong("cost") else null,
+                        covered = RequestCost.Coverage.of(obj.optString("covered")),
                     )
                 )
             }
@@ -1533,6 +1544,8 @@ class WalletStore(
                 r.groupId?.let { put("groupId", it) }
                 r.sessionId?.let { put("sessionId", it) }
                 r.credentialId?.let { put("credentialId", it) }
+                r.cost?.let { put("cost", it) }
+                r.covered?.let { put("covered", it.id) }
                 r.backupFor?.let { put("backupFor", JSONObject().put("credentialId", it.credentialId).put("status", it.status)) }
                 r.usedCapabilities?.let { caps ->
                     put("usedCapabilities", JSONObject().apply {

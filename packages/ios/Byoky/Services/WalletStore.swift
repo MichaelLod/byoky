@@ -1221,18 +1221,30 @@ final class WalletStore: ObservableObject {
     }
 
     /// The request is over: release its hold and count what it used.
-    func settleReservation(_ reservation: TokenReservation, usedTokens: Int) {
+    func settleReservation(_ reservation: TokenReservation, usedTokens: Int, cost: RequestCost? = nil) {
         reservations[reservation.id] = nil
         guard usedTokens > 0 else { return }
+        func count(in ledger: inout TokenUsageLedger) {
+            ledger.add(usedTokens, origin: reservation.origin, providerId: reservation.providerId)
+            ledger.addSpend(cost?.microDollars ?? 0, origin: reservation.origin, at: now)
+        }
         if masterKey != nil {
-            tokenLedger.add(usedTokens, origin: reservation.origin, providerId: reservation.providerId)
+            count(in: &tokenLedger)
             saveTokenLedger()
         } else if var stored = try? keychain.loadCodable(key: tokenLedgerKey, as: TokenUsageLedger.self) {
             // Locked while the request ran: count it in the stored ledger
             // without bringing any state back into memory.
-            stored.add(usedTokens, origin: reservation.origin, providerId: reservation.providerId)
+            count(in: &stored)
             try? keychain.saveCodable(key: tokenLedgerKey, value: stored)
         }
+    }
+
+    /// The wallet's clock, which tests can set.
+    var now: Date { autoLockClock.now() }
+
+    /// What `origin` has spent this calendar month, estimated, in millionths of a dollar.
+    func spentThisMonth(origin: String) -> Int {
+        tokenLedger.spent(origin: origin, at: now)
     }
 
     func tokenUsage(for origin: String) -> Int {
@@ -1283,7 +1295,8 @@ final class WalletStore: ObservableObject {
         actualModel: String? = nil,
         groupId: String? = nil,
         credentialId: String? = nil,
-        backupFor: BackupReason? = nil
+        backupFor: BackupReason? = nil,
+        cost: RequestCost? = nil
     ) {
         guard masterKey != nil else { return }
         var sanitizedUrl = url
@@ -1312,6 +1325,11 @@ final class WalletStore: ObservableObject {
         entry.groupId = groupId
         entry.credentialId = credentialId
         entry.backupFor = backupFor
+        switch cost {
+        case .microDollars(let amount): entry.cost = amount
+        case .covered(let coverage): entry.covered = coverage
+        case nil: break
+        }
         entry.sessionId = sessions.first { $0.appOrigin == appOrigin }?.id
 
         // Tag the entry with the capability fingerprint of the source request

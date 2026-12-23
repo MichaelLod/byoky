@@ -44,6 +44,7 @@ class UsageMeter(
     private var frameUsage: UsageParser.TokenUsage? = null
     private var anthropicInput: Long? = null
     private var anthropicOutput: Long? = null
+    private var anthropicCache = UsageParser.CacheParts()
 
     private val json = StringBuilder()
     private var jsonOverflowed = false
@@ -88,6 +89,13 @@ class UsageMeter(
         return UsageLedger.Usage(1, input, output)
     }
 
+    /**
+     * The cached parts of the prompt the reply reported, for the price. Also
+     * for a stream cut off after it had reported its input.
+     */
+    fun cached(): UsageParser.CacheParts =
+        usage()?.cached ?: anthropicInput?.let { anthropicCache.within(it.coerceAtLeast(0)) } ?: UsageParser.CacheParts()
+
     // ── SSE ──────────────────────────────────────────────────────────────
 
     private fun scanLines(text: String) {
@@ -122,10 +130,17 @@ class UsageMeter(
         when (providerId) {
             // input_tokens arrive in message_start, output_tokens in message_delta.
             "anthropic" -> when (frame.optString("type")) {
-                "message_start" -> UsageParser.anthropicUsage(frame.optJSONObject("message")?.optJSONObject("usage"))
-                    ?.first?.let { anthropicInput = it }
+                "message_start" -> frame.optJSONObject("message")?.optJSONObject("usage")?.let { usage ->
+                    UsageParser.anthropicUsage(usage)?.first?.let {
+                        anthropicInput = it
+                        anthropicCache = UsageParser.anthropicCacheParts(usage)
+                    }
+                }
                 "message_delta" -> UsageParser.anthropicUsage(frame.optJSONObject("usage"))?.let { (input, output) ->
-                    if (input != null) anthropicInput = input
+                    if (input != null) {
+                        anthropicInput = input
+                        anthropicCache = UsageParser.anthropicCacheParts(frame.getJSONObject("usage"))
+                    }
                     if (output != null) anthropicOutput = output
                 }
                 else -> UsageParser.extractUsage(providerId, frame)?.let { frameUsage = it }
@@ -165,7 +180,7 @@ class UsageMeter(
             if (providerId == "anthropic") {
                 val input = anthropicInput
                 val output = anthropicOutput
-                if (input != null && output != null) return UsageParser.sanitize(input, output)
+                if (input != null && output != null) return UsageParser.sanitize(input, output, anthropicCache)
             }
             return frameUsage
         }
