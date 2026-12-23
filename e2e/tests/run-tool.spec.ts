@@ -197,7 +197,7 @@ test.describe('byoky-bridge run', () => {
     const first = runClaude('--use', 'openai/gpt-5.4-mini', 'claude');
     const { page } = await openPage(3, 19281);
     await popup.bringToFront();
-    await expect(popup.locator('text=It asks to be answered by gpt-5.4-mini (OpenAI)')).toBeVisible({ timeout: 15_000 });
+    await expect(popup.locator('text=It asks to be answered by gpt-5.4-mini from OpenAI')).toBeVisible({ timeout: 15_000 });
     await expect(popup.locator('.approval-provider-row')).toContainText('Uses your OpenAI key (translated)');
     await popup.click('button:has-text("Approve")');
     expect(await first).toContain('exit 0');

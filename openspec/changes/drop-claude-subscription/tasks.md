@@ -32,4 +32,4 @@
 ## 6. Whole
 
 - [x] 6.1 End to end: a wallet with a token from 1.2.0 is updated, its app is refused, an API key brings it back
-- [ ] 6.2 No reference to setup tokens is left outside of the handling of old data; checked with a search
+- [x] 6.2 No reference to setup tokens is left outside of the handling of old data; checked with a search
