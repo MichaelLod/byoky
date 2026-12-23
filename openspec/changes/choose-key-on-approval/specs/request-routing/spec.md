@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: The key is chosen where the app is approved
-The approval SHALL let the user choose what answers the app: what the app asks for, one of their groups, or a key and model picked there. It MUST show, for each provider the app asks for, which key would serve it with the present choice.
+The approval SHALL let the user choose what answers the app: what the app asks for, one of their groups, or a key and model picked there. It MUST show, for each provider the app asks for, which key would serve it with the present choice, and which backup key steps in.
 
 #### Scenario: Leaving it as it is
 - **WHEN** the user approves an app without touching the choice
@@ -16,7 +16,16 @@ The approval SHALL let the user choose what answers the app: what the app asks f
 
 #### Scenario: Choosing again
 - **WHEN** the user later picks another model for that app
-- **THEN** the same group is changed, and its backup stays
+- **THEN** the same group is changed, and its backup stays, with the model it had
+
+#### Scenario: A model on the user's computer
+- **WHEN** the user picks a local model for an app whose group has a backup at another provider
+- **THEN** the backup is removed, and the screen says so before the user agrees
+- **AND** no prompt leaves the device when the local model doesn't answer
+
+#### Scenario: The wallet locks during the approval
+- **WHEN** the wallet locks before the user's choice has taken effect
+- **THEN** the app isn't connected with another key
 
 #### Scenario: A pick that can't work
 - **WHEN** the picked key's provider needs a model to be named, and none is

@@ -4,6 +4,7 @@ import {
   encrypt as coreEncrypt,
   decrypt as coreDecrypt,
   credentialAad,
+  isRetired,
   PROVIDERS,
   resolveProviderBaseUrl,
   type ApiKeyCredential,
@@ -204,6 +205,11 @@ export async function importVaultFile(
     }
   }
 
+  // Importing doesn't decide about the apps of a deleted setup token: they
+  // would go to the newest key of its provider, so the file's are older.
+  const newest = (providerId: string) =>
+    Math.min(...existing.filter((c) => isRetired(c) && c.providerId === providerId).map((c) => c.createdAt - 1));
+
   const added: Credential[] = [];
   let duplicates = 0;
   for (let i = 0; i < fileCreds.length; i++) {
@@ -225,7 +231,7 @@ export async function importVaultFile(
       id: crypto.randomUUID(),
       providerId: cred.providerId,
       label: cred.label,
-      createdAt: cred.createdAt,
+      createdAt: Math.min(cred.createdAt, newest(cred.providerId)),
       ...(cred.baseUrl ? { baseUrl: cred.baseUrl } : {}),
     };
     // Stored secrets are bound to the new record (see credentialAad), a

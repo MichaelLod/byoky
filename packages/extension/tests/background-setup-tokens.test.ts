@@ -1,6 +1,8 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { credentialAad, encrypt, type Credential } from '@byoky/core';
 import { FakeStorageArea, connectApproved, jsonResponse, requestLog, senderFor, startBackground, walletStorage, type CredentialSpec, type FakeNativeConnection, type Harness } from './helpers/background-harness';
 import { SETUP_TOKEN_REFUSED } from '../lib/setup-tokens';
+import { exportVaultFile } from '../lib/vault-file';
 import oldWallet from './fixtures/wallet-1.1.1.json';
 
 // openspec credential-management: Claude setup tokens that an earlier version
@@ -75,6 +77,38 @@ describe('a stored Claude setup token', () => {
   });
 });
 
+describe('a Claude setup token saved as an API key', () => {
+  const SAVED: CredentialSpec = { id: 's1', providerId: 'anthropic', key: ' sk-ant-oat01-SECRET', label: 'Typed in' };
+
+  it('is deleted at the unlock, and its app hears why', async () => {
+    const { h, ask, payload } = await app([OLDER_KEY, SAVED], groupsOn({ credentialId: 's1' }));
+    await h.until(() => entry(h) !== undefined, 5_000, 'the token deleted');
+    expect(stored(h).map((c) => [c.id, c.authMethod, 'encryptedKey' in c])).toEqual([['a1', 'api_key', true], ['s1', 'oauth', false]]);
+    expect(payload.sessionKey).toBeDefined();
+    expect((await ask()).error).toMatchObject({ status: 403, error: { message: expect.stringContaining('Claude subscriptions') } });
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it('is looked for once', async () => {
+    const first = await app([OLDER_KEY]);
+    await first.h.until(() => first.h.local.data.setupTokensChecked === true, 5_000, 'the check');
+    const h = await startBackground({ local: first.h.local.data });
+    const set = vi.spyOn(h.local, 'set');
+    await h.unlock();
+    await h.settle(50);
+    expect(set.mock.calls.filter(([items]) => 'credentials' in items || 'setupTokensChecked' in items)).toEqual([]);
+  });
+
+  it('is never sent, whatever provider it was saved for', async () => {
+    const h = await startBackground({ local: await walletStorage([{ ...SAVED, providerId: 'openai' }]) });
+    await h.unlock();
+    const { payload } = await connectApproved(h, APP, { providers: [{ id: 'openai' }] });
+    const r = await h.proxy(APP, { sessionKey: payload.sessionKey, providerId: 'openai', url: 'https://api.openai.com/v1/chat/completions', body: '{"model":"gpt-5.5","messages":[]}' }).result;
+    expect(r.error).toBeDefined();
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('an app that used a Claude setup token', () => {
   it.each([
     ['without a group', {}],
@@ -124,6 +158,20 @@ describe('an app that used a Claude setup token', () => {
     expect(h.fetch).not.toHaveBeenCalled();
   }, 60_000);
 
+  it('is not moved to a newer key from a backup file, when it asks for another provider', async () => {
+    const h = await startBackground({ local: await walletStorage([TOKEN]) });
+    await h.unlock();
+    const { payload } = await connectApproved(h, APP, { providers: [{ id: 'openai' }] });
+    const ask = () => h.proxy(APP, { sessionKey: payload.sessionKey, providerId: 'openai', url: 'https://api.openai.com/v1/chat/completions', body: JSON.stringify({ model: 'gpt-5.5', messages: [{ role: 'user', content: 'hi' }] }) }).result;
+    expect((await ask()).error.status).toBe(403);
+    const newer = { id: 'k', providerId: 'anthropic', label: 'Work', createdAt: 1_790_000_000_000 };
+    const file = await exportVaultFile([{ ...newer, authMethod: 'api_key', encryptedKey: await encrypt('sk-ant-NEWER', 'pw', credentialAad(newer, 'encryptedKey')) } as Credential], 'pw', 'file-password');
+    expect(await h.internal('importVault', { encryptedVault: file, importPassword: 'file-password' })).toMatchObject({ count: 1 });
+    await h.settle(20);
+    expect((await ask()).error).toMatchObject({ status: 403, error: { message: expect.stringContaining('Claude subscriptions') } });
+    expect(h.fetch).not.toHaveBeenCalled();
+  }, 60_000);
+
   it('uses the other keys once the user removes the entry', async () => {
     const { h, ask, keysUsed } = await app([TOKEN, OLDER_KEY], groupsOn({ credentialId: 'tok' }));
     await h.internal('removeCredential', { id: 'tok' });
@@ -155,6 +203,8 @@ describe('a tool on the computer that used a Claude setup token', () => {
     const { payload } = await connectApproved(h, TOOL, { providers: [{ id: 'anthropic' }, { id: 'openai' }] });
     expect((await h.internal('startBridgeProxy', { sessionKey: payload.sessionKey, port: 19280 }, senderFor(TOOL))).success).toBe(true);
     const bridge = h.nativeConnections.find((c) => c.fromExtension.some((m) => m.type === 'start-proxy'))!;
+    // The bridge passes on requests for a provider without a key only if told it was asked for.
+    expect(bridge.fromExtension.find((m) => m.type === 'start-proxy')).toMatchObject({ providers: ['openai'], requested: ['anthropic', 'openai'] });
     bridge.reply({ type: 'proxy_http', requestId: 'r1', sessionKey: payload.sessionKey, method: 'POST', headers: {}, ...ANTHROPIC });
     await h.until(() => bridge.fromExtension.some((m) => m.requestId === 'r1'), 5_000, 'the answer');
     expect(bridge.fromExtension.filter((m) => m.requestId === 'r1')).toEqual([

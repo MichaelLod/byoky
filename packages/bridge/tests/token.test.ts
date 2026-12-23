@@ -47,6 +47,8 @@ describe('the models tools were approved with', () => {
     rememberUsedModel('codex', 'claude-opus-5-5');
     rememberUsedModel('claude', 'gpt-5.5');
     expect(readUsedModels()).toEqual({ claude: 'gpt-5.5', codex: 'claude-opus-5-5' });
+    rememberUsedModel('codex', undefined);
+    expect(readUsedModels()).toEqual({ claude: 'gpt-5.5' });
     expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 

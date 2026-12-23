@@ -18,12 +18,20 @@ The wallet MUST NOT accept a Claude setup token, send one to any provider, or ke
 - **WHEN** the user imports a backup that holds a setup token and other keys
 - **THEN** the other keys are imported, and the wallet says that the token was left out
 
+#### Scenario: A token saved as an API key
+- **WHEN** an earlier version took a setup token in the field for an API key
+- **THEN** it is never sent, and at the next unlock it is deleted like the others
+
 ### Requirement: Losing a subscription token never starts a bill
 Apps that a setup token served MUST NOT be served by another key until the user adds an Anthropic API key, moves them, or deletes the token's entry.
 
 #### Scenario: The wallet has another key
 - **WHEN** an app used the setup token, and the wallet also has an OpenAI key and an older Anthropic API key
 - **THEN** its next request is refused with a message that says why and what to do, and neither key is used
+
+#### Scenario: A newer key comes from a backup file
+- **WHEN** the user imports a file with an Anthropic key that is newer than the deleted token
+- **THEN** the token's apps still wait, whichever provider they ask for
 
 #### Scenario: The user adds an API key
 - **WHEN** the user adds an Anthropic API key

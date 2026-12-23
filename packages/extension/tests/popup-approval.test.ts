@@ -394,6 +394,49 @@ describe('choosing what answers the app', () => {
     expect(field(c, 'Answered by')!.value).toBe('default');
   });
 
+  describe('names what steps in when the key can\'t answer', () => {
+    const LOCAL = { id: 'l1', providerId: 'ollama', label: 'Mac', authMethod: 'api_key', createdAt: 4 };
+    const OWN = { id: 'g2', name: 'Claude Code', providerId: 'openai', credentialId: 'o1', model: 'gpt-5.5', backup: { providerId: 'anthropic', credentialId: 'c1', model: 'claude-opus-5-5' }, createdAt: 3 };
+    async function openOwn(extra: Record<string, unknown> = {}) {
+      bg.state.credentials = [...KEYS, LOCAL];
+      bg.state.groups = [...GROUPS, OWN];
+      bg.state.appGroups = { 'http://127.0.0.1:19281': 'g2' };
+      bg.state.approvals = [{ ...approval('a1', 'http://127.0.0.1:19281'), ...extra }];
+      view = await mount(App);
+      return view.container;
+    }
+
+    it('in its group, and with another key', async () => {
+      const c = await openOwn();
+      expect(c.textContent).toContain('Backup: Personal (claude-opus-5-5)');
+      await set(c, 'Answered by', 'g1');
+      expect(c.textContent).not.toContain('Personal (claude-opus-5-5)');
+      await set(c, 'Answered by', '');
+      await set(c, 'Key', 'q1');
+      expect(c.textContent).toContain('Backup: Personal (claude-opus-5-5)');
+    });
+
+    it('and that a cloud backup goes with a model on the computer', async () => {
+      const c = await openOwn({ suggestedModel: 'ollama/qwen3:8b' });
+      expect(field(c, 'Key')!.value).toBe('l1');
+      expect(c.textContent).toContain('The backup is removed (Personal (claude-opus-5-5)), so that prompts stay on this device.');
+    });
+  });
+
+  it('doesn\'t choose a proposal again that the user has answered', async () => {
+    const c = await open({ suggestedModel: 'openai/gpt-5.5', suggestionAnswered: true });
+    expect(field(c, 'Answered by')!.value).toBe('default');
+  });
+
+  it('says that an app proposes a model to a wallet with no key at all', async () => {
+    bg.state.credentials = [];
+    bg.state.groups = [GROUPS[0]];
+    bg.state.approvals = [{ ...approval('a1', 'https://a.example'), suggestedModel: 'gpt-5.5' }];
+    view = await mount(App);
+    expect(view.container.textContent).toContain('you have no key for OpenAI');
+    expect(field(view.container, 'Answered by')).toBeNull();
+  });
+
   it('isn\'t there for a wallet with neither a key nor a group', async () => {
     bg.state.credentials = [KEYS[3]];
     bg.state.groups = [GROUPS[0]];

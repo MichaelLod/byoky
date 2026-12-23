@@ -400,6 +400,8 @@ export interface PendingApproval {
   providers: ProviderRequirement[];
   /** The app's proposal, as it sent it (see ConnectRequest). */
   suggestedModel?: string;
+  /** The user has been asked about it in this session, and chose. */
+  suggestionAnswered?: true;
   timestamp: number;
 }
 

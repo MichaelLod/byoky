@@ -12,7 +12,7 @@ const used: Record<string, string> = {};
 vi.mock('../src/token.js', () => ({
   loadOrCreateToken: () => 'bridge-token',
   readUsedModels: () => ({ ...used }),
-  rememberUsedModel: (tool: string, model: string) => { used[tool] = model; },
+  rememberUsedModel: (tool: string, model: string | undefined) => { if (model) used[tool] = model; else delete used[tool]; },
 }));
 
 let dir: string;
@@ -202,6 +202,19 @@ describe('run --use', () => {
     expect(said).toContain(`Your wallet answers Claude Code with your choice there, not with ${GPT}.`);
     expect(code).toBe(7);
     expect(used).toEqual({});
+  });
+
+  it('asks again once the user has chosen something else, and says what a running connection has', async () => {
+    await run(29864, GPT, { usesSuggestedModel: true });
+    expect((await run(29864, GPT, {})).said).toContain(`with ${GPT} unless you have changed that in your wallet since`);
+    await run(29864, 'openai/gpt-5.5', { usesSuggestedModel: false });
+    expect((await run(29864, GPT, { usesSuggestedModel: false })).connect).toHaveBeenCalled();
+  });
+
+  it('asks again after an approval without a proposal', async () => {
+    used.claude = GPT;
+    await run(29874, undefined, {});
+    expect((await run(29874, GPT, { usesSuggestedModel: true })).connect).toHaveBeenCalled();
   });
 
   it('doesn\'t start the tool when the wallet is too old to say', async () => {

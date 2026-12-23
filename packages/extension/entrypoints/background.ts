@@ -57,9 +57,9 @@ import {
 } from '../lib/auto-lock';
 import { exportVaultFile, importVaultFile } from '../lib/vault-file';
 import { KEYLESS_PROVIDERS, openCredentialSecret, upgradeWallet } from '../lib/wallet-upgrade';
-import { SETUP_TOKEN_REFUSED, deleteSetupTokens, isSetupToken } from '../lib/setup-tokens';
+import { SETUP_TOKEN_REFUSED, deleteSavedAsKeys, deleteSetupTokens, isSetupToken } from '../lib/setup-tokens';
 import { isProviderIdList, parseProviderRequirements, parseSuggestedModel, type AppAnswer } from '../lib/connect-request';
-import { localToolName } from '../lib/local-tools';
+import { appName, keptBackup, ownGroup } from '../lib/app-answer';
 import { isExtensionPageUrl, isInsecureOrigin } from '../lib/origin';
 import { MAX_BINARY_CHUNK_BYTES, bytesToBase64 } from '../lib/binary-body';
 import {
@@ -1256,7 +1256,11 @@ export default defineBackground(() => {
       : null;
     const suggestedModel = providers ? parseSuggestedModel((raw as ConnectRequest).suggestedModel) : null;
     if (!providers || suggestedModel === null) return refuse('INVALID_REQUEST', 'Invalid connect request');
-    const request: ConnectRequest = { providers, reconnectOnly: (raw as ConnectRequest).reconnectOnly === true };
+    const request: ConnectRequest = {
+      providers,
+      reconnectOnly: (raw as ConnectRequest).reconnectOnly === true,
+      ...(suggestedModel === undefined ? {} : { suggestedModel }),
+    };
 
     // Cheap path: reuse an active session for this origin when it covers
     // what the app asks for now. Don't gate on the rate limit — every page
@@ -1350,6 +1354,7 @@ export default defineBackground(() => {
       appOrigin: origin,
       providers: requested,
       ...(suggestedModel === undefined ? {} : { suggestedModel }),
+      ...(suggestedModel !== undefined && existing?.answeredSuggestion === suggestedModel ? { suggestionAnswered: true as const } : {}),
       timestamp: Date.now(),
     };
 
@@ -1619,6 +1624,9 @@ export default defineBackground(() => {
 
     // Resolve the group this app belongs to (auto-assigns to default if first contact)
     const group = await getGroupForOrigin(origin);
+    // Locked meanwhile: the groups can't be read, and the app would be served
+    // by another key than the user chose.
+    if (!masterPassword) throw new Error('Wallet is locked');
 
     const existing = findActiveSession(origin);
     if (existing) {
@@ -1861,8 +1869,8 @@ export default defineBackground(() => {
       case 'getSessions':
         return {
           sessions: Array.from(sessions.values()).map(
-            ({ id, appOrigin, providers, createdAt, expiresAt }) =>
-              ({ id, appOrigin, providers, createdAt, expiresAt }),
+            ({ id, appOrigin, providers, requestedProviders, createdAt, expiresAt }) =>
+              ({ id, appOrigin, providers, requestedProviders, createdAt, expiresAt }),
           ),
         };
 
@@ -1933,6 +1941,7 @@ export default defineBackground(() => {
         if (answer) {
           const { error } = await answerWith(pending.approval.appOrigin, answer);
           if (error) return { success: false, error };
+          if (!masterPassword) return { success: false, error: 'Wallet is locked' };
           if (pendingApprovals.get(approvalId) !== pending) return { success: false, error: 'Approval not found' };
         }
 
@@ -2394,6 +2403,7 @@ export default defineBackground(() => {
         port,
         sessionKey,
         providers: providerIds,
+        requested: session.requestedProviders,
       });
 
       nativePort.onDisconnect.addListener(() => {
@@ -2909,7 +2919,10 @@ export default defineBackground(() => {
       const { passwordHash } = await browser.storage.local.get('passwordHash');
       const allowUnbound = typeof passwordHash === 'string' && isLegacyPasswordHash(passwordHash);
       if (credential.authMethod !== 'api_key') throw new Error('No API key');
-      return await openCredentialSecret(credential, 'encryptedKey', credential.encryptedKey, password, allowUnbound);
+      const secret = await openCredentialSecret(credential, 'encryptedKey', credential.encryptedKey, password, allowUnbound);
+      // Not looked for yet (deleteSavedAsKeys), or under another provider.
+      if (isSetupToken(secret)) throw new Error('No API key');
+      return secret;
     } catch {
       throw new Error('Failed to decrypt credential');
     }
@@ -3061,7 +3074,12 @@ export default defineBackground(() => {
   // At every start, and at an unlock in case the write failed then. Until it
   // is through, routing serves nothing from their entries anyway.
   function deleteStoredSetupTokens() {
-    deleteSetupTokens(browser.storage.local, { exclusive: serializedStorage }).catch(() => {});
+    const opts = { exclusive: serializedStorage };
+    const password = masterPassword;
+    deleteSetupTokens(browser.storage.local, opts)
+      .then(() => (password ? deleteSavedAsKeys(browser.storage.local, password, opts) : false))
+      .then((found) => (found ? refreshSessionProviders() : undefined))
+      .catch(() => {});
   }
   deleteStoredSetupTokens();
 
@@ -4007,9 +4025,14 @@ export default defineBackground(() => {
    * changed instead, so trying models doesn't leave a group for each.
    */
   async function answerWith(origin: string, answer: AppAnswer): Promise<{ error?: string }> {
-    const result = 'groupId' in answer ? await setAppGroup(origin, answer.groupId) : await answerWithKey(origin, answer.credentialId, answer.model?.trim() || undefined);
-    if (!result.error) await refreshSessionProviders();
-    return result.error ? { error: result.error } : {};
+    try {
+      const { error } = 'groupId' in answer ? await setAppGroup(origin, answer.groupId) : await answerWithKey(origin, answer.credentialId, answer.model?.trim() || undefined);
+      if (error) return { error };
+    } catch {
+      return { error: 'Your choice couldn\'t be saved. Try again.' };
+    }
+    await refreshSessionProviders();
+    return {};
   }
 
   async function answerWithKey(origin: string, credentialId: string, model: string | undefined): Promise<{ error?: string }> {
@@ -4019,15 +4042,12 @@ export default defineBackground(() => {
     const { providerId } = cred;
     const name = appName(origin);
     const changed = await changeRoutingState((routing) => {
-      const own = routing.groups.find((g) => g.id !== DEFAULT_GROUP_ID && Object.hasOwn(routing.appGroups, origin) && g.id === routing.appGroups[origin]
-        && g.name.replace(/ \d+$/, '') === name
-        && Object.entries(routing.appGroups).every(([app, id]) => app === origin || id !== g.id));
+      const own = ownGroup(origin, routing.groups, routing.appGroups);
       const pick = { providerId, credentialId, ...(model ? { model } : {}) };
       if (own) {
-        const { model: _model, backup, ...rest } = own;
-        // A key can't step in for itself.
-        const kept = backup && backup.credentialId !== credentialId ? { backup } : {};
-        const next: Group = { ...rest, ...pick, ...kept };
+        const { model: _model, backup: _backup, ...rest } = own;
+        const backup = keptBackup(own, pick);
+        const next: Group = { ...rest, ...pick, ...(backup ? { backup } : {}) };
         return { routing: { ...routing, groups: routing.groups.map((g) => (g === own ? next : g)) }, result: true };
       }
       const taken = new Set(routing.groups.map((g) => g.name.toLowerCase()));
@@ -4037,16 +4057,6 @@ export default defineBackground(() => {
       return { routing: { ...routing, groups: [...routing.groups, group], appGroups: { ...routing.appGroups, [origin]: group.id } }, result: true };
     });
     return changed ? {} : { error: noWalletKeyError() };
-  }
-
-  /** An app's name for its group: the tool's, or its address without the scheme. */
-  function appName(origin: string): string {
-    try {
-      const url = new URL(origin);
-      return (localToolName(url) ?? url.host).slice(0, 180) || origin.slice(0, 180);
-    } catch {
-      return origin.slice(0, 180);
-    }
   }
 
   async function setAppGroup(origin: string, groupId: string): Promise<{ success?: boolean; error?: string }> {

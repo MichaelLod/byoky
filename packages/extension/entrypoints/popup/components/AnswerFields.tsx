@@ -8,7 +8,9 @@ import {
   sameFamily,
   type CredentialMeta,
   type Group,
+  type GroupBackup,
 } from '@byoky/core';
+import { backupLeavesDevice, keptBackup } from '../../../lib/app-answer';
 import type { AppAnswer } from '../../../lib/connect-request';
 import { useKeyModels } from '../hooks/useKeyModels';
 
@@ -32,11 +34,29 @@ export function answerDraft(current: Group | undefined, suggestedModel: string |
   return key ? { groupId: '', credentialId: key.id, model: wanted.model } : { groupId, credentialId: '', model: '' };
 }
 
-/** The group the draft stands for, to work out what it does. */
-export function answerGroup(draft: AnswerDraft, groups: Group[], credentials: CredentialMeta[]): Group | undefined {
+/** The group the draft stands for, to work out what it does. `own`: the group a key and model would change (ownGroup). */
+export function answerGroup(draft: AnswerDraft, own: Group | undefined, groups: Group[], credentials: CredentialMeta[]): Group | undefined {
   if (draft.groupId) return groups.find((g) => g.id === draft.groupId);
   const key = credentials.find((c) => c.id === draft.credentialId);
-  return key && { id: 'draft', name: '', providerId: key.providerId, credentialId: key.id, model: draft.model.trim() || undefined, createdAt: 0 };
+  if (!key) return undefined;
+  const pick = { providerId: key.providerId, credentialId: key.id };
+  return { id: 'draft', name: '', ...pick, model: draft.model.trim() || undefined, backup: own && keptBackup(own, pick), createdAt: 0 };
+}
+
+export function backupLine(backup: GroupBackup, credentials: CredentialMeta[]): string {
+  const key = backup.credentialId
+    ? credentials.find((c) => c.id === backup.credentialId)
+    : credentials.find((c) => c.providerId === backup.providerId);
+  if (!key) return 'Backup: its key is no longer in your wallet';
+  return `Backup: ${key.label} (${backup.model ?? nameOf(key.providerId)})`;
+}
+
+/** What steps in when the draft's key can't answer, which may cost money or send prompts elsewhere; null if nothing does. */
+export function backupNote(draft: AnswerDraft, own: Group | undefined, groups: Group[], credentials: CredentialMeta[]): string | null {
+  const group = answerGroup(draft, own, groups, credentials);
+  if (group?.backup) return backupLine(group.backup, credentials);
+  if (draft.groupId || !group || !own?.backup || !backupLeavesDevice(own, group)) return null;
+  return `The backup is removed (${backupLine(own.backup, credentials).replace(/^Backup: /, '')}), so that prompts stay on this device.`;
 }
 
 /** What to send the background, or what is still missing. null: as it is now. */

@@ -4,7 +4,8 @@ import { TrustResetNotice } from '../components/TrustResetNotice';
 import { LimitsHoldNotice } from '../components/LimitsHoldNotice';
 import { FormError } from '../components/FormError';
 import { BackupFields, backupDraft, readBackup } from '../components/BackupFields';
-import { KeyModelFields, MISSING_ANSWER, groupDraft, readAnswer } from '../components/AnswerFields';
+import { KeyModelFields, MISSING_ANSWER, backupLine, backupNote, groupDraft, readAnswer } from '../components/AnswerFields';
+import { ownGroup } from '../../../lib/app-answer';
 import {
   PROVIDERS,
   type TokenAllowance, type Group, type GroupBackup, type Session, type CredentialMeta,
@@ -239,7 +240,8 @@ export function ConnectedApps() {
   // deleting a group) show here.
   const allowanceFormOpen = editingOrigin !== null
     && (connectedOrigins.has(editingOrigin) || unconnectedOrigins.includes(editingOrigin));
-  const formOpen = showCreateGroup || editingGroupId !== null || modal !== null || allowanceFormOpen || choosingFor !== null;
+  const formOpen = showCreateGroup || editingGroupId !== null || modal !== null || allowanceFormOpen
+    || (choosingFor !== null && connectedOrigins.has(choosingFor));
   const hasKeys = credentials.some((c) => !isRetired(c));
 
   return (
@@ -593,7 +595,8 @@ export function ConnectedApps() {
                     {choosingFor === session.appOrigin && (
                       <AnswerForm
                         group={group}
-                        asked={session.providers.map((p) => p.providerId)}
+                        own={ownGroup(session.appOrigin, groups, appGroups)}
+                        asked={session.requestedProviders}
                         credentials={credentials}
                         error={error}
                         onSave={async (answer, keyLabel) => {
@@ -895,9 +898,11 @@ function GroupForm({
 
 /** A group's backup in one line, also when its key is gone. */
 /** An app's own key and model, on its card. Saved, they become a group with its name. */
-function AnswerForm({ group, asked, credentials, error, onSave, onCancel }: {
+function AnswerForm({ group, own, asked, credentials, error, onSave, onCancel }: {
   /** The app's present group. */
   group: Group;
+  /** The one a choice here changes; without it, one is made. */
+  own: Group | undefined;
   asked: string[];
   credentials: CredentialMeta[];
   error: string | null;
@@ -908,9 +913,11 @@ function AnswerForm({ group, asked, credentials, error, onSave, onCancel }: {
   const [draft, setDraft] = useState(() => groupDraft(group, credentials));
   const read = readAnswer(draft, undefined, asked, credentials);
   const { answer } = 'answer' in read ? read : { answer: null };
+  const backup = backupNote(draft, own, [], credentials);
   return (
     <div style={{ marginTop: '8px' }}>
       <KeyModelFields draft={draft} credentials={credentials} onChange={setDraft} />
+      {backup && <p className="card-subtitle" style={{ marginBottom: '8px' }}>{backup}</p>}
       {'missing' in read && <p className="card-subtitle" role="status" style={{ marginBottom: '8px' }}>{MISSING_ANSWER[read.missing]}</p>}
       {error && <FormError>{error}</FormError>}
       <div style={{ display: 'flex', gap: '8px' }}>
@@ -927,14 +934,6 @@ function AnswerForm({ group, asked, credentials, error, onSave, onCancel }: {
       </div>
     </div>
   );
-}
-
-function backupLine(backup: GroupBackup, credentials: CredentialMeta[]): string {
-  const key = backup.credentialId
-    ? credentials.find((c) => c.id === backup.credentialId)
-    : credentials.find((c) => c.providerId === backup.providerId);
-  if (!key) return 'Backup: its key is no longer in your wallet';
-  return `Backup: ${key.label} (${backup.model ?? PROVIDERS[key.providerId]?.name ?? key.providerId})`;
 }
 
 /** Under the model field for a model core's list doesn't have. The phones say the same. */

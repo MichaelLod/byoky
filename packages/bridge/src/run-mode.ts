@@ -182,9 +182,11 @@ export async function runTool({ tool, args, use, say = () => {}, connect = runCo
     if (use && usesSuggestedModel === undefined) {
       throw new Error('--use needs Byoky 1.3.0 in your browser. Update the extension, or choose the model in the wallet, under Connected Apps, and leave --use out.');
     }
-    if (usesSuggestedModel) rememberUsedModel(tool.id, use!);
+    rememberUsedModel(tool.id, usesSuggestedModel ? use : undefined);
     say(`Connected: ${providers.join(', ')}.`);
     if (use && !usesSuggestedModel) say(`Your wallet answers ${tool.name} with your choice there, not with ${use}. You can change it under Connected Apps.`);
+  } else if (use) {
+    say(`Still connected from before, with ${use} unless you have changed that in your wallet since.`);
   }
 
   const key = toolKey(token, tool);

@@ -85,9 +85,16 @@ export function readUsedModels(): Record<string, string> {
   }
 }
 
-/** Without it the wallet is only asked once more next time, so a failed write doesn't matter. */
-export function rememberUsedModel(tool: string, model: string): void {
+/**
+ * Undefined when the tool may have been approved with something else.
+ * Without an entry the wallet is only asked once more next time, so a failed
+ * write doesn't matter.
+ */
+export function rememberUsedModel(tool: string, model: string | undefined): void {
+  const used = readUsedModels();
+  if (used[tool] === model) return;
   try {
-    writeFileSync(USED_MODELS_FILE, JSON.stringify({ ...readUsedModels(), [tool]: model }), { mode: 0o600 });
+    // JSON leaves an undefined entry out.
+    writeFileSync(USED_MODELS_FILE, JSON.stringify({ ...used, [tool]: model }), { mode: 0o600 });
   } catch { /* asked again */ }
 }

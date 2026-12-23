@@ -150,6 +150,7 @@ beforeAll(async () => {
     port,
     sessionKey: 'session-key',
     providers: ['anthropic', 'gemini'],
+    requested: ['anthropic', 'gemini', 'cohere'],
     token: TOKEN,
     sendToExtension: fakeExtension,
   });
@@ -200,6 +201,12 @@ describe('bridge token', () => {
     for (const name of ['x-api-key', 'authorization', 'x-goog-api-key', 'api-key']) {
       expect(forwarded?.headers).not.toHaveProperty(name);
     }
+  });
+
+  it('leaves it to the wallet to say why a provider the tool asked for has no key', async () => {
+    const res = await send(port, '/cohere/v2/chat', { headers: { 'x-api-key': TOKEN }, body: '{}' });
+    expect(res.status).toBe(200);
+    expect(sent.find((m): m is ProxyRequestOut => m.type === 'proxy_http')?.providerId).toBe('cohere');
   });
 
   it('checks the token before revealing which providers the session has', async () => {

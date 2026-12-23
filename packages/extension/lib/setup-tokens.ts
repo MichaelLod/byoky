@@ -1,5 +1,5 @@
 import { isRetired, type Credential } from '@byoky/core';
-import type { WalletStorage, WalletUpgradeOptions } from './wallet-upgrade';
+import { openCredentialSecret, type WalletStorage, type WalletUpgradeOptions } from './wallet-upgrade';
 
 /**
  * Claude setup tokens, which Byoky used until 1.3.0. Anthropic's terms don't
@@ -31,6 +31,43 @@ export async function deleteSetupTokens(
     if (kept.every((c, i) => c === stored[i])) return false;
     await storage.set({ credentials: kept });
     return true;
+  });
+}
+
+/** Set once a wallet's keys have been looked through: decrypting each takes a while. */
+const CHECKED_KEY = 'setupTokensChecked';
+
+/**
+ * Delete the tokens an earlier version took as Anthropic API keys, which only
+ * shows once they are decrypted. Their entries stay like those above.
+ * Resolves to whether there were any.
+ */
+export async function deleteSavedAsKeys(
+  storage: WalletStorage,
+  password: string,
+  { exclusive = (fn) => fn() }: WalletUpgradeOptions = {},
+): Promise<boolean> {
+  const read = async () => {
+    const { credentials, [CHECKED_KEY]: checked } = await storage.get(['credentials', CHECKED_KEY]);
+    return checked === true || !Array.isArray(credentials) ? [] : credentials as Credential[];
+  };
+  const tokens = new Set<string>();
+  const keys = (await read()).filter((c) => c?.authMethod === 'api_key' && c.providerId === 'anthropic');
+  if (keys.length === 0) return false;
+  for (const key of keys) {
+    if (key.authMethod !== 'api_key') continue;
+    // One that can't be read can't be sent either.
+    const secret = await openCredentialSecret(key, 'encryptedKey', key.encryptedKey, password, true).catch(() => '');
+    if (isSetupToken(secret)) tokens.add(key.id);
+  }
+  return exclusive(async () => {
+    const stored = await read();
+    if (stored.length === 0) return false;
+    await storage.set({
+      ...(tokens.size > 0 ? { credentials: stored.map((c) => (tokens.has(c.id) ? withoutSecrets(c) : c)) } : {}),
+      [CHECKED_KEY]: true,
+    });
+    return tokens.size > 0;
   });
 }
 

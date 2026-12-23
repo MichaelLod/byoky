@@ -87,7 +87,10 @@ export type ProxyResponseMessage =
 interface ProxyConfig {
   port: number;
   sessionKey: string;
+  /** What the wallet serves the app with: listed by /health. */
   providers: string[];
+  /** What else the app asked for. The wallet answers those requests too, if only with why it has no key. */
+  requested?: string[];
   /** Bridge token every client must present (see token.ts). */
   token: string;
   sendToExtension: (msg: ProxyMessageOut) => void;
@@ -281,7 +284,7 @@ export function handleProxyResponse(msg: ProxyResponseMessage): void {
 
 /** Resolves once the server is listening; rejects if it can't bind. */
 export function startProxyServer(config: ProxyConfig): Promise<Server> {
-  const { port, sessionKey, providers, token, sendToExtension } = config;
+  const { port, sessionKey, providers, requested = [], token, sendToExtension } = config;
   if (!isValidProxyPort(port)) return Promise.reject(new Error('Invalid port'));
 
   // Node does not catch rejections thrown out of an async request listener,
@@ -365,9 +368,9 @@ export function startProxyServer(config: ProxyConfig): Promise<Server> {
     const providerId = match[1];
     const path = match[2] || '/';
 
-    if (!providers.includes(providerId)) {
+    if (!providers.includes(providerId) && !requested.includes(providerId)) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: `Your wallet had no key for ${PROVIDERS[providerId]?.name ?? providerId} when this connection was made. Add one in Byoky, then connect again (byoky-bridge connect).` }));
+      res.end(JSON.stringify({ error: `Your wallet had no key for ${PROVIDERS[providerId]?.name ?? providerId} when this connection was made. Add one in Byoky, then connect again the way you did before.` }));
       return;
     }
 

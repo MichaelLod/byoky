@@ -13,7 +13,8 @@ import {
 } from '@byoky/core';
 import { Raven } from '../components/Raven';
 import { FormError } from '../components/FormError';
-import { AnswerFields, MISSING_ANSWER, answerDraft, answerGroup, readAnswer, type AnswerDraft } from '../components/AnswerFields';
+import { AnswerFields, MISSING_ANSWER, answerDraft, answerGroup, backupNote, readAnswer, type AnswerDraft } from '../components/AnswerFields';
+import { ownGroup } from '../../../lib/app-answer';
 import { describeOrigin } from '../utils/origin';
 
 /**
@@ -133,9 +134,13 @@ function ApprovalCard({ approval, queued }: { approval: PendingApproval; queued:
     groups.find((g) => g.id === DEFAULT_GROUP_ID);
 
   const asked = requestedProviders.map((p) => p.id);
-  const chosen = draft ?? answerDraft(group, approval.suggestedModel, credentials);
+  // A proposal the user has answered before isn't put forward again.
+  const chosen = draft ?? answerDraft(group, approval.suggestionAnswered ? undefined : approval.suggestedModel, credentials);
   const read = readAnswer(chosen, group, asked, credentials);
-  const chosenGroup = answerGroup(chosen, groups, credentials);
+  const own = ownGroup(approval.appOrigin, groups, appGroups);
+  const chosenGroup = answerGroup(chosen, own, groups, credentials);
+  const backup = backupNote(chosen, own, groups, credentials);
+  const hasChoice = credentials.some((c) => !isRetired(c)) || groups.length > 1;
 
   return (
     <div className="approval-page">
@@ -180,12 +185,13 @@ function ApprovalCard({ approval, queued }: { approval: PendingApproval; queued:
         </div>
       </div>
 
-      {(credentials.some((c) => !isRetired(c)) || groups.length > 1) && (
+      {(hasChoice || approval.suggestedModel !== undefined) && (
         <div className="approval-section">
           {approval.suggestedModel !== undefined && (
             <p className="approval-trust-note">{proposalNote(approval.suggestedModel, credentials)}</p>
           )}
-          <AnswerFields draft={chosen} groups={groups} credentials={credentials} onChange={setDraft} />
+          {hasChoice && <AnswerFields draft={chosen} groups={groups} credentials={credentials} onChange={setDraft} />}
+          {backup && <p className="approval-trust-note">{backup}</p>}
           {'missing' in read && (
             <p className="approval-trust-note" role="status">
               {MISSING_ANSWER[read.missing]}

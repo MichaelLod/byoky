@@ -22,6 +22,7 @@ beforeEach(() => {
   bg.state.sessions = [{
     id: 's1', sessionKey: 'k', appOrigin: ORIGIN, createdAt: Date.now(), expiresAt: Date.now() + 1e6,
     providers: [{ providerId: 'openai', credentialId: 'o1', available: true, authMethod: 'api_key' }],
+    requestedProviders: ['openai'],
   }];
   bg.state.groups = [
     { id: 'default', name: 'Default', providerId: '', createdAt: 1 },
@@ -162,6 +163,23 @@ describe('apps can be moved between groups without drag and drop (F055)', () => 
       bg.state.appGroups = { [ORIGIN]: 'g1' };
       const c = await choose();
       expect([field(c, 'Key')!.value, field(c, 'Model')!.value]).toEqual(['d1', 'some-model']);
+    });
+
+    it('needs a model for a provider the app asked for and has no key for', async () => {
+      bg.state.sessions = [{ ...(bg.state.sessions[0] as object), providers: [], requestedProviders: ['anthropic'] }];
+      const c = await choose();
+      typeInto(field(c, 'Key')!, 'd1');
+      await run(() => {});
+      expect(buttonByText(c, 'Save')!.disabled).toBe(true);
+      expect(c.textContent).toContain('Choose a model');
+    });
+
+    it('hides no error of the page once its app has disconnected', async () => {
+      const c = await choose();
+      bg.state.sessions = [];
+      await run(() => useWalletStore.getState().refreshData());
+      await run(() => useWalletStore.setState({ error: 'Group not found' }));
+      expect(c.textContent).toContain('Group not found');
     });
 
     it('asks first when the model lacks a feature the app used', async () => {

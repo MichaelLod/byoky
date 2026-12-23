@@ -26,6 +26,8 @@ interface StartProxyRequest {
   port: number;
   sessionKey: string;
   providers: string[];
+  /** All the app asked for, with a key or without. Extensions from before 1.3.0 don't say. */
+  requested?: string[];
 }
 
 interface StartProxyResponse {
@@ -35,6 +37,8 @@ interface StartProxyResponse {
 
 /** What an extension from before 1.3.0 is told, which still hands the bridge a Claude setup token's calls. */
 const SETUP_TOKEN_REFUSED = 'Byoky no longer supports Claude subscriptions. Update the Byoky extension, then add an Anthropic API key to your wallet';
+
+const isStringList = (list: unknown): boolean => Array.isArray(list) && list.every((p) => typeof p === 'string');
 
 export interface HostOptions {
   /** Sends one native message to the extension. */
@@ -109,7 +113,7 @@ export function createHost(opts: HostOptions): Host {
     if (
       !isValidProxyPort(req.port) ||
       typeof req.sessionKey !== 'string' || !req.sessionKey ||
-      !Array.isArray(req.providers) || req.providers.some((p) => typeof p !== 'string')
+      !isStringList(req.providers) || (req.requested !== undefined && !isStringList(req.requested))
     ) {
       writeMessage({ type: 'proxy_error', requestId: 'start-proxy', error: 'Invalid start-proxy request' });
       return;
@@ -134,6 +138,7 @@ export function createHost(opts: HostOptions): Host {
         port: req.port,
         sessionKey: req.sessionKey,
         providers: req.providers,
+        requested: req.requested,
         token: loadToken(),
         sendToExtension: writeMessage,
       });
