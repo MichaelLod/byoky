@@ -164,14 +164,14 @@ class ProxyServiceCapTest {
 
     @Test
     fun whatHasNoPriceIsRefusedUnderACapOnly() {
-        val huge = """{"model":"gpt-6.1-terra","messages":[{"role":"user","content":"${"x".repeat(2_200_000)}"}]}"""
+        // More than the engine takes at a time, as with a photo.
+        fun huge(options: String) = """{"model":"gpt-6.1-terra",$options"messages":[{"role":"user","content":"${"x".repeat(2_200_000)}"}]}"""
         val cases = listOf(
             Triple(CHAT, """{"model":"gpt-99","messages":[]}""", "gpt-99"),
             Triple(CHAT, """{"messages":[]}""", "a request that names no model"),
             Triple(CHAT, """{"model":"gpt-6.1-terra","service_tier":"priority","messages":[]}""", "the \"priority\" service tier"),
             Triple("https://api.openai.com/v1/embeddings", """{"model":"text-embedding-3-small","input":"hi"}""", "this kind of request"),
-            // Past what the sandbox takes.
-            Triple(CHAT, huge, "a request it can't read"),
+            Triple(CHAT, huge("\"service_tier\":\"priority\","), "the \"priority\" service tier"),
         )
         for ((url, body, what) in cases) {
             cap(1_000_000)
@@ -182,6 +182,7 @@ class ProxyServiceCapTest {
             assertEquals(what, listOf("api.openai.com"), ask(body, url = url).second.hosts)
         }
         cap(1_000_000)
+        assertEquals(listOf("api.openai.com"), ask(huge("")).second.hosts)
         assertTrue(ask(ASK, binary = true).first!!.contains("a request it can't read"))
     }
 
