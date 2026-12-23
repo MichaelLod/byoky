@@ -14,7 +14,7 @@ export default function Privacy() {
     <div className="container" style={{ paddingTop: '120px', paddingBottom: '80px', maxWidth: '680px' }}>
       <h1 style={{ fontSize: '32px', marginBottom: '8px' }}>Privacy Policy</h1>
       <p style={{ color: 'var(--dim)', marginBottom: '40px', fontSize: '13px', fontFamily: 'var(--font-code)' }}>
-        Last updated: November 1, 2026
+        Last updated: December 23, 2026
       </p>
 
       <Section title="Summary">
@@ -128,6 +128,13 @@ export default function Privacy() {
             using a key derived from your master password via PBKDF2 (600,000 iterations) and
             stored in the browser extension&apos;s local storage or in the iOS/Android secure
             store. Your master password hash is stored locally for unlock verification only.
+          </li>
+          <li>
+            <strong>Face and fingerprint unlock.</strong> Off unless you turn it on in the iOS or
+            Android app. What opens the wallet is then also kept on your phone, encrypted: the key
+            made from your master password on iOS, the master password itself on Android. Only the
+            phone can decrypt it, after it has recognized you. Byoky never receives your face or
+            fingerprint. Turning the option off or resetting the wallet deletes it.
           </li>
           <li>
             <strong>Not on our servers.</strong> Byoky has no backend that stores credentials,

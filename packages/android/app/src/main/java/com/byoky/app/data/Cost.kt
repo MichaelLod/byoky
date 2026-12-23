@@ -1,5 +1,6 @@
 package com.byoky.app.data
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
@@ -48,6 +49,34 @@ data class RequestPricing(
     val unpriced: String? = null,
 ) {
     companion object {
+        private const val LONG_BODY = 100_000
+        private const val LONG_TEXT = 1_000
+
+        /**
+         * A long [body] cut down to what a price is read from, the plain
+         * values at its top: the engine takes 2 MB at a time, which one photo
+         * can fill. What was cut is left empty, not out, so nothing that costs
+         * extra gets lost. One that is no JSON object stays as it is.
+         */
+        fun shortened(body: String): String {
+            if (body.length <= LONG_BODY) return body
+            return try {
+                val whole = JSONObject(body)
+                val short = JSONObject()
+                for (name in whole.keys()) {
+                    short.put(name, when (val value = whole.get(name)) {
+                        is JSONObject -> JSONObject()
+                        is JSONArray -> JSONArray()
+                        is String -> value.take(LONG_TEXT)
+                        else -> value
+                    })
+                }
+                short.toString()
+            } catch (_: Exception) {
+                body
+            }
+        }
+
         /** For a request core couldn't be asked about: no engine, or a body too large for it. */
         val UNREADABLE = RequestPricing(unpriced = "a request it can't read")
 

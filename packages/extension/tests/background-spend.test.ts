@@ -238,11 +238,15 @@ describe('background: a dollar cap an app tries to get around', () => {
     h.fetch.mockImplementation((url: unknown) => (isLocal(url) ? Promise.reject(new TypeError('down')) : new Promise((resolve) => waiting.push(() => resolve(dear())))));
     const all = Array.from({ length: 10 }, () => send('openai', CHAT, DEAR));
     await h.until(() => waiting.length === 1);
-    // The others are answered while the first still holds what it may cost.
-    const refused = await Promise.race(all);
-    expect(refused.status).toBe(502);
+    // The others are answered while the first still holds what it may cost:
+    // with their first key's error, or refused by the cap if they came later.
+    let answered = 0;
+    for (const request of all) void request.then(() => { answered++; });
+    await h.until(() => answered === 9);
     waiting[0]();
-    expect((await Promise.all(all)).map((r) => r.status).sort()).toEqual([200, ...Array(9).fill(502)]);
+    const statuses = (await Promise.all(all)).map((r) => r.status);
+    expect(statuses.filter((s) => s === 200)).toHaveLength(1);
+    expect(statuses.filter((s) => s === 502 || s === 429)).toHaveLength(9);
     expect(waiting).toHaveLength(1);
     expect(await spent()).toBeGreaterThan(DOLLAR);
   });

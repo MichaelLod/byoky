@@ -86,6 +86,18 @@ class ProxyServiceCapTest {
         }
     }
 
+    /** One photo is more than the engine takes at a time. */
+    @Test
+    fun aRequestWithAPhotoHasAPrice() {
+        val photo = "x".repeat(3_000_000)
+        fun pricing(options: String) = engine.requestPricing(
+            "POST", "https://api.openai.com/v1/chat/completions",
+            """{"model":"gpt-6-luna",$options"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,$photo"}}]}]}""", false,
+        )
+        assertEquals(RequestPricing("gpt-6-luna"), pricing(""))
+        assertEquals("the \"priority\" service tier", pricing("\"service_tier\":\"priority\",").unpriced)
+    }
+
     @Test
     fun sharedCostVectors() {
         for (c in vectors.getJSONArray("costs").objects()) {

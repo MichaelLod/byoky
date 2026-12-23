@@ -20,7 +20,7 @@
 - [x] 3.1 Add `androidx.biometric` and a Keystore key that needs strong biometrics for each use; an emulator test shows that decrypting without a prompt fails
 - [x] 3.2 Unlock with it, including the 14 day rule and the clock check; unit tests pass
 - [x] 3.3 Settings switch and unlock screen; an emulator test with a simulated fingerprint passes
-- [x] 3.4 Turn the feature off on invalidation or any Keystore error, and delete it on reset; the Keystore fault tests cover both
+- [x] 3.4 Turn the feature off on invalidation or a Keystore error (a first refusal after a recognized finger only asks for the password: Android 16 does that once after a sensor lockout), and delete it on reset; the Keystore fault tests cover both
 
 ## 4. Password for sensitive actions
 

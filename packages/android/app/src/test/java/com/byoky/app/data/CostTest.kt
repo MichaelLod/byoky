@@ -200,6 +200,26 @@ class CostTest {
     }
 
     @Test
+    fun aLongBodyKeepsWhatAPriceIsReadFrom() {
+        val photo = "x".repeat(3_000_000)
+        val body = """{"model":"gpt-6-luna","service_tier":"priority","background":true,"speed":null,"inference_geo":{"a":1},"messages":[{"content":"$photo"}],"input":"$photo"}"""
+        val short = org.json.JSONObject(RequestPricing.shortened(body))
+        assertEquals("gpt-6-luna", short.getString("model"))
+        assertEquals("priority", short.getString("service_tier"))
+        assertTrue(short.getBoolean("background"))
+        assertTrue(short.isNull("speed") && short.has("speed"))
+        // Neither gone nor taken for a value it isn't.
+        assertEquals(0, short.getJSONObject("inference_geo").length())
+        assertEquals(0, short.getJSONArray("messages").length())
+        assertEquals(1_000, short.getString("input").length)
+        assertTrue(short.toString().length < 2_000)
+
+        val small = """{ "model": "m", "messages": [1] }"""
+        assertEquals(small, RequestPricing.shortened(small))
+        assertEquals(photo, RequestPricing.shortened(photo))
+    }
+
+    @Test
     fun coresPricingIsRead() {
         assertEquals(RequestPricing("m"), RequestPricing.fromJson("""{"model":"m"}"""))
         assertEquals(RequestPricing(free = true), RequestPricing.fromJson("""{"free":true}"""))
