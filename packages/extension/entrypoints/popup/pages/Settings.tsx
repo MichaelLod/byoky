@@ -5,6 +5,7 @@ import {
   checkPasswordStrength,
   MIN_PASSWORD_LENGTH,
 } from '@byoky/core';
+import { AutoLockSetting } from '../components/AutoLockSetting';
 import { PasswordMeter } from '../components/PasswordMeter';
 import { lockedUntilFrom, useLockoutCountdown } from '../hooks/useLockoutCountdown';
 import { FormError, LockoutEndedStatus, LockoutError } from '../components/FormError';
@@ -60,6 +61,7 @@ export function Settings() {
 
       <div className="settings-section">
         <h3>Security</h3>
+        <AutoLockSetting />
         <div className="settings-actions">
           <button className="btn btn-secondary" onClick={() => lock()}>
             Lock Wallet

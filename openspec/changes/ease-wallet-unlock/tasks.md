@@ -2,8 +2,8 @@
 
 ## 1. Auto-lock time
 
-- [ ] 1.1 Extension: store the choice, read it with the fixed list as the check, and use it for the idle timer and after a worker restart; background tests cover the default, 5 minutes and a tampered value
-- [ ] 1.2 Extension: add the setting to the Security section, with the password for a longer time; a component test passes
+- [x] 1.1 Extension: store the choice, read it with the fixed list as the check, and use it for the idle timer and after a worker restart; background tests cover the default, 5 minutes and a tampered value
+- [x] 1.2 Extension: add the setting to the Security section, with the password for a longer time; a component test passes
 - [ ] 1.3 iOS: the same setting; `WalletStore` tests with a fake clock pass
 - [ ] 1.4 Android: the same setting; `AutoLockTimer` tests pass
 

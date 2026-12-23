@@ -56,6 +56,13 @@ import {
   chatModels,
 } from '@byoky/core';
 import type { Runtime } from 'wxt/browser';
+import {
+  AUTO_LOCK_KEY,
+  DEFAULT_AUTO_LOCK_MINUTES,
+  isAutoLockChoice,
+  readAutoLockMinutes,
+  type AutoLockMinutes,
+} from '../lib/auto-lock';
 import { exportVaultFile, importVaultFile } from '../lib/vault-file';
 import { KEYLESS_PROVIDERS, openCredentialSecret, upgradeWallet } from '../lib/wallet-upgrade';
 import { isProviderIdList, parseProviderRequirements } from '../lib/connect-request';
@@ -378,6 +385,8 @@ export default defineBackground(() => {
   }
 
   async function restoreSession() {
+    // Also decides below whether the wallet idled out while the worker was stopped.
+    await loadAutoLock();
     if (!hasSessionStorage) return;
     try {
       const data = await browser.storage.session.get(['_mp', '_lastActivity', '_unlockFailures', '_unlockLockedUntil', '_trustEpoch', '_silentTrust']);
@@ -388,7 +397,7 @@ export default defineBackground(() => {
         // A worker restart must not reset the idle clock: lock if the wallet
         // was idle long enough, else keep counting from the last activity.
         const last = typeof data._lastActivity === 'number' ? data._lastActivity : 0;
-        if (Date.now() - last >= IDLE_TIMEOUT_MS) {
+        if (Date.now() - last >= idleTimeoutMs()) {
           await browser.storage.session.remove(['_mp', '_lastActivity', '_sessions', '_bridges', '_silentTrust']);
           // An open side panel still shows the unlocked wallet; tell it.
           browser.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: 'sessionChanged' }).catch(() => {});
@@ -512,21 +521,62 @@ export default defineBackground(() => {
     }));
   }
 
-  // Auto-lock after 20 minutes of inactivity. Chrome stops an idle MV3
-  // service worker after ~30s, killing the timer, so the last activity is
-  // also kept in session storage and checked on restore and by the
-  // keepalive alarm.
-  const IDLE_TIMEOUT_MS = 20 * 60 * 1000;
+  // Auto-lock after the time the user chose (lib/auto-lock.ts; 20 minutes
+  // unless they did) without activity. Chrome stops an idle MV3 service
+  // worker after ~30s, killing the timer, so the last activity is also kept
+  // in session storage and checked on restore and by the keepalive alarm.
+  let autoLockMinutes: AutoLockMinutes = DEFAULT_AUTO_LOCK_MINUTES;
+  const idleTimeoutMs = () => autoLockMinutes * 60_000;
   const ACTIVITY_PERSIST_INTERVAL_MS = 15_000;
   let lastActivityAt = 0;
   let lastActivityPersistedAt = 0;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
 
+  async function loadAutoLock() {
+    try {
+      autoLockMinutes = readAutoLockMinutes((await browser.storage.local.get(AUTO_LOCK_KEY))[AUTO_LOCK_KEY]);
+    } catch {
+      autoLockMinutes = DEFAULT_AUTO_LOCK_MINUTES;
+    }
+  }
+
+  /**
+   * Change the auto-lock time. Longer takes the wallet password, checked
+   * against the stored hash like for an export: an unlocked wallet alone
+   * must not be enough to keep it open for longer. Shorter doesn't.
+   */
+  async function setAutoLock(minutes: unknown, password: unknown): Promise<Record<string, unknown>> {
+    if (!masterPassword) return { error: 'Wallet is locked' };
+    if (!isAutoLockChoice(minutes)) return { error: 'Choose one of the offered times' };
+    if (minutes > autoLockMinutes) {
+      if (typeof password !== 'string' || !password) {
+        return { error: 'Enter your wallet password to lock later', passwordRequired: true };
+      }
+      const running = passwordLockoutError();
+      if (running) return { error: running, lockedUntil: unlockLockedUntil };
+      const { passwordHash } = await browser.storage.local.get('passwordHash');
+      if (!passwordHash || !(await verifyPassword(password, passwordHash as string))) {
+        recordPasswordFailure();
+        const lockout = passwordLockoutError();
+        return lockout ? { error: lockout, lockedUntil: unlockLockedUntil } : { error: 'Incorrect wallet password' };
+      }
+      clearPasswordFailures();
+      // Locked or reset during the check.
+      if (!masterPassword) return { error: 'Wallet is locked' };
+    }
+    // In effect before the write, so a request that comes in meanwhile is
+    // compared with it and not with the time it replaces.
+    autoLockMinutes = minutes;
+    resetIdleTimer();
+    await browser.storage.local.set({ [AUTO_LOCK_KEY]: minutes });
+    return { success: true, minutes };
+  }
+
   function scheduleIdleLock() {
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = null;
     if (masterPassword) {
-      idleTimer = setTimeout(autoLock, Math.max(0, lastActivityAt + IDLE_TIMEOUT_MS - Date.now()));
+      idleTimer = setTimeout(autoLock, Math.max(0, lastActivityAt + idleTimeoutMs() - Date.now()));
     }
   }
 
@@ -540,7 +590,7 @@ export default defineBackground(() => {
   }
 
   function lockIfIdle() {
-    if (masterPassword && Date.now() - lastActivityAt >= IDLE_TIMEOUT_MS) autoLock();
+    if (masterPassword && Date.now() - lastActivityAt >= idleTimeoutMs()) autoLock();
   }
 
   function autoLock() {
@@ -1835,6 +1885,14 @@ export default defineBackground(() => {
           ...(passwordLockoutError() ? { lockedUntil: unlockLockedUntil } : {}),
         };
 
+      case 'getAutoLock':
+        return { minutes: autoLockMinutes };
+
+      case 'setAutoLock': {
+        const { minutes, password } = (message.payload ?? {}) as { minutes?: unknown; password?: unknown };
+        return setAutoLock(minutes, password);
+      }
+
       case 'isInitialized': {
         const data = await browser.storage.local.get('passwordHash');
         return { initialized: !!data.passwordHash };
@@ -1944,6 +2002,7 @@ export default defineBackground(() => {
         forgetBridgeSessions();
         clearSessionStorage();
         if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+        autoLockMinutes = DEFAULT_AUTO_LOCK_MINUTES;
         clearPasswordFailures();
         forgetEpochs();
         // After any in-flight upgrade write, which then finds the wallet gone.
