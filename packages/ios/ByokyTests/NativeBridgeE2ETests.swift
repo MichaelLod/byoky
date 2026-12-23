@@ -942,7 +942,9 @@ final class BridgeHarness: NSObject, WKNavigationDelegate {
 
     func connect() async throws -> String {
         if let sessionKey { return sessionKey }
-        let replies = try await send(["type": "BYOKY_CONNECT_REQUEST", "requestId": "connect-\(UUID().uuidString.prefix(8))", "payload": [:]])
+        // The first page of a run can take a while to start on a slow Mac.
+        let request: [String: Any] = ["type": "BYOKY_CONNECT_REQUEST", "requestId": "connect-\(UUID().uuidString.prefix(8))", "payload": [:]]
+        let replies = try await send(request, timeoutMs: 60_000)
         let key = try XCTUnwrap((replies.first?["payload"] as? [String: Any])?["sessionKey"] as? String)
         sessionKey = key
         return key
