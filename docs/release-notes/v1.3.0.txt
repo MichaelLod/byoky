@@ -1,5 +1,5 @@
-Choose what answers each app, right where you approve it.
-• Pick the key and the model while approving an app, and change them later.
-• The approval names the backup key that steps in.
+Choose what answers each app.
+• Pick the key and the model for an app: when you approve it, or in your app list.
+• Byoky says which backup key steps in, and keeps prompts for a local model on your device.
 • Coding tools start on any model you have a key for, now on Windows too.
 • Subscription sign-ins are gone, because the provider's terms don't allow them. Stored ones are deleted, and their apps wait until you add an API key.

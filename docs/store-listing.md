@@ -133,7 +133,7 @@ Keep every AI API key in one encrypted wallet. Apps connect to it, and your keys
 ```
 Byoky is a wallet for your AI API keys.
 
-Keep your OpenAI, Anthropic, Gemini and other AI keys in one encrypted wallet on your iPhone or iPad. Apps connect to the wallet, you approve, and Byoky makes the API calls for them. The app never sees your key.
+Keep your OpenAI, Anthropic, Gemini and other AI keys in one encrypted wallet on your iPhone or iPad. Apps you connect ask the wallet, and Byoky makes the API calls for them. The app never sees your key.
 
 WORKS IN SAFARI
 The Byoky Safari extension brings the wallet to Safari. Add keys in its popup, and websites that support Byoky can use them, just like the desktop extension.
@@ -145,7 +145,7 @@ ONE WALLET, EVERY PROVIDER
 Anthropic, OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI and custom endpoints.
 
 YOU STAY IN CONTROL
-• Approve every app before it connects.
+• Only apps you open here, or approve in Safari, can use your keys.
 • See every request and token count.
 • Set allowances, and revoke access any time.
 • Groups and cross-provider routing: move an app from Claude to GPT without the app changing a line.
@@ -225,7 +225,7 @@ One encrypted wallet for your AI API keys. Apps never see the keys.
 ```
 Byoky is a wallet for your AI API keys.
 
-Keep your OpenAI, Anthropic, Gemini and other AI keys in one encrypted wallet on your phone. Apps connect to the wallet, you approve, and Byoky makes the API calls for them. The app never sees your key.
+Keep your OpenAI, Anthropic, Gemini and other AI keys in one encrypted wallet on your phone. Apps you connect ask the wallet, and Byoky makes the API calls for them. The app never sees your key.
 
 BUILT-IN BROWSER
 Open any web app inside Byoky by its address. It connects to your wallet automatically, with no extension needed.
@@ -234,7 +234,7 @@ ONE WALLET, EVERY PROVIDER
 Anthropic, OpenAI, Google Gemini, Mistral, Cohere, xAI, DeepSeek, Perplexity, Groq, Together AI, Fireworks, OpenRouter, Azure OpenAI and custom endpoints.
 
 YOU STAY IN CONTROL
-• Approve every app before it connects.
+• Only apps you open can use your keys.
 • See every request and token count.
 • Set allowances, and revoke access any time.
 • Groups and cross-provider routing: move an app from Claude to GPT without the app changing a line.
