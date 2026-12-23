@@ -3,12 +3,14 @@ import path from 'path';
 import http from 'http';
 import fs from 'fs';
 import os from 'os';
+import { execFileSync } from 'child_process';
 import { installFakeProviders, type FakeProviders } from './fake-providers';
 
 const EXTENSION_PATH = path.resolve(__dirname, '../packages/extension/.output/chrome-mv3');
 const TEST_PAGE_DIR = path.resolve(__dirname, 'test-page');
 const ENV_LOCAL_PATH = path.resolve(__dirname, '../.env.local');
 const BRIDGE_DIR = path.resolve(__dirname, '../packages/bridge');
+export const WINDOWS = process.platform === 'win32';
 
 /**
  * Two modes:
@@ -208,6 +210,25 @@ function installBridgeManifest(userDataDir: string, extensionId: string, bridgeE
 
   const hostsDir = path.join(userDataDir, 'NativeMessagingHosts');
   fs.mkdirSync(hostsDir, { recursive: true });
+  const manifestPath = path.join(hostsDir, 'com.byoky.bridge.json');
+  const write = (wrapper: string) => fs.writeFileSync(manifestPath, JSON.stringify({
+    name: 'com.byoky.bridge',
+    description: 'Byoky Bridge (e2e test)',
+    path: wrapper,
+    type: 'stdio',
+    allowed_origins: [`chrome-extension://${extensionId}/`],
+  }, null, 2));
+
+  if (WINDOWS) {
+    // Browsers look in the registry, which is the user's: not on a computer
+    // where Byoky may be installed.
+    if (!process.env.CI) throw new Error('On Windows these tests change the registry, so they only run in CI');
+    const batch = path.join(hostsDir, 'byoky-bridge-host.bat');
+    fs.writeFileSync(batch, ['@echo off', `"${nodeBin}" "${bin}" host %*`, ''].join('\r\n'));
+    write(batch);
+    execFileSync('reg', ['add', 'HKCU\\Software\\Chromium\\NativeMessagingHosts\\com.byoky.bridge', '/ve', '/t', 'REG_SZ', '/d', manifestPath, '/f'], { stdio: 'ignore' });
+    return;
+  }
 
   const wrapperPath = path.join(hostsDir, 'byoky-bridge-host');
   const wrapper = [
@@ -220,17 +241,7 @@ function installBridgeManifest(userDataDir: string, extensionId: string, bridgeE
   fs.writeFileSync(wrapperPath, wrapper);
   fs.chmodSync(wrapperPath, 0o755);
 
-  const manifest = {
-    name: 'com.byoky.bridge',
-    description: 'Byoky Bridge (e2e test)',
-    path: wrapperPath,
-    type: 'stdio',
-    allowed_origins: [`chrome-extension://${extensionId}/`],
-  };
-  fs.writeFileSync(
-    path.join(hostsDir, 'com.byoky.bridge.json'),
-    JSON.stringify(manifest, null, 2),
-  );
+  write(wrapperPath);
 }
 
 // Known-good id for the unpacked byoky extension at the build output path.
@@ -264,6 +275,8 @@ async function launchWallet(label: string, port: number, opts: LaunchOptions = {
   const ctx = await chromium.launchPersistentContext(userDataDir, {
     headless,
     ...(headless ? { channel: 'chromium' } : {}),
+    // The bridge host gets its home from the browser there.
+    ...(WINDOWS && opts.bridgeEnv?.HOME ? { env: { ...process.env, USERPROFILE: opts.bridgeEnv.HOME } as Record<string, string> } : {}),
     args: [
       `--disable-extensions-except=${EXTENSION_PATH}`,
       `--load-extension=${EXTENSION_PATH}`,
@@ -329,7 +342,8 @@ async function cleanupWallet(w: Wallet | null | undefined): Promise<void> {
   try {
     await w.ctx.close();
   } catch { /* already closed */ }
-  fs.rmSync(w.userDataDir, { recursive: true, force: true });
+  // Windows lets go of a closed program's files a moment later.
+  fs.rmSync(w.userDataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 async function ensureWallet(file: string) {

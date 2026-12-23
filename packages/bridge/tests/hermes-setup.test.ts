@@ -7,7 +7,10 @@ import { join } from 'node:path';
 // scratch HOME (see token.test.ts).
 const home = mkdtempSync(join(tmpdir(), 'byoky-bridge-hermes-'));
 process.env.HOME = home;
+process.env.USERPROFILE = home; // Windows
 if (homedir() !== home) throw new Error('HOME override not visible to os.homedir()');
+/** Windows has no such modes: files in the user's folder are the user's. */
+const expectMode = (mode: number, wanted: number) => { if (process.platform !== 'win32') expect(mode).toBe(wanted); };
 const { runHermesSetup } = await import('../src/hermes-setup.js');
 const { loadOrCreateToken } = await import('../src/token.js');
 
@@ -46,7 +49,7 @@ describe('hermes-setup', () => {
     ].join('\n'));
     // A Claude model the user already picked is kept without --model.
     expect(out).toContain('  default: claude-opus-4-7');
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expectMode(statSync(path).mode & 0o777, 0o600);
     expect(runHermesSetup({ configPath: path }).alreadyConfigured).toBe(true);
   });
 

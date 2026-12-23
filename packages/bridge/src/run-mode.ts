@@ -8,10 +8,11 @@
 
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
-import { constants } from 'node:os';
+import { constants, platform } from 'node:os';
 import { PageOpenError, runConnect, type ConnectOptions, type ConnectResult } from './connect-mode.js';
 import { startRelay } from './relay.js';
 import { loadOrCreateToken, readUsedModels, rememberUsedModel } from './token.js';
+import { windowsCommand } from './windows.js';
 
 export interface Launch {
   /** `undefined` takes a variable away. */
@@ -250,8 +251,12 @@ function launch(tool: Tool, relayPort: number, key: string, args: string[], stdi
     if (value === undefined) delete environment[name];
     else environment[name] = value;
   }
+  const given = [...own, ...args];
+  const command = platform() === 'win32' ? windowsCommand(tool.command, given) : { file: tool.command, args: given };
+  const missing = () => new Error(`${tool.command} isn't installed${tool.install ? `. Get it with: ${tool.install}` : ', or not on your PATH.'}`);
+  if (!command) return Promise.reject(missing());
   return new Promise((resolve, reject) => {
-    const child = spawn(tool.command, [...own, ...args], { stdio, env: environment });
+    const child = spawn(command.file, command.args, { stdio, env: environment, windowsVerbatimArguments: 'verbatim' in command });
     // The terminal sends Ctrl-C to both: it is the tool's to handle, and this
     // process stays until the tool ends. Others reach only this one.
     const ignore = () => {};
@@ -268,9 +273,7 @@ function launch(tool: Tool, relayPort: number, key: string, args: string[], stdi
     };
     child.once('error', (err: NodeJS.ErrnoException) => {
       done();
-      reject(err.code === 'ENOENT'
-        ? new Error(`${tool.command} isn't installed${tool.install ? `. Get it with: ${tool.install}` : ', or not on your PATH.'}`)
-        : err);
+      reject(err.code === 'ENOENT' ? missing() : err);
     });
     child.once('exit', (code, signal) => {
       done();

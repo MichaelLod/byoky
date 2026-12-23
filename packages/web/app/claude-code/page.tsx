@@ -60,8 +60,8 @@ export default function ClaudeCodeTutorial() {
           </div>
           <p className="oc-note oc-note-muted">
             The iOS and Android wallets can&apos;t host Claude Code — the{' '}
-            <code>claude</code> CLI and the Byoky Bridge need a desktop OS (macOS
-            or Linux; the bridge doesn&apos;t support Windows yet) and the
+            <code>claude</code> CLI and the Byoky Bridge need a computer (macOS,
+            Linux or Windows) and the
             browser extension. The mobile wallets serve web apps on the
             phone itself.
           </p>
@@ -148,6 +148,11 @@ byoky-bridge connect   # approve the session; again after a browser restart or a
           <Code>{`export ANTHROPIC_BASE_URL=http://127.0.0.1:19280/anthropic
 export ANTHROPIC_API_KEY=$(byoky-bridge token)
 claude`}</Code>
+          <p className="oc-note oc-note-muted">
+            In PowerShell on Windows the two lines are{' '}
+            <code>$env:ANTHROPIC_BASE_URL = &quot;http://127.0.0.1:19280/anthropic&quot;</code> and{' '}
+            <code>$env:ANTHROPIC_API_KEY = byoky-bridge token</code>.
+          </p>
           <p>
             Add the two <code>export</code> lines to <code>~/.zshrc</code> or{' '}
             <code>~/.bashrc</code> so new terminals pick them up. Use{' '}

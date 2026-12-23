@@ -425,7 +425,11 @@ async function ensureNativeHostRegistered(
   try {
     const result = registerHost();
     if (result.unsupported) {
-      progress.stop('Unsupported platform — Byoky Bridge supports macOS and Linux only');
+      // Registering takes the registry on Windows, and OpenClaw doesn't let
+      // plugins start the program for that.
+      progress.stop(platform() === 'win32'
+        ? 'Run this once in another terminal, restart your browser, then log in again: npx @byoky/bridge install'
+        : 'Unsupported platform — Byoky Bridge supports macOS, Linux and Windows only');
       return false;
     }
     if (result.browsers.length === 0) {

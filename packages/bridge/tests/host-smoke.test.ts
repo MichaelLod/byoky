@@ -25,7 +25,7 @@ describe.skipIf(!existsSync(join(BRIDGE_DIR, 'dist', 'host.js')))('byoky-bridge 
     const home = mkdtempSync(join(tmpdir(), 'byoky-bridge-smoke-'));
     try {
       const host = spawn(process.execPath, [BIN, 'host', 'chrome-extension://ahhecmfcclkjdgjnmackoacldnmgmipl/'], {
-        env: { ...process.env, HOME: home },
+        env: { ...process.env, HOME: home, USERPROFILE: home },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       let stderr = '';

@@ -289,14 +289,21 @@ describe('the approval page', () => {
 // even when the wallet didn't grant it, so Claude Code was pointed at a 404.
 describe('the summary connect prints', () => {
   it('sets up Claude Code when the wallet granted anthropic', () => {
-    const text = formatConnectSummary(['anthropic'], { providers: ['anthropic'], port: 19280 });
+    const text = formatConnectSummary(['anthropic'], { providers: ['anthropic'], port: 19280 }, 'linux');
     expect(text).toContain('Providers: anthropic');
     expect(text).toContain('export ANTHROPIC_BASE_URL=http://127.0.0.1:19280/anthropic');
     expect(text).not.toContain('Not available');
   });
 
+  it('does so in PowerShell\'s words on Windows', () => {
+    const text = formatConnectSummary(['anthropic'], { providers: ['anthropic'], port: 19280 }, 'win32');
+    expect(text).toContain('$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:19280/anthropic"');
+    expect(text).toContain('$env:ANTHROPIC_API_KEY = byoky-bridge token');
+    expect(text).not.toContain('export ');
+  });
+
   it('doesn\'t when anthropic was asked for but not granted, and names what is missing', () => {
-    const text = formatConnectSummary(['anthropic', 'groq'], { providers: ['groq'], port: 19280 });
+    const text = formatConnectSummary(['anthropic', 'groq'], { providers: ['groq'], port: 19280 }, 'linux');
     expect(text).toContain('Providers: groq');
     expect(text).not.toContain('ANTHROPIC_BASE_URL');
     expect(text).toContain('Not available in your wallet: anthropic');
@@ -305,7 +312,7 @@ describe('the summary connect prints', () => {
   });
 
   it('follows the providers granted, also beyond those asked for', () => {
-    const text = formatConnectSummary(['openai'], { providers: ['openai', 'anthropic'], port: 19290 });
+    const text = formatConnectSummary(['openai'], { providers: ['openai', 'anthropic'], port: 19290 }, 'linux');
     expect(text).toContain('export ANTHROPIC_BASE_URL=http://127.0.0.1:19290/anthropic');
   });
 });

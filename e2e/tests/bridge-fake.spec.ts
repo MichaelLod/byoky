@@ -127,7 +127,7 @@ async function openBridge(label: string, credentials: Array<[string, string]>): 
 async function closeBridge(bridge: Bridge | undefined) {
   if (!bridge) return;
   await cleanupWallet(bridge.wallet);
-  fs.rmSync(bridge.home, { recursive: true, force: true });
+  fs.rmSync(bridge.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 /** Headers the Anthropic SDK sends with the bridge token as its API key. */

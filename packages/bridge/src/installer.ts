@@ -5,9 +5,6 @@
  *   byoky-bridge install    — register with Chrome, Chromium, Brave, Edge, Vivaldi and Firefox
  *   byoky-bridge uninstall  — remove registrations
  *   byoky-bridge status     — check if registered
- *
- * macOS and Linux only. Windows needs a registry key per browser and a
- * non-bash wrapper, so `install` reports it as unsupported for now.
  */
 
 import { homedir, platform } from 'node:os';
@@ -20,6 +17,7 @@ import {
   type RegisterResult,
   type RegistrationStatus,
 } from './native-manifest.js';
+import { registry } from './windows.js';
 
 export type { RegisterResult, RegistrationStatus } from './native-manifest.js';
 
@@ -32,14 +30,18 @@ function getHostPath(): string {
   return fileURLToPath(new URL('../bin/byoky-bridge.js', import.meta.url));
 }
 
+const onWindows = platform() === 'win32' ? registry : undefined;
+
+const UNSUPPORTED = 'Byoky Bridge supports macOS, Linux and Windows only.';
+
 /** Programmatic install — returns registered browser names, no stdout. */
 export function registerHost(opts: ManifestOptions = {}): RegisterResult {
-  return registerHostAt(homedir(), platform(), getHostPath(), opts);
+  return registerHostAt(homedir(), platform(), getHostPath(), opts, onWindows);
 }
 
 /** Programmatic status check — returns which installed browsers have the host registered. */
 export function getRegistrationStatus(): RegistrationStatus {
-  return getRegistrationStatusAt(homedir(), platform());
+  return getRegistrationStatusAt(homedir(), platform(), onWindows);
 }
 
 /**
@@ -49,7 +51,7 @@ export function getRegistrationStatus(): RegistrationStatus {
 export function ensureRegistered(opts: ManifestOptions = {}): string[] {
   if (!opts.dev && getRegistrationStatus().registered.length > 0) return [];
   const { browsers, unsupported } = registerHost(opts);
-  if (unsupported) throw new Error('Byoky Bridge supports macOS and Linux only — Windows isn\'t supported yet.');
+  if (unsupported) throw new Error(UNSUPPORTED);
   if (browsers.length === 0) {
     throw new Error('No supported browser found (Chrome, Chromium, Brave, Edge, Vivaldi or Firefox). Start your browser once, then try again.');
   }
@@ -60,7 +62,7 @@ export function install(opts: ManifestOptions = {}): void {
   const result = registerHost(opts);
 
   if (result.unsupported) {
-    console.error('Byoky Bridge supports macOS and Linux only — Windows isn\'t supported yet.');
+    console.error(UNSUPPORTED);
     process.exit(1);
   }
 
@@ -81,7 +83,7 @@ export function install(opts: ManifestOptions = {}): void {
 }
 
 export function uninstall(): void {
-  for (const browser of unregisterHostAt(homedir(), platform())) {
+  for (const browser of unregisterHostAt(homedir(), platform(), onWindows)) {
     console.log(`  Removed from ${browser}`);
   }
   console.log('\nByoky Bridge uninstalled.');

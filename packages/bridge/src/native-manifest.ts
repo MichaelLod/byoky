@@ -65,12 +65,22 @@ export interface ManifestLocation {
   /** The browser's own data directories; one exists once it has run. */
   profileDirs: string[];
   type: 'chrome' | 'firefox';
+  /** Windows: where the browser looks up `path`. */
+  registryKeys?: string[];
+}
+
+/** The current user's part of the Windows registry. */
+export interface Registry {
+  /** Sets a key's default value, making the key. */
+  set(key: string, value: string): void;
+  has(key: string): boolean;
+  remove(key: string): void;
 }
 
 /**
- * Per-user manifest locations on macOS and Linux. Edge and Vivaldi install
- * extensions from the Chrome Web Store too, but each reads its own
- * directory. Windows needs registry keys instead, so it gets none.
+ * Per-user manifest locations. Edge and Vivaldi install extensions from the
+ * Chrome Web Store too, but each reads its own directory. On Windows the
+ * manifests are in the bridge's folder, and registry keys point to them.
  */
 export function getManifestLocations(home: string, os: string): ManifestLocation[] {
   const file = `${HOST_NAME}.json`;
@@ -116,6 +126,35 @@ export function getManifestLocations(home: string, os: string): ManifestLocation
     ];
   }
 
+  if (os === 'win32') {
+    const local = `${home}/AppData/Local`;
+    const key = (vendor: string) => `HKCU\\Software\\${vendor}\\NativeMessagingHosts\\${HOST_NAME}`;
+    const chrome = key('Google\\Chrome');
+    const onWindows = (browser: string, dataDir: string, registryKeys: string[]): ManifestLocation => ({
+      browser,
+      path: `${home}/.byoky-bridge/hosts/chrome/${file}`,
+      profileDirs: [`${local}/${dataDir}/User Data`],
+      type: 'chrome',
+      registryKeys,
+    });
+    return [
+      onWindows('Chrome', 'Google/Chrome', [chrome]),
+      onWindows('Chromium', 'Chromium', [key('Chromium')]),
+      // Chrome's key as well: Chromium reads it when its own has nothing, and
+      // Brave and Vivaldi don't document one of theirs.
+      onWindows('Brave', 'BraveSoftware/Brave-Browser', [key('BraveSoftware\\Brave-Browser'), chrome]),
+      onWindows('Edge', 'Microsoft/Edge', [key('Microsoft\\Edge')]),
+      onWindows('Vivaldi', 'Vivaldi', [key('Vivaldi'), chrome]),
+      {
+        browser: 'Firefox',
+        path: `${home}/.byoky-bridge/hosts/firefox/${file}`,
+        profileDirs: [`${home}/AppData/Roaming/Mozilla/Firefox`],
+        type: 'firefox',
+        registryKeys: [key('Mozilla')],
+      },
+    ];
+  }
+
   return [];
 }
 
@@ -131,8 +170,17 @@ function isInstalled(loc: ManifestLocation): boolean {
  * Instead of inheriting the user's PATH (which risks injection), we construct
  * a minimal PATH from the known node binary directory.
  */
-export function createNativeWrapper(hostPath: string, manifestDir: string): string {
+export function createNativeWrapper(hostPath: string, manifestDir: string, os = 'linux'): string {
   const nodePath = process.execPath;
+  if (os === 'win32') {
+    const wrapperPath = resolve(manifestDir, `${WRAPPER_NAME}.bat`);
+    const quote = (s: string) => `"${s.replace(/%/g, '%%')}"`;
+    // UTF-8 from the second line on: cmd reads the paths in the system's old
+    // character set otherwise. chcp mustn't touch the browser's messages.
+    const script = ['@echo off', 'chcp 65001 >nul <nul', `${quote(nodePath)} ${quote(hostPath)} host %*`, ''].join('\r\n');
+    writeFileSync(wrapperPath, script);
+    return wrapperPath;
+  }
   const wrapperPath = resolve(manifestDir, WRAPPER_NAME);
   const nodeDir = dirname(nodePath);
   const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
@@ -168,9 +216,11 @@ export function registerHostAt(
   os: string,
   hostPath: string,
   opts: ManifestOptions = {},
+  /** Needed on Windows. */
+  registry?: Registry,
 ): RegisterResult {
   const locations = getManifestLocations(home, os);
-  if (locations.length === 0) return { browsers: [], unsupported: true };
+  if (locations.length === 0 || (os === 'win32' && !registry)) return { browsers: [], unsupported: true };
 
   const browsers: string[] = [];
   for (const loc of locations) {
@@ -180,9 +230,10 @@ export function registerHostAt(
     try {
       const manifestDir = dirname(loc.path);
       mkdirSync(manifestDir, { recursive: true });
-      const wrapperPath = createNativeWrapper(hostPath, manifestDir);
+      const wrapperPath = createNativeWrapper(hostPath, manifestDir, os);
       const manifest = buildManifest(wrapperPath, loc.type, opts);
       writeFileSync(loc.path, JSON.stringify(manifest, null, 2));
+      for (const key of loc.registryKeys ?? []) registry?.set(key, resolve(loc.path));
       browsers.push(loc.browser);
     } catch {
       // Unwritable: skip this browser.
@@ -191,14 +242,18 @@ export function registerHostAt(
   return { browsers };
 }
 
-/** Which installed browsers have the host registered, and whether it can start. */
-export function getRegistrationStatusAt(home: string, os: string): RegistrationStatus {
+/**
+ * Which installed browsers have the host registered, and whether it can
+ * start. On Windows without a `registry` only the files are looked at.
+ */
+export function getRegistrationStatusAt(home: string, os: string, registry?: Registry): RegistrationStatus {
   const registered: string[] = [];
   const missing: string[] = [];
   const broken: string[] = [];
   for (const loc of getManifestLocations(home, os)) {
     if (!isInstalled(loc)) continue;
-    if (!existsSync(loc.path)) missing.push(loc.browser);
+    const known = !registry || !loc.registryKeys || loc.registryKeys.some((key) => registry.has(key));
+    if (!existsSync(loc.path) || !known) missing.push(loc.browser);
     else (hostCanStart(loc.path) ? registered : broken).push(loc.browser);
   }
   return { registered, missing, broken };
@@ -231,6 +286,8 @@ function hostCanStart(manifestPath: string): boolean {
 
 /** The node binary and host script of a wrapper createNativeWrapper wrote (or an older one). */
 export function wrapperTarget(script: string): { node: string; host: string } | null {
+  const batch = /^"([^"]+)" "([^"]+)" host %\*\r?$/m.exec(script);
+  if (batch) return { node: batch[1].replace(/%%/g, '%'), host: batch[2].replace(/%%/g, '%') };
   const line = script.split('\n').find((l) => l.startsWith('exec '));
   const words = line ? shellWords(line) : [];
   if (words.length < 4 || words[0] !== 'exec' || words[3] !== 'host') return null;
@@ -287,15 +344,21 @@ function isNodeScript(path: string): boolean {
 }
 
 /** Removes the manifests and their wrapper scripts; returns the browsers cleaned. */
-export function unregisterHostAt(home: string, os: string): string[] {
+export function unregisterHostAt(home: string, os: string, registry?: Registry): string[] {
   const removed: string[] = [];
-  for (const loc of getManifestLocations(home, os)) {
-    let any = false;
-    for (const file of [loc.path, resolve(dirname(loc.path), WRAPPER_NAME)]) {
+  const locations = getManifestLocations(home, os);
+  // Before anything is removed: on Windows browsers share keys and files.
+  const had = new Map(locations.map((loc) => [loc, loc.registryKeys
+    ? isInstalled(loc) && loc.registryKeys.some((key) => registry?.has(key))
+    : false]));
+  for (const loc of locations) {
+    let any = had.get(loc) === true;
+    for (const key of loc.registryKeys ?? []) registry?.remove(key);
+    for (const file of [loc.path, resolve(dirname(loc.path), os === 'win32' ? `${WRAPPER_NAME}.bat` : WRAPPER_NAME)]) {
       try {
         if (existsSync(file)) {
           unlinkSync(file);
-          any = true;
+          any ||= !loc.registryKeys;
         }
       } catch {
         // Skip
