@@ -172,7 +172,7 @@ class AppBridge(
             for (entry in result.entries) {
                 providers.put(entry.providerId, JSONObject()
                     .put("available", entry.available)
-                    .put("authMethod", entry.authMethod))
+                    .put("authMethod", "api_key"))
             }
             mainHandler.post {
                 if (disposed || !wallet.isUnlocked) return@post

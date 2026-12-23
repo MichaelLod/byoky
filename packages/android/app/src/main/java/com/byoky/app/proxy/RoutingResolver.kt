@@ -5,6 +5,7 @@ import com.byoky.app.data.Group
 import com.byoky.app.data.Provider
 import com.byoky.app.data.RoutingDecision
 import com.byoky.app.data.RoutingTranslation
+import com.byoky.app.data.keys
 import okhttp3.HttpUrl
 import org.json.JSONObject
 import java.time.DateTimeException
@@ -26,6 +27,8 @@ import kotlin.math.ceil
  * browser passes each app's origin, so per-app group bindings apply.
  */
 object RoutingResolver {
+    const val RETIRED_MESSAGE =
+        "This app used a Claude setup token. Byoky no longer supports Claude subscriptions, because Anthropic's terms don't allow it. Add an Anthropic API key to your wallet."
 
     /**
      * Family questions answered by the bundled core (see [TranslationEngine]);
@@ -50,13 +53,17 @@ object RoutingResolver {
      *   2. Same-family swap (group binds to a different openai-family
      *      provider with the same wire format)
      *   3. Direct credential for the provider the SDK called — unless the
-     *      app's group binds another provider (see [resolveDirect])
+     *      app's group binds another provider (see [pickDirect])
      *   4. Auto cross-family translation — opportunistic fallback when the
      *      user holds credentials only in other families and the app has no
      *      group binding. Skipped when a group is set (group intent wins).
      *
      * Returns null (signaling "no credential available") only when none of
-     * the above yields a usable credential.
+     * the above yields a usable credential, or when the way leads to what is
+     * left of a Claude setup token ([Credential.isRetired]). The app then
+     * waits for the user, rather than running up a bill on another key.
+     *
+     * Without an [engine] (it needs an Android Context) only step 3 counts.
      *
      * A group's credential pin only counts when that key belongs to the
      * group's provider (core's `pinnedCredential`): groups aren't integrity
@@ -68,8 +75,23 @@ object RoutingResolver {
         requestedModel: String?,
         group: Group?,
         credentials: List<Credential>,
-        engine: Families,
+        engine: Families?,
+    ): RoutingDecision? = pick(requestedProviderId, requestedModel, group, credentials, engine)
+        ?.takeUnless { it.credential.isRetired }
+
+    /** Whether [resolve] found nothing because the way leads to a Claude setup token (core's `isRouteRetired`). */
+    fun isRetired(requestedProviderId: String, group: Group?, credentials: List<Credential>, engine: Families?): Boolean =
+        pick(requestedProviderId, null, group, credentials, engine)?.credential?.isRetired == true
+
+    private fun pick(
+        requestedProviderId: String,
+        requestedModel: String?,
+        group: Group?,
+        credentials: List<Credential>,
+        engine: Families?,
     ): RoutingDecision? {
+        if (engine == null) return pickDirect(requestedProviderId, group, credentials)
+
         // 1. Cross-family translation.
         val cross = tryCrossFamily(requestedProviderId, requestedModel, group, credentials, engine)
         if (cross != null) return cross
@@ -79,7 +101,7 @@ object RoutingResolver {
         if (swap != null) return swap
 
         // 3. Direct credential, honoring the group's pinned key and model.
-        resolveDirect(requestedProviderId, group, credentials)?.let { return it }
+        pickDirect(requestedProviderId, group, credentials)?.let { return it }
 
         // 4. Auto cross-family translation. Fires only when the app has no
         //    explicit group binding — the default sentinel group (empty
@@ -113,7 +135,7 @@ object RoutingResolver {
      * away from. The empty providerId is the default group, which binds
      * nothing.
      */
-    fun resolveDirect(requestedProviderId: String, group: Group?, credentials: List<Credential>): RoutingDecision? {
+    private fun pickDirect(requestedProviderId: String, group: Group?, credentials: List<Credential>): RoutingDecision? {
         if (group != null && group.providerId.isNotEmpty() && group.providerId != requestedProviderId) return null
         val bindsProvider = group != null && group.providerId == requestedProviderId
         val override = if (bindsProvider) group?.model?.takeIf { it.isNotEmpty() } else null
@@ -129,9 +151,8 @@ object RoutingResolver {
     /**
      * The route a request takes when its group's own key can't serve it, or
      * null without a usable backup. The backup is decided by the same rules
-     * as a group of its own; without an [engine], as [resolveDirect] does.
-     * One that leads to the same key and model is no backup. Core's
-     * `resolveBackupRoute`.
+     * as a group of its own. One that leads to the same key and model is no
+     * backup. Core's `resolveBackupRoute`.
      */
     fun resolveBackup(
         requestedProviderId: String,
@@ -142,9 +163,7 @@ object RoutingResolver {
     ): RoutingDecision? {
         if (group == null || group.providerId.isEmpty()) return null
         val backup = group.backup?.takeIf { it.providerId.isNotEmpty() } ?: return null
-        fun route(g: Group) =
-            if (engine == null) resolveDirect(requestedProviderId, g, credentials)
-            else resolve(requestedProviderId, requestedModel, g, credentials, engine)
+        fun route(g: Group) = resolve(requestedProviderId, requestedModel, g, credentials, engine)
         // A group whose own key is gone is shown as broken, not papered over.
         val first = route(group) ?: return null
         // Another key of the group's provider answers with the group's model, not the app's.
@@ -189,7 +208,7 @@ object RoutingResolver {
      * and routing doesn't depend on one. Used for the connect response's
      * per-provider `available` flags.
      */
-    fun canServe(providerId: String, group: Group?, credentials: List<Credential>, engine: Families): Credential? =
+    fun canServe(providerId: String, group: Group?, credentials: List<Credential>, engine: Families?): Credential? =
         resolve(providerId, null, group, credentials, engine)?.credential
 
     /**
@@ -363,7 +382,9 @@ object RoutingResolver {
 
     /**
      * Actionable message for the PROVIDER_UNAVAILABLE error when [resolve]
-     * gives null (core `buildNoCredentialMessage`, plus two cases of its own):
+     * gives null (core `buildNoCredentialMessage`, plus two cases of its own).
+     * A Claude setup token that served the app ([isRetired]) comes first; what
+     * is left of one doesn't count as a key in the others:
      *   1. The group's pinned key is gone (or isn't one of its provider's).
      *   2. The group binds another provider and this phone can't route
      *      ([routingSupported] false: no JavaScriptSandbox, which needs
@@ -382,6 +403,7 @@ object RoutingResolver {
         engine: Families?,
         routingSupported: Boolean,
     ): String {
+        if (isRetired(providerId, group, credentials, engine)) return RETIRED_MESSAGE
         val pin = group?.credentialId
         if (group != null && pin != null && credentials.none { it.id == pin && it.providerId == group.providerId }) {
             return "The key this app's group \"${group.name}\" is pinned to is no longer in your wallet. Edit the group and pick another key."
@@ -395,7 +417,7 @@ object RoutingResolver {
                     "which routes it to ${providerName(groupBinding)}."
             }
             val modelMissing = group.model.isNullOrEmpty() && engine?.autoRouteModel(groupBinding) == null
-            if (modelMissing && engine != null && credentials.any { it.providerId == groupBinding } &&
+            if (modelMissing && engine != null && credentials.keys.any { it.providerId == groupBinding } &&
                 engine.shouldTranslate(providerId, groupBinding)
             ) {
                 return "This app's group routes it to ${providerName(groupBinding)}, which needs a model to translate " +
@@ -403,7 +425,7 @@ object RoutingResolver {
             }
             return "No API key for ${providerName(groupBinding)} found. Add one to your wallet, or assign this app to a provider you already have a key for."
         }
-        val held = credentials.map { it.providerId }.distinct().sorted()
+        val held = credentials.keys.map { it.providerId }.distinct().sorted()
         if (held.isNotEmpty() && !routingSupported) {
             val name = providerName(providerId)
             return "No API key for $name found. This phone can't route requests to another provider's key: that needs " +

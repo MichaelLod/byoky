@@ -2,8 +2,7 @@ package com.byoky.app.data
 
 /**
  * What a stored key may look like: printable ASCII only. Every provider key
- * and setup token is, and the key travels in an HTTP header, where anything
- * else is invalid. A control or non-ASCII character (typically a zero-width
+ * is, and it travels in an HTTP header, where anything else is invalid. A control or non-ASCII character (typically a zero-width
  * space picked up while copying) makes OkHttp reject the header with an
  * error that quotes the value, so such keys are refused when they are added
  * or imported. Pure, unit-tested.

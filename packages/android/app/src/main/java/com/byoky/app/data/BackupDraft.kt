@@ -41,7 +41,7 @@ data class BackupDraft(
             val backup = group?.backup ?: return BackupDraft()
             return BackupDraft(
                 credentialId = backup.credentialId
-                    ?: credentials.firstOrNull { it.providerId == backup.providerId && it.authMethod == AuthMethod.API_KEY }?.id
+                    ?: credentials.firstOrNull { it.providerId == backup.providerId && !it.isRetired }?.id
                     ?: "",
                 model = backup.model.orEmpty(),
                 // Confirmed when it was saved, but only for a group that was local then.
@@ -64,15 +64,9 @@ data class BackupDraft(
          */
         fun choices(providerId: String, own: String?, credentials: List<Credential>, canRoute: Boolean = true): List<Credential> {
             val (same, others) = credentials
-                .filter { it.authMethod == AuthMethod.API_KEY && it.id != own }
+                .filter { !it.isRetired && it.id != own }
                 .partition { it.providerId == providerId }
             return if (canRoute) same + others else same
-        }
-
-        /** Whether the group's own key is a Claude setup token, which takes no backup. */
-        fun isOnSetupToken(providerId: String, own: String?, credentials: List<Credential>): Boolean {
-            val keys = credentials.filter { it.providerId == providerId }
-            return (keys.firstOrNull { it.id == own } ?: keys.firstOrNull())?.authMethod == AuthMethod.OAUTH
         }
 
         /** A group's backup in one line, also when its key is gone. */

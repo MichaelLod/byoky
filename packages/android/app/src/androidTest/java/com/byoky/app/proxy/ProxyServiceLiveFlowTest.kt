@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.byoky.app.BuildConfig
-import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.WalletStore
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -60,7 +59,7 @@ class ProxyServiceLiveFlowTest {
         val key = BuildConfig.TEST_ANTHROPIC_KEY
         assumeTrue("BYOKY_TEST_ANTHROPIC_KEY not set", key.isNotEmpty())
 
-        runBlocking { wallet.addCredential("anthropic", "e2e-anthropic", key, AuthMethod.API_KEY) }
+        runBlocking { wallet.addCredential("anthropic", "e2e-anthropic", key) }
 
         val body = """
             {"model":"claude-haiku-4-5-20251001","max_tokens":50,
@@ -90,7 +89,7 @@ class ProxyServiceLiveFlowTest {
         val key = BuildConfig.TEST_OPENAI_KEY
         assumeTrue("BYOKY_TEST_OPENAI_KEY not set", key.isNotEmpty())
 
-        runBlocking { wallet.addCredential("openai", "e2e-openai", key, AuthMethod.API_KEY) }
+        runBlocking { wallet.addCredential("openai", "e2e-openai", key) }
 
         // GPT-5 models take max_completion_tokens; max_tokens is a 400.
         val body = """
@@ -118,7 +117,7 @@ class ProxyServiceLiveFlowTest {
         val key = BuildConfig.TEST_GEMINI_KEY
         assumeTrue("BYOKY_TEST_GEMINI_KEY not set", key.isNotEmpty())
 
-        runBlocking { wallet.addCredential("gemini", "e2e-gemini", key, AuthMethod.API_KEY) }
+        runBlocking { wallet.addCredential("gemini", "e2e-gemini", key) }
 
         val body = """
             {"contents":[{"parts":[{"text":"Reply with the single word: pong"}]}],

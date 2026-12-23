@@ -2,7 +2,12 @@ package com.byoky.app.data
 
 import java.util.UUID
 
-enum class AuthMethod { API_KEY, OAUTH }
+enum class AuthMethod {
+    API_KEY,
+
+    /** A Claude setup token. No new ones since 1.3.0; what an earlier version stored is [Credential.isRetired]. */
+    OAUTH,
+}
 
 data class Credential(
     val id: String = UUID.randomUUID().toString(),
@@ -17,7 +22,17 @@ data class Credential(
      * whose upstream host is fixed globally.
      */
     val baseUrl: String? = null,
-)
+) {
+    /**
+     * What is left of a Claude setup token: the wallet deleted the token. It
+     * serves nothing, and keeps its apps from being served by another key
+     * until the user decides (see `RoutingResolver`). Core's `isRetired`.
+     */
+    val isRetired: Boolean get() = authMethod == AuthMethod.OAUTH
+}
+
+/** Without what is left of Claude setup tokens, which are no keys. */
+val List<Credential>.keys: List<Credential> get() = filter { !it.isRetired }
 
 /** Aggregated request stats for a credential (or provider) over a time window. */
 data class CredentialUsageStats(

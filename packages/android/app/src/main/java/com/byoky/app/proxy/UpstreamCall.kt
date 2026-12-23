@@ -20,8 +20,6 @@ internal class UpstreamCall(
     val model: String?,
     val request: Request,
     val url: String,
-    /** Tool names to give back in the reply ([ClaudeCodeShaping]). */
-    val toolNameMap: Map<String, String> = emptyMap(),
     /** Set when the reply has to be translated back. */
     val translation: Translation? = null,
     /** What the log says answered; null for the app's own provider and model. */

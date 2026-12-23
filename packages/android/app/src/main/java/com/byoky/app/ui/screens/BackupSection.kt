@@ -25,9 +25,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import com.byoky.app.data.BackupFile
 import com.byoky.app.data.PasswordStrength
+import com.byoky.app.data.SetupToken
 import com.byoky.app.data.UnlockResult
 import com.byoky.app.data.WalletBackup
 import com.byoky.app.data.WalletStore
+import com.byoky.app.data.keys
 import com.byoky.app.ui.components.DialogButton
 import com.byoky.app.ui.components.PasswordMeter
 import com.byoky.app.ui.components.RetroDialog
@@ -58,6 +60,7 @@ fun BackupSection(wallet: WalletStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentials by wallet.credentials.collectAsState()
+    val keys = credentials.keys
     val backup = remember(wallet) { WalletBackup(wallet) }
 
     // Progress is published from worker threads; a StateFlow keeps that safe.
@@ -93,7 +96,7 @@ fun BackupSection(wallet: WalletStore) {
             try {
                 val contents = backup.export(password) { progressFlow.value = it }
                 withContext(Dispatchers.IO) { writeDocument(context, uri, contents) }
-                val count = credentials.size
+                val count = keys.size
                 result = ResultMessage(
                     "Backup saved",
                     "Exported $count key${if (count == 1) "" else "s"}. Anyone with this file and its password can use your keys, so store both safely.",
@@ -137,8 +140,8 @@ fun BackupSection(wallet: WalletStore) {
         SettingsRow(
             icon = Icons.Default.Upload,
             title = "Export backup",
-            subtitle = if (credentials.isEmpty()) "Add keys before exporting" else null,
-            enabled = credentials.isNotEmpty() && progress == null,
+            subtitle = if (keys.isEmpty()) "Add keys before exporting" else null,
+            enabled = keys.isNotEmpty() && progress == null,
             onClick = { showExportPassword = true },
         )
         SettingsRow(
@@ -208,7 +211,7 @@ fun BackupSection(wallet: WalletStore) {
     }
 }
 
-private fun importSummaryText(summary: WalletBackup.ImportSummary): String {
+internal fun importSummaryText(summary: WalletBackup.ImportSummary): String {
     if (summary.imported == 0 && summary.skipped == 0) return "The backup contains no keys."
     val lines = mutableListOf("Imported ${summary.imported}, skipped ${summary.skipped}.")
     if (summary.duplicates > 0) {
@@ -220,6 +223,7 @@ private fun importSummaryText(summary: WalletBackup.ImportSummary): String {
     if (summary.invalidKeys > 0) {
         lines += "${summary.invalidKeys} with a character API keys never have, often an invisible one picked up while copying. Add ${if (summary.invalidKeys == 1) "it" else "them"} again by hand."
     }
+    SetupToken.leftOut(summary.setupTokens)?.let { lines += it }
     return lines.joinToString("\n")
 }
 

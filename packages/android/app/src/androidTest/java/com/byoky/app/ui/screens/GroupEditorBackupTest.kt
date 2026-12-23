@@ -19,13 +19,13 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.Group
 import com.byoky.app.data.GroupBackup
 import com.byoky.app.data.WalletStore
 import com.byoky.app.proxy.KeyModels
 import com.byoky.app.proxy.TranslationEngine
 import com.byoky.app.testing.clearWalletState
+import com.byoky.app.testing.openWithSetupToken
 import com.byoky.app.ui.theme.ByokyTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -53,11 +53,10 @@ class GroupEditorBackupTest {
         wallet = WalletStore(context)
         assumeTrue("no JavaScript sandbox on this device", TranslationEngine.get(context).isSupported)
         runBlocking {
-            wallet.createPassword("GroupEditorBackup!long")
+            wallet.createPassword(PASSWORD)
             wallet.addCredential("ollama", "Mac", "", baseUrl = "http://127.0.0.1:9")
             wallet.addCredential("anthropic", "Work", "sk-ant-api03-work")
             wallet.addCredential("deepseek", "DS", "sk-ds")
-            wallet.addCredential("anthropic", "Plan", "sk-ant-oat01-plan", AuthMethod.OAUTH)
         }
     }
 
@@ -142,11 +141,31 @@ class GroupEditorBackupTest {
         compose.waitUntilAtLeastOneExists(hasText("Leave empty for claude-opus-4-1.", substring = true), 10_000)
     }
 
+    /** The group that was on a Claude setup token stays on what is left of it until the user picks something else. */
     @Test
-    fun aSetupTokensGroupIsToldWhyItHasNone() {
-        edit(wallet.createGroup("Plan", "anthropic", credentialId = key("Plan")))
-        compose.onNode(hasText("A group on a Claude setup token can’t have a backup. Backups work between API keys.")).performScrollTo()
-        compose.onNode(hasContentDescription("Backup key (optional)", substring = true)).assertDoesNotExist()
+    fun aGroupThatWasOnASetupTokenShowsItAndKeepsIt() {
+        runBlocking { wallet.addCredential("anthropic", "Plan", "stands in for the token") }
+        val group = wallet.createGroup("Plan", "anthropic", credentialId = key("Plan"))
+        openWithSetupToken(context, wallet, "Plan", PASSWORD)
+        edit(wallet.groups.value.first { it.id == group.id })
+        compose.waitUntilAtLeastOneExists(hasContentDescription("Plan · No longer supported", substring = true), 10_000)
+        press(save)
+        assertEquals(key("Plan"), wallet.groups.value.first { it.id == group.id }.credentialId)
+    }
+
+    @Test
+    fun noOtherGroupIsOfferedWhatIsLeftOfASetupToken() {
+        runBlocking { wallet.addCredential("anthropic", "Plan", "stands in for the token") }
+        openWithSetupToken(context, wallet, "Plan", PASSWORD)
+        edit(wallet.createGroup("Claude", "anthropic", credentialId = key("Work")))
+        val plan = hasText("Plan", substring = true) and hasClickAction()
+        press(hasContentDescription("Credential, ", substring = true) and hasClickAction())
+        compose.waitUntilAtLeastOneExists(hasText("Any Anthropic credential") and hasClickAction(), 10_000)
+        compose.onNode(plan).assertDoesNotExist()
+        press(hasText("Any Anthropic credential") and hasClickAction())
+        press(hasContentDescription("Backup key (optional)", substring = true) and hasClickAction())
+        compose.waitUntilAtLeastOneExists(hasText("DS · DeepSeek") and hasClickAction(), 10_000)
+        compose.onNode(plan).assertDoesNotExist()
     }
 
     @Test
@@ -162,5 +181,9 @@ class GroupEditorBackupTest {
         pick("No backup")
         press(save)
         assertEquals(null, saved(group))
+    }
+
+    private companion object {
+        const val PASSWORD = "GroupEditorBackup!long"
     }
 }

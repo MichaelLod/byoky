@@ -25,25 +25,27 @@ class WalletBackup(private val wallet: WalletStore) {
         val unsupported: Int,
         /** Keys with a character no API key has (see [ApiKeyFormat]), not imported. */
         val invalidKeys: Int = 0,
+        /** Claude setup tokens, not imported. */
+        val setupTokens: Int = 0,
     ) {
-        val skipped: Int get() = duplicates + unsupported + invalidKeys
+        val skipped: Int get() = duplicates + unsupported + invalidKeys + setupTokens
     }
 
-    /** Contents of a `.byoky` file holding every credential in the wallet. */
+    /** Contents of a `.byoky` file holding every key in the wallet. */
     suspend fun export(password: String, onProgress: (Progress) -> Unit = {}): String {
-        val credentials = wallet.credentials.value
+        val credentials = wallet.credentials.value.keys
         if (credentials.isEmpty()) throw BackupFile.BackupException("There are no keys to export")
         val read = AtomicInteger(0)
         onProgress(Progress("Reading keys…", 0, credentials.size))
         val secrets = wallet.decryptSecrets(credentials) {
             onProgress(Progress("Reading keys…", read.incrementAndGet(), credentials.size))
         }
-        val plain = credentials.mapIndexed { i, cred ->
+        val plain = credentials.mapIndexedNotNull { i, cred ->
             val secret = secrets[i] ?: throw BackupFile.BackupException("Could not read the key \"${cred.label}\"")
+            if (SetupToken.matches(secret)) return@mapIndexedNotNull null
             BackupFile.PlainCredential(
                 providerId = cred.providerId,
                 label = cred.label,
-                authMethod = cred.authMethod,
                 createdAt = cred.createdAt,
                 baseUrl = cred.baseUrl,
                 secret = secret,
@@ -61,9 +63,11 @@ class WalletBackup(private val wallet: WalletStore) {
 
     /**
      * Merge the credentials in a backup file into the wallet. Never deletes
-     * or replaces existing keys; exact duplicates, credentials Android can't
-     * use and keys that aren't printable ASCII are skipped and counted. Throws [BackupFile.BackupException]
-     * (for example [BackupFile.WRONG_PASSWORD]) without changing anything.
+     * or replaces anything (an Anthropic key from a file doesn't take the
+     * place of a Claude setup token's entry); exact duplicates, credentials
+     * Android can't use, keys that aren't printable ASCII and setup tokens are
+     * skipped and counted. Throws [BackupFile.BackupException] (for example
+     * [BackupFile.WRONG_PASSWORD]) without changing anything.
      */
     suspend fun import(contents: String, password: String, onProgress: (Progress) -> Unit = {}): ImportSummary {
         onProgress(Progress("Unlocking backup…", 0, 0))
@@ -71,8 +75,9 @@ class WalletBackup(private val wallet: WalletStore) {
 
         val now = System.currentTimeMillis()
         val usable = entries.mapNotNull { entry -> BackupFile.sanitize(entry, now)?.let { entry to it } }
-        val unsupported = entries.size - usable.size
-        if (usable.isEmpty()) return ImportSummary(0, 0, unsupported)
+        val markedTokens = entries.count { it.isSetupToken }
+        val unsupported = entries.size - usable.size - markedTokens
+        if (usable.isEmpty()) return ImportSummary(0, 0, unsupported, setupTokens = markedTokens)
 
         val fileSecretCount = usable.count { !it.first.encryptedSecret.isNullOrEmpty() }
         val decrypted = AtomicInteger(0)
@@ -80,21 +85,23 @@ class WalletBackup(private val wallet: WalletStore) {
         val secrets = BackupFile.decryptSecrets(usable.map { it.first }, password) {
             onProgress(Progress("Decrypting keys…", decrypted.incrementAndGet(), fileSecretCount))
         }
+        // Also a setup token that was saved as an API key.
+        val setupTokens = markedTokens + secrets.count(SetupToken::matches)
         // Keys are trimmed; one with a control or non-ASCII character can't
         // go in an HTTP header, so it is skipped and reported instead.
         val candidates = usable.mapIndexedNotNull { i, (entry, safe) ->
+            if (SetupToken.matches(secrets[i])) return@mapIndexedNotNull null
             val secret = ApiKeyFormat.normalize(secrets[i]) ?: return@mapIndexedNotNull null
             BackupFile.PlainCredential(
                 providerId = entry.providerId,
                 label = entry.label,
-                authMethod = safe.authMethod,
                 createdAt = safe.createdAt,
                 baseUrl = safe.baseUrl,
                 secret = secret,
             )
         }
-        val invalidKeys = usable.size - candidates.size
-        if (candidates.isEmpty()) return ImportSummary(0, 0, unsupported, invalidKeys)
+        val invalidKeys = usable.size - candidates.size - (setupTokens - markedTokens)
+        if (candidates.isEmpty()) return ImportSummary(0, 0, unsupported, invalidKeys, setupTokens)
 
         // Only stored keys of the same providers can be duplicates.
         val providers = candidates.mapTo(HashSet()) { it.providerId }
@@ -106,7 +113,7 @@ class WalletBackup(private val wallet: WalletStore) {
         }
         val existing = comparable.mapIndexedNotNull { i, cred ->
             val secret = existingSecrets[i] ?: return@mapIndexedNotNull null
-            BackupFile.PlainCredential(cred.providerId, cred.label, cred.authMethod, cred.createdAt, cred.baseUrl, secret, cred.id)
+            BackupFile.PlainCredential(cred.providerId, cred.label, cred.createdAt, cred.baseUrl, secret, cred.id)
         }
 
         val plan = BackupFile.merge(candidates, existing)
@@ -116,6 +123,6 @@ class WalletBackup(private val wallet: WalletStore) {
         wallet.addImportedCredentials(plan.toAdd) {
             onProgress(Progress("Saving keys…", saved.incrementAndGet(), toEncrypt, cancellable = false))
         }
-        return ImportSummary(plan.toAdd.size, plan.duplicates, unsupported, invalidKeys)
+        return ImportSummary(plan.toAdd.size, plan.duplicates, unsupported, invalidKeys, setupTokens)
     }
 }

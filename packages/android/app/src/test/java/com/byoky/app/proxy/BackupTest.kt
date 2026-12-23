@@ -15,7 +15,6 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -63,7 +62,12 @@ class BackupTest {
             )
             val keys = c.getJSONArray("credentials").let { a ->
                 (0 until a.length()).map { a.getJSONObject(it) }
-                    .map { Credential(id = it.getString("id"), providerId = it.getString("providerId"), label = "key", createdAt = it.getLong("createdAt")) }
+                    .map {
+                        Credential(
+                            id = it.getString("id"), providerId = it.getString("providerId"), label = "key",
+                            authMethod = SharedVectors.authMethod(it), createdAt = it.getLong("createdAt"),
+                        )
+                    }
             }
             val decision = RoutingResolver.resolveBackup(c.getString("requested"), "m", group, keys, families)
             val expect = c.optJSONObject("expect")
@@ -149,14 +153,6 @@ class BackupTest {
     fun choicesAreApiKeysWithTheGroupsProviderFirst() {
         assertEquals(listOf("a2", "o1", "d1", "l1"), BackupDraft.choices("anthropic", "a1", all).map { it.id })
         assertEquals(listOf("a2"), BackupDraft.choices("anthropic", "a1", all, canRoute = false).map { it.id })
-    }
-
-    @Test
-    fun aSetupTokenTakesNoBackup() {
-        assertTrue(BackupDraft.isOnSetupToken("anthropic", "oat", all))
-        assertFalse(BackupDraft.isOnSetupToken("anthropic", null, all))
-        assertTrue(BackupDraft.isOnSetupToken("anthropic", null, listOf(token, claude)))
-        assertFalse(BackupDraft.isOnSetupToken("openai", null, all))
     }
 
     @Test

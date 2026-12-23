@@ -9,7 +9,8 @@ import org.junit.Test
 class ConnectProvidersTest {
 
     private val openai = Credential(id = "o1", providerId = "openai", label = "openai", createdAt = 1)
-    private val claude = Credential(id = "a1", providerId = "anthropic", label = "claude", authMethod = AuthMethod.OAUTH, createdAt = 1)
+    private val claude = Credential(id = "a1", providerId = "anthropic", label = "claude", createdAt = 1)
+    private val retired = Credential(id = "t1", providerId = "anthropic", label = "plan", authMethod = AuthMethod.OAUTH, createdAt = 1)
 
     @Test
     fun everyRequestedProviderGetsAnEntry() {
@@ -19,18 +20,21 @@ class ConnectProvidersTest {
         }
         assertEquals(
             listOf(
-                ConnectProviders.Entry("anthropic", true, "api_key"),
-                ConnectProviders.Entry("cohere", false, "api_key"),
+                ConnectProviders.Entry("anthropic", true),
+                ConnectProviders.Entry("cohere", false),
             ),
             result.entries,
         )
         assertEquals(listOf("anthropic"), result.sessionProviders)
     }
 
+    /** What is left of a setup token is no key: its provider is listed for an app that another key of it serves. */
     @Test
-    fun theAuthMethodIsTheServingKeys() {
-        val result = ConnectProviders.build(listOf("anthropic"), listOf(claude)) { claude }
-        assertEquals(ConnectProviders.Entry("anthropic", true, "oauth"), result.entries.single())
+    fun aSetupTokensProviderIsListedOnlyWhenAnotherKeyServesIt() {
+        fun listed(serves: Credential?, vararg keys: Credential) = ConnectProviders.build(emptyList(), keys.toList()) { serves }.sessionProviders
+        assertEquals(listOf("openai"), listed(null, retired, openai))
+        assertEquals(listOf("openai"), listed(null, retired, claude, openai))
+        assertEquals(listOf("anthropic", "openai"), listed(claude, retired, claude, openai))
     }
 
     @Test
@@ -38,7 +42,7 @@ class ConnectProvidersTest {
         val second = openai.copy(id = "o2")
         val result = ConnectProviders.build(emptyList(), listOf(openai, second, claude)) { error("not asked") }
         assertEquals(
-            listOf(ConnectProviders.Entry("openai", true, "api_key"), ConnectProviders.Entry("anthropic", true, "oauth")),
+            listOf(ConnectProviders.Entry("openai", true), ConnectProviders.Entry("anthropic", true)),
             result.entries,
         )
         assertEquals(listOf("openai", "anthropic"), result.sessionProviders)
