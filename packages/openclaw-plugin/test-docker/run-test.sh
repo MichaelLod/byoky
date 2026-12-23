@@ -78,15 +78,6 @@ echo
 grep -q '"provider":"anthropic"' /tmp/byoky-req.out \
   || fail "bridge recorded no anthropic requests"
 grep -q '"upstreamStatus":200' /tmp/byoky-req.out \
-  || fail "upstream api.anthropic.com did not return 200 — check ANTHROPIC_API_KEY / model / rewrite"
-
-step "Bridge applied the Claude-Code first-party rewrite (tools + system)"
-grep -q '"authMethod":"oauth"' /tmp/byoky-req.out \
-  || fail "bridge did not detect oauth — check ANTHROPIC_API_KEY prefix (should be sk-ant-oat...)"
-grep -q '"isThirdParty":true' /tmp/byoky-req.out \
-  || fail "bridge did not apply third-party rewrite — OpenClaw request may have had no tools"
-grep -qE '"toolsRewritten":[1-9][0-9]*' /tmp/byoky-req.out \
-  || fail "bridge did not rewrite any tool names"
+  || fail "upstream api.anthropic.com did not return 200 — check ANTHROPIC_API_KEY / model"
 
 printf '\nOK — byoky openclaw plugin end-to-end test passed\n'
-printf '     (real OAuth setup token -> bridge rewrite -> 200 from api.anthropic.com)\n'

@@ -1,17 +1,10 @@
 import { createServer } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import {
-  buildHeaders,
-  injectClaudeCodeSystemPrompt,
-  rewriteToolNamesForClaudeCode,
-  rewriteToolNamesInJSONBody,
-  createToolNameSSERewriter,
-} from '@byoky/core';
+import { buildHeaders } from '@byoky/core';
 
-// Stand-in for the byoky extension's bridge. Accepts requests on /<provider>/...
-// just like the real bridge, applies the same Claude-Code-first-party rewrite
-// the extension applies in production (imported from @byoky/core — no reimpl),
-// injects the real credential from the environment, and forwards upstream.
+// Stand-in for the byoky extension and its bridge. Accepts requests on
+// /<provider>/... like the real bridge, puts the API key from the environment
+// in as the extension does, and forwards upstream.
 
 const PORT = Number(process.env.BRIDGE_PORT ?? 19283);
 
@@ -32,11 +25,6 @@ function flattenHeaders(h) {
     out[k] = Array.isArray(v) ? v.join(', ') : String(v);
   }
   return out;
-}
-
-function detectAuthMethod(provider, apiKey) {
-  if (provider === 'anthropic' && apiKey.startsWith('sk-ant-oat')) return 'oauth';
-  return 'api_key';
 }
 
 const server = createServer((req, res) => {
@@ -74,45 +62,18 @@ const server = createServer((req, res) => {
   }
 
   const upstreamPath = '/' + segments.slice(1).join('/') + (url.search || '');
-  const authMethod = detectAuthMethod(provider, apiKey);
 
   const chunks = [];
   req.on('data', (chunk) => chunks.push(chunk));
   req.on('end', () => {
-    let body = Buffer.concat(chunks).toString('utf-8');
-
-    // Apply byoky's request-side transforms for anthropic/oauth (the exact
-    // thing the extension does in production — this is why we import from
-    // @byoky/core instead of reimplementing).
-    let toolNameMap = {};
-    let isThirdParty = false;
-    if (
-      provider === 'anthropic' &&
-      authMethod === 'oauth' &&
-      upstreamPath.startsWith('/v1/messages')
-    ) {
-      const rewritten = rewriteToolNamesForClaudeCode(body);
-      body = rewritten.body ?? body;
-      toolNameMap = rewritten.toolNameMap;
-      isThirdParty = Object.keys(toolNameMap).length > 0;
-      const relocated = injectClaudeCodeSystemPrompt(body, {
-        relocateExisting: isThirdParty,
-      });
-      if (relocated) body = relocated;
-    }
-
-    const headers = buildHeaders(
-      provider,
-      flattenHeaders(req.headers),
-      apiKey,
-      authMethod,
-    );
+    const body = Buffer.concat(chunks);
+    const headers = buildHeaders(provider, flattenHeaders(req.headers), apiKey);
     // Strip forwarded Host (it still points at 127.0.0.1:19283) — https.request
     // will set the correct one from the hostname option.
     delete headers['host'];
     delete headers['connection'];
     headers['accept-encoding'] = 'identity';
-    headers['content-length'] = String(Buffer.byteLength(body, 'utf-8'));
+    headers['content-length'] = String(body.length);
 
     const upstreamReq = httpsRequest(
       {
@@ -125,60 +86,16 @@ const server = createServer((req, res) => {
       },
       (upstreamRes) => {
         const status = upstreamRes.statusCode ?? 502;
-        const rewrittenTools = Object.keys(toolNameMap).length;
         requests.push({
           provider,
           path: url.pathname,
           method: req.method,
           upstreamStatus: status,
-          authMethod,
-          isThirdParty,
-          toolsRewritten: rewrittenTools,
         });
-        console.log(
-          `[bridge] ${provider}(${authMethod}) ${req.method} ${upstreamPath} -> ${status}` +
-            (isThirdParty
-              ? ` [rewrote ${rewrittenTools} tools + relocated system]`
-              : ''),
-        );
+        console.log(`[bridge] ${provider} ${req.method} ${upstreamPath} -> ${status}`);
 
         const upstreamHeaders = { ...upstreamRes.headers };
         delete upstreamHeaders['content-encoding'];
-        const contentType = String(upstreamRes.headers['content-type'] ?? '');
-
-        if (rewrittenTools === 0) {
-          res.writeHead(status, upstreamHeaders);
-          upstreamRes.pipe(res);
-          return;
-        }
-
-        if (contentType.includes('text/event-stream')) {
-          delete upstreamHeaders['content-length'];
-          res.writeHead(status, upstreamHeaders);
-          const rewriter = createToolNameSSERewriter(toolNameMap);
-          upstreamRes.setEncoding('utf-8');
-          upstreamRes.on('data', (chunk) => res.write(rewriter.process(chunk)));
-          upstreamRes.on('end', () => res.end(rewriter.flush()));
-          upstreamRes.on('error', () => res.end());
-          return;
-        }
-
-        if (contentType.includes('application/json')) {
-          const respChunks = [];
-          upstreamRes.on('data', (chunk) => respChunks.push(chunk));
-          upstreamRes.on('end', () => {
-            const raw = Buffer.concat(respChunks).toString('utf-8');
-            const rewritten = rewriteToolNamesInJSONBody(raw, toolNameMap);
-            delete upstreamHeaders['content-length'];
-            upstreamHeaders['content-length'] = String(
-              Buffer.byteLength(rewritten, 'utf-8'),
-            );
-            res.writeHead(status, upstreamHeaders);
-            res.end(rewritten);
-          });
-          return;
-        }
-
         res.writeHead(status, upstreamHeaders);
         upstreamRes.pipe(res);
       },
