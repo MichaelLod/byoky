@@ -56,7 +56,7 @@ export function backupNote(draft: AnswerDraft, own: Group | undefined, groups: G
   const group = answerGroup(draft, own, groups, credentials);
   if (group?.backup) return backupLine(group.backup, credentials);
   if (draft.groupId || !group || !own?.backup || !backupLeavesDevice(own, group)) return null;
-  return `The backup is removed (${backupLine(own.backup, credentials).replace(/^Backup: /, '')}), so that prompts stay on this device.`;
+  return `Its backup, ${backupLine(own.backup, credentials).replace(/^Backup: /, '')}, is removed, so that prompts stay on this device.`;
 }
 
 /** What to send the background, or what is still missing. null: as it is now. */

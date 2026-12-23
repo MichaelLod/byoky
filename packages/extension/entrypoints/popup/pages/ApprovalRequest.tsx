@@ -78,8 +78,8 @@ function proposalNote(suggested: string, credentials: CredentialMeta[]): string 
   if (!wanted) return `It asks to be answered by "${suggested}", a model Byoky doesn't know. If you want that, choose a key for it here.`;
   const provider = providerName(wanted.providerId);
   return credentials.some((c) => c.providerId === wanted.providerId && !isRetired(c))
-    ? `It asks to be answered by ${wanted.model} (${provider}). That is up to you.`
-    : `It asks to be answered by ${wanted.model} (${provider}), and you have no key for ${provider}.`;
+    ? `It asks to be answered by ${wanted.model} from ${provider}. That is up to you.`
+    : `It asks to be answered by ${wanted.model} from ${provider}, and you have no key for ${provider}.`;
 }
 
 export function ApprovalRequest() {

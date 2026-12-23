@@ -377,7 +377,7 @@ describe('choosing what answers the app', () => {
 
   it('has the model an app proposes chosen, with its key', async () => {
     const c = await open({ suggestedModel: 'openai/gpt-5.5' });
-    expect(c.textContent).toContain('It asks to be answered by gpt-5.5 (OpenAI). That is up to you.');
+    expect(c.textContent).toContain('It asks to be answered by gpt-5.5 from OpenAI. That is up to you.');
     expect([field(c, 'Answered by')!.value, field(c, 'Key')!.value, field(c, 'Model')!.value]).toEqual(['', 'o1', 'gpt-5.5']);
     expect(routes(c)).toEqual(['AnthropicUses your OpenAI key (translated)']);
     await set(c, 'Answered by', 'default');
@@ -419,7 +419,7 @@ describe('choosing what answers the app', () => {
     it('and that a cloud backup goes with a model on the computer', async () => {
       const c = await openOwn({ suggestedModel: 'ollama/qwen3:8b' });
       expect(field(c, 'Key')!.value).toBe('l1');
-      expect(c.textContent).toContain('The backup is removed (Personal (claude-opus-5-5)), so that prompts stay on this device.');
+      expect(c.textContent).toContain('Its backup, Personal (claude-opus-5-5), is removed, so that prompts stay on this device.');
     });
   });
 
