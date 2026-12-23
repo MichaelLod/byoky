@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { LIVE, bridgeBin, cleanupWallet, launchWallet, loadApiKeys, startServer, type Wallet } from '../fixtures';
+import { LIVE, WINDOWS, bridgeBin, cleanupWallet, launchWallet, loadApiKeys, startServer, type Wallet } from '../fixtures';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +12,8 @@ import path from 'node:path';
 // The command and the bridge host share a HOME of their own. `codex` is a
 // stand-in that takes its settings from the same flags, and `open` one that
 // notes the page's address for this spec to open in the wallet's browser.
+// (On Windows the command opens the page in the system's browser too, which
+// doesn't have the wallet; and it registers the bridge the browser uses.)
 
 declare const chrome: {
   runtime: { sendMessage: (message: unknown) => Promise<unknown> };
@@ -65,14 +67,32 @@ test.describe('byoky-bridge run', () => {
   let said = '';
 
   const answer = (n: number) => path.join(dir, `answer-${n}`);
+  const run = ['run', ...(WINDOWS ? ['--dev'] : [])];
+  const toolEnv = () => ({
+    HOME: dir,
+    BYOKY_E2E_DIR: dir,
+    ...(WINDOWS
+      ? {
+        USERPROFILE: dir, SystemRoot: process.env.SystemRoot!, TEMP: process.env.TEMP!,
+        PATH: [path.join(dir, 'bin'), path.dirname(process.execPath), path.join(process.env.SystemRoot!, 'System32')].join(';'),
+      }
+      : { PATH: `${dir}/bin:${path.dirname(process.execPath)}:/usr/bin:/bin` }),
+  });
   const opened = () => (fs.existsSync(path.join(dir, 'opened')) ? fs.readFileSync(path.join(dir, 'opened'), 'utf8').trim().split('\n') : []);
 
   test.beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'byoky-e2e-run-'));
     // A browser to register the bridge with, by its folder.
-    fs.mkdirSync(path.join(dir, process.platform === 'darwin' ? 'Library/Application Support/Google/Chrome' : '.config/google-chrome'), { recursive: true });
+    fs.mkdirSync(path.join(dir, { darwin: 'Library/Application Support/Google/Chrome', win32: 'AppData/Local/Chromium/User Data' }[process.platform as string] ?? '.config/google-chrome'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'bin'));
-    const program = (name: string, text: string) => fs.writeFileSync(path.join(dir, 'bin', name), text, { mode: 0o755 });
+    const program = (name: string, text: string) => {
+      fs.writeFileSync(path.join(dir, 'bin', name), text, { mode: 0o755 });
+      // As npm puts it there.
+      if (WINDOWS) {
+        fs.writeFileSync(path.join(dir, 'bin', `${name}.js`), text);
+        fs.writeFileSync(path.join(dir, 'bin', `${name}.cmd`), `@ECHO off\r\nSET dp0=%~dp0\r\n"node"  "%dp0%\\${name}.js" %*\r\n`);
+      }
+    };
     program('codex', CODEX);
     program('claude', CLAUDE);
     for (const name of ['open', 'xdg-open']) program(name, `#!/bin/sh\necho "$1" >> '${dir}/opened'\n`);
@@ -91,8 +111,8 @@ test.describe('byoky-bridge run', () => {
     });
     expect(added.error ?? null).toBeNull();
 
-    command = spawn(process.execPath, [bridgeBin(), 'run', 'codex', 'exec', 'hello'], {
-      env: { HOME: dir, BYOKY_E2E_DIR: dir, PATH: `${dir}/bin:${path.dirname(process.execPath)}:/usr/bin:/bin` },
+    command = spawn(process.execPath, [bridgeBin(), ...run, 'codex', 'exec', 'hello'], {
+      env: toolEnv(),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     for (const stream of [command.stdout!, command.stderr!]) stream.on('data', (c: Buffer) => { said += c.toString(); });
@@ -102,16 +122,18 @@ test.describe('byoky-bridge run', () => {
   test.afterAll(async () => {
     command?.kill('SIGKILL');
     if (wallet) await cleanupWallet(wallet);
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
   /** Opens the page the command asked for, and presses its button. */
-  async function openPage(n: number): Promise<{ page: Page; hosts: Set<string> }> {
-    await expect.poll(() => opened().length, { timeout: 15_000, message: said }).toBe(n);
+  async function openPage(n: number, port = 19285): Promise<{ page: Page; hosts: Set<string> }> {
+    const address = `http://127.0.0.1:${port}`;
+    if (WINDOWS) await expect.poll(() => fetch(address).then((r) => r.ok, () => false), { timeout: 30_000, message: said }).toBe(true);
+    else await expect.poll(() => opened().length, { timeout: 15_000, message: said }).toBe(n);
     const page = await wallet.ctx.newPage();
     const hosts = new Set<string>();
     page.on('request', (r) => hosts.add(new URL(r.url()).host));
-    await page.goto(opened()[n - 1]);
+    await page.goto(WINDOWS ? address : opened()[n - 1]);
     await page.click('#connect-btn');
     return { page, hosts };
   }
@@ -129,7 +151,7 @@ test.describe('byoky-bridge run', () => {
     expect(JSON.stringify(body)).toContain('OK');
     expect(key).not.toBe(fs.readFileSync(path.join(dir, '.byoky-bridge', 'token'), 'utf8').trim());
     expect([...hosts]).toEqual(['127.0.0.1:19285']);
-    expect(said).toContain("Registered Byoky's bridge with Chrome");
+    expect(said).toContain(`Registered Byoky's bridge with ${WINDOWS ? 'Chromium' : 'Chrome'}`);
     await page.close();
   });
 
@@ -164,8 +186,8 @@ test.describe('byoky-bridge run', () => {
   test('run --use has another provider\'s model answer Claude Code, chosen in the wallet', async () => {
     const { popup, fakes } = wallet;
     const runClaude = (...args: string[]) => {
-      const child = spawn(process.execPath, [bridgeBin(), 'run', ...args], {
-        env: { HOME: dir, BYOKY_E2E_DIR: dir, PATH: `${dir}/bin:${path.dirname(process.execPath)}:/usr/bin:/bin` },
+      const child = spawn(process.execPath, [bridgeBin(), ...run, ...args], {
+        env: toolEnv(),
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let output = '';
@@ -173,7 +195,7 @@ test.describe('byoky-bridge run', () => {
       return new Promise<string>((resolve) => child.once('exit', (code) => resolve(`${output}exit ${code}`)));
     };
     const first = runClaude('--use', 'openai/gpt-5.4-mini', 'claude');
-    const { page } = await openPage(3);
+    const { page } = await openPage(3, 19281);
     await popup.bringToFront();
     await expect(popup.locator('text=It asks to be answered by gpt-5.4-mini (OpenAI)')).toBeVisible({ timeout: 15_000 });
     await expect(popup.locator('.approval-provider-row')).toContainText('Uses your OpenAI key (translated)');
@@ -189,7 +211,9 @@ test.describe('byoky-bridge run', () => {
     expect(groups.map((g) => [g.name, g.model])).toContainEqual(['Claude Code', 'gpt-5.4-mini']);
 
     // The same again starts at once: no page, no question.
-    expect(await runClaude('--use', 'openai/gpt-5.4-mini', 'claude')).toBe('exit 0');
-    expect(opened()).toHaveLength(3);
+    const again = await runClaude('--use', 'openai/gpt-5.4-mini', 'claude');
+    expect(again).not.toContain('Approve');
+    expect(again).toContain('exit 0');
+    if (!WINDOWS) expect(opened()).toHaveLength(3);
   });
 });

@@ -45,8 +45,13 @@ describe('manifest locations', () => {
       .toBe(`${home}/Library/Application Support/Vivaldi/NativeMessagingHosts/com.byoky.bridge.json`);
   });
 
-  it('are empty on Windows', () => {
-    expect(getManifestLocations(home, 'win32')).toEqual([]);
+  it('are in the bridge\'s folder on Windows, with a registry key for each browser', () => {
+    expect(browserNames('win32')).toEqual(['Chrome', 'Chromium', 'Brave', 'Edge', 'Vivaldi', 'Firefox']);
+    expect(location('win32', 'Edge')).toMatchObject({
+      path: `${home}/.byoky-bridge/hosts/chrome/com.byoky.bridge.json`,
+      registryKeys: ['HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.byoky.bridge'],
+    });
+    expect(location('win32', 'Firefox').registryKeys).toEqual(['HKCU\\Software\\Mozilla\\NativeMessagingHosts\\com.byoky.bridge']);
   });
 });
 
@@ -56,8 +61,10 @@ describe('registerHostAt', () => {
     expect(existsSync(join(home, '.config'))).toBe(false);
   });
 
-  it('reports Windows as unsupported', () => {
+  it('can\'t register on Windows without its registry, as in the OpenClaw plugin', () => {
+    mkdirSync(join(home, 'AppData/Local/Google/Chrome/User Data'), { recursive: true });
     expect(registerHostAt(home, 'win32', '/opt/bridge.js')).toEqual({ browsers: [], unsupported: true });
+    expect(existsSync(join(home, '.byoky-bridge'))).toBe(false);
   });
 
   it('registers only the browser that is installed', () => {
@@ -192,5 +199,51 @@ describe.skipIf(platform() === 'win32')('ensureRegistered', () => {
     // The unpacked build's id is only allowed when asked for.
     expect(ensureRegistered({ dev: true })).toEqual(['Chrome']);
     expect(JSON.parse(readFileSync(chrome, 'utf8')).allowed_origins.length).toBeGreaterThan(JSON.parse(written).allowed_origins.length);
+  });
+});
+
+describe('on Windows', () => {
+  const CHROME = 'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.byoky.bridge';
+  const EDGE = 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.byoky.bridge';
+  const manifest = () => resolve(home, '.byoky-bridge/hosts/chrome/com.byoky.bridge.json');
+  const wrapper = () => resolve(home, '.byoky-bridge/hosts/chrome/byoky-bridge-host.bat');
+
+  function fakeRegistry() {
+    const keys = new Map<string, string>();
+    return { keys, set: (k: string, v: string) => { keys.set(k, v); }, has: (k: string) => keys.has(k), remove: (k: string) => { keys.delete(k); } };
+  }
+  const has = (...dirs: string[]) => { for (const d of dirs) mkdirSync(join(home, 'AppData', d), { recursive: true }); };
+
+  it('registers the installed browsers, each by its key, and removes them again', () => {
+    has('Local/Microsoft/Edge/User Data', 'Local/BraveSoftware/Brave-Browser/User Data', 'Roaming/Mozilla/Firefox');
+    const registry = fakeRegistry();
+    expect(registerHostAt(home, 'win32', BRIDGE_BIN, {}, registry)).toEqual({ browsers: ['Brave', 'Edge', 'Firefox'] });
+    expect(registry.keys.get(EDGE)).toBe(manifest());
+    // Brave documents no key of its own.
+    expect(registry.keys.get(CHROME)).toBe(manifest());
+    expect(registry.keys.size).toBe(4);
+    expect(JSON.parse(readFileSync(manifest(), 'utf8'))).toMatchObject({ path: wrapper(), allowed_origins: [`chrome-extension://${PUBLISHED_EXTENSION_ID}/`] });
+    expect(getRegistrationStatusAt(home, 'win32', registry)).toEqual({ registered: ['Brave', 'Edge', 'Firefox'], missing: [], broken: [] });
+
+    expect(unregisterHostAt(home, 'win32', registry)).toEqual(['Brave', 'Edge', 'Firefox']);
+    expect(registry.keys.size).toBe(0);
+    expect(existsSync(manifest()) || existsSync(wrapper())).toBe(false);
+    expect(getRegistrationStatusAt(home, 'win32', registry).missing).toEqual(['Brave', 'Edge', 'Firefox']);
+  });
+
+  it('starts node by its full path, in UTF-8, with percent signs as they are', () => {
+    has('Local/Google/Chrome/User Data');
+    registerHostAt(home, 'win32', '/users/Jürgen 100%/byoky-bridge.js', {}, fakeRegistry());
+    const lines = readFileSync(wrapper(), 'utf8').split('\r\n');
+    expect(lines).toEqual(['@echo off', 'chcp 65001 >nul <nul', `"${process.execPath}" "/users/Jürgen 100%%/byoky-bridge.js" host %*`, '']);
+    expect(wrapperTarget(lines.join('\r\n'))).toEqual({ node: process.execPath, host: '/users/Jürgen 100%/byoky-bridge.js' });
+  });
+
+  it('knows a browser that isn\'t registered from one whose host is gone', () => {
+    has('Local/Google/Chrome/User Data', 'Local/Microsoft/Edge/User Data');
+    const registry = fakeRegistry();
+    registerHostAt(home, 'win32', join(home, 'gone.js'), {}, registry);
+    registry.remove(EDGE);
+    expect(getRegistrationStatusAt(home, 'win32', registry)).toEqual({ registered: [], missing: ['Edge'], broken: ['Chrome'] });
   });
 });

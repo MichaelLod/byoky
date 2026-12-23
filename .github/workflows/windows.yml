@@ -1,0 +1,70 @@
+name: Windows
+
+# The bridge on Windows: its tests with the real registry, and `byoky-bridge
+# run` from the command to a (fake) provider in a real browser, which starts
+# the bridge from what the command registered.
+on:
+  push:
+    branches: [main, 'release/**', 'ci/**']
+    paths:
+      - 'packages/bridge/**'
+      - 'packages/core/**'
+      - 'packages/extension/entrypoints/background.ts'
+      - 'e2e/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/windows.yml'
+  pull_request:
+    branches: [main, 'release/**']
+    paths:
+      - 'packages/bridge/**'
+      - 'e2e/**'
+      - '.github/workflows/windows.yml'
+  schedule:
+    - cron: '13 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  bridge:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build
+        run: pnpm build:e2e
+      - name: Bridge tests
+        run: npx vitest run packages/bridge
+      - name: Install Chromium
+        run: pnpm exec playwright install chromium
+      - name: End to end
+        run: npx playwright test --config e2e/playwright.config.ts run-tool bridge-fake
+      # As a user does it: with the browsers this computer has.
+      - name: Install, check and remove it
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Google\Chrome\User Data" | Out-Null
+          node packages/bridge/bin/byoky-bridge.js install
+          node packages/bridge/bin/byoky-bridge.js status
+          $file = (Get-Item 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.byoky.bridge').GetValue('')
+          Get-Content $file; Get-Content (Get-Content $file | ConvertFrom-Json).path
+          node packages/bridge/bin/byoky-bridge.js uninstall
+          if (Test-Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.byoky.bridge') { throw 'still registered' }
+      - name: Upload traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test-results
+          path: test-results/
+          retention-days: 7
