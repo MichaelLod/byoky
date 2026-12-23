@@ -178,6 +178,8 @@ OpenClaw → HTTP → Bridge (localhost) → Native Messaging → Extension → 
 | **AES-256-GCM** | Keys encrypted with a PBKDF2-derived key (600K iterations) via the Web Crypto API (Keychain / Keystore-backed on mobile) |
 | **Zero exposure** | API keys never leave the wallet. Apps get per-session tokens |
 | **No servers** | No accounts, no cloud sync, no relay, no telemetry. Requests go straight from your wallet to the provider |
+| **Auto-lock** | The wallet locks after 5 minutes, 15 (20 in the extension), 1 hour or 4 hours without use, as you choose. A longer time takes the master password |
+| **Face ID and fingerprint** | Optional, on iPhone and Android. The phone's secure hardware releases the unlock secret, only to the faces and fingers set up when you turned it on. The master password is still required every 14 days, for exports and to change a key's address |
 | **Password strength** | 12-character minimum with a real-time strength meter (entropy, patterns, common passwords) |
 | **Encrypted backup** | Export/import `.byoky` files protected by a separate export password, in every wallet. This is how you move keys between devices; no cloud involved |
 | **Audit log** | Every request logged locally: app origin, provider, status, timestamp |

@@ -252,6 +252,26 @@ function Overview() {
         devices only when the user exports and imports a password-protected <code>.byoky</code>{' '}
         backup.
       </p>
+
+      <h3>Security</h3>
+      <ul>
+        <li>
+          Keys are encrypted with AES-256-GCM under a key derived from the user&apos;s master
+          password, which nobody can reset.
+        </li>
+        <li>
+          The wallet locks itself when it hasn&apos;t been used for a while: after 20 minutes in the
+          extension and 15 on the phones, unless the user chooses 5 minutes, 1 hour or 4 hours. A
+          longer time takes the master password. Requests your app makes to a locked wallet fail
+          until the user unlocks it.
+        </li>
+        <li>
+          On iPhone and Android the user can turn on unlocking with Face ID, Touch ID or a
+          fingerprint. The phone&apos;s secure hardware then holds the unlock secret and releases it
+          only to the faces and fingers set up at that time. The master password still works, and is
+          required at least every 14 days, to export keys and to change the address a key is sent to.
+        </li>
+      </ul>
     </Section>
   );
 }
