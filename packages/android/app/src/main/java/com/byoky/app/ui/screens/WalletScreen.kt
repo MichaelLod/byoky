@@ -36,16 +36,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.byoky.app.data.ApiKeyFormat
-import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.Credential
 import com.byoky.app.data.CredentialBaseUrl
 import com.byoky.app.data.CredentialUsageStats
 import com.byoky.app.data.Provider
 import com.byoky.app.data.UnlockResult
 import com.byoky.app.data.WalletStore
+import com.byoky.app.data.keys
 import com.byoky.app.ui.components.BrandMark
 import com.byoky.app.ui.components.CapsText
 import com.byoky.app.ui.components.DialogButton
+import com.byoky.app.ui.components.GhostButton
 import com.byoky.app.ui.components.Muninn
 import com.byoky.app.ui.components.PrimaryButton
 import com.byoky.app.ui.components.ProviderTile
@@ -82,7 +83,9 @@ fun WalletScreen(
     val requestLogs by wallet.requestLogs.collectAsState()
     val showRetiredNotice by wallet.retiredFeaturesNotice.collectAsState()
     val showUnreadableVaultNotice by wallet.unreadableVaultNotice.collectAsState()
+    val keys = credentials.keys
     var showAddSheet by remember { mutableStateOf(false) }
+    var showAddAnthropicKey by remember { mutableStateOf(false) }
     var statsCredentialId by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<Credential?>(null) }
     var endpointTarget by remember { mutableStateOf<Credential?>(null) }
@@ -120,7 +123,7 @@ fun WalletScreen(
             .watchedBy(gaze),
         topBar = {
             WalletHeader(
-                keyCount = credentials.size,
+                keyCount = keys.size,
                 gaze = gaze,
                 nodKey = nodKey,
                 compact = compact,
@@ -162,11 +165,19 @@ fun WalletScreen(
                 }
                 item {
                     SectionLabel(
-                        "${credentials.size} credential${if (credentials.size == 1) "" else "s"}",
+                        "${keys.size} credential${if (keys.size == 1) "" else "s"}",
                         modifier = Modifier.padding(bottom = 2.dp),
                     )
                 }
                 items(credentials, key = { it.id }) { credential ->
+                    if (credential.isRetired) {
+                        RetiredCredentialCard(
+                            credential,
+                            onAddKey = { showAddAnthropicKey = true },
+                            onDelete = { removeTarget = credential },
+                        )
+                        return@items
+                    }
                     // The key is stored before the credential is listed, and never replaced.
                     val hasKey = remember(credential.id) { wallet.hasSecret(credential.id) }
                     CredentialCard(
@@ -184,6 +195,9 @@ fun WalletScreen(
 
         if (showAddSheet) {
             AddCredentialSheet(wallet) { showAddSheet = false }
+        }
+        if (showAddAnthropicKey) {
+            AddCredentialSheet(wallet, Provider.find("anthropic")) { showAddAnthropicKey = false }
         }
 
         renameTarget?.let { target ->
@@ -208,6 +222,11 @@ fun WalletScreen(
         removeTarget?.let { target ->
             RemoveCredentialDialog(
                 label = target.label,
+                text = when {
+                    !target.isRetired -> "Apps using this key lose access to it. This can't be undone unless you have a backup that includes it."
+                    keys.isNotEmpty() -> "Apps that used it will use the other keys in this wallet, which may cost money."
+                    else -> null
+                },
                 onDismiss = { removeTarget = null },
                 onConfirm = {
                     wallet.removeCredential(target)
@@ -306,18 +325,14 @@ private fun WalletHeader(
 @Composable
 private fun RemoveCredentialDialog(
     label: String,
+    text: String?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     RetroDialog(
         onDismissRequest = onDismiss,
         title = "Remove $label?",
-        text = {
-            Text(
-                "Apps using this key lose access to it. This can't be undone unless you have a backup that includes it.",
-                fontSize = 13.sp,
-            )
-        },
+        text = text?.let { { Text(it, fontSize = 13.sp) } },
         confirmButton = {
             DialogButton("Remove", onClick = onConfirm, color = Alarm)
         },
@@ -515,14 +530,14 @@ private fun CredentialCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 val providerName = provider?.name ?: credential.providerId
-                val typeLabel = credentialTypeLabel(credential.providerId, credential.authMethod, hasKey)
+                val typeLabel = credentialTypeLabel(credential.providerId, hasKey)
                 // One text, so at large font sizes it wraps between words
                 // instead of cutting the provider name down to an ellipsis.
                 Text(
                     buildAnnotatedString {
                         append(providerName)
                         append(" · ")
-                        withStyle(SpanStyle(color = if (credential.authMethod == AuthMethod.API_KEY) Fog else Phosphor)) {
+                        withStyle(SpanStyle(color = Fog)) {
                             append(typeLabel.uppercase())
                         }
                     },
@@ -568,15 +583,55 @@ private fun CredentialCard(
 }
 
 /**
- * What a credential card calls its credential. OAuth on Android is always an
- * Anthropic setup token; say so, as the add sheet does. An Ollama or LM
- * Studio server added without a key (it has no auth) has no API key.
+ * What is left of a Claude setup token: why it no longer works, and what to
+ * do instead. There is nothing to open, rename or count.
  */
-internal fun credentialTypeLabel(providerId: String, authMethod: AuthMethod, hasKey: Boolean): String = when {
-    authMethod != AuthMethod.API_KEY -> "Setup Token"
-    !hasKey && (providerId == "ollama" || providerId == "lm_studio") -> "No auth"
-    else -> "API Key"
+@Composable
+private fun RetiredCredentialCard(credential: Credential, onAddKey: () -> Unit, onDelete: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .panel()
+            .padding(start = 16.dp, top = 14.dp, end = 6.dp, bottom = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ProviderTile(providerId = credential.providerId)
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    credential.label,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    color = Bone,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                CapsText("No longer supported", style = MonoStyle, color = Amber)
+            }
+            IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Delete, "Remove", tint = Dim, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Byoky no longer supports Claude subscriptions, because Anthropic's terms don't allow it. The token has been deleted here. Add an Anthropic API key to go on.",
+            color = Fog,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.padding(end = 10.dp),
+        )
+        Spacer(Modifier.height(12.dp))
+        GhostButton("Add API key", onClick = onAddKey)
+    }
 }
+
+/**
+ * What a credential card calls its credential. An Ollama or LM Studio server
+ * added without a key (it has no auth) has no API key.
+ */
+internal fun credentialTypeLabel(providerId: String, hasKey: Boolean): String =
+    if (!hasKey && Provider.isLocal(providerId)) "No auth" else "API Key"
 
 /**
  * Where a key of Azure OpenAI, Ollama or LM Studio is sent, tap to change it;
@@ -644,19 +699,17 @@ internal fun autoFilledLabel(currentLabel: String, labelIsAuto: Boolean, provide
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AddCredentialSheet(wallet: WalletStore, onDismiss: () -> Unit) {
-    var selectedProvider by remember { mutableStateOf<Provider?>(null) }
-    var label by remember { mutableStateOf("") }
+internal fun AddCredentialSheet(wallet: WalletStore, provider: Provider? = null, onDismiss: () -> Unit) {
+    var selectedProvider by remember { mutableStateOf(provider) }
+    var label by remember { mutableStateOf(provider?.name.orEmpty()) }
     // True while the label is the provider name filled in for the user.
     var labelIsAuto by remember { mutableStateOf(true) }
     var apiKey by remember { mutableStateOf("") }
     var baseUrl by remember { mutableStateOf("") }
-    var authMethod by remember { mutableStateOf(AuthMethod.API_KEY) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    val supportsSetupToken = selectedProvider?.id == "anthropic"
     val isLocalProvider = selectedProvider?.id == "ollama" || selectedProvider?.id == "lm_studio"
     // Azure OpenAI and local servers have no fixed host: the key may only
     // ever be sent to the URL stored with it, so one is required.
@@ -713,7 +766,6 @@ internal fun AddCredentialSheet(wallet: WalletStore, onDismiss: () -> Unit) {
                                 label = it
                                 labelIsAuto = true
                             }
-                            if (provider.id != "anthropic") authMethod = AuthMethod.API_KEY
                             // A server URL belongs to one provider; never carry it over.
                             baseUrl = when (provider.id) {
                                 "ollama" -> "http://localhost:11434"
@@ -743,29 +795,6 @@ internal fun AddCredentialSheet(wallet: WalletStore, onDismiss: () -> Unit) {
             }
 
             if (selectedProvider != null) {
-                if (supportsSetupToken) {
-                    Spacer(Modifier.height(16.dp))
-                    SectionLabel("Credential Type", color = Fog)
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CredentialTypeOption(
-                            text = "API Key",
-                            selected = authMethod == AuthMethod.API_KEY,
-                            onClick = { authMethod = AuthMethod.API_KEY },
-                            modifier = Modifier.weight(1f),
-                        )
-                        CredentialTypeOption(
-                            text = "Setup Token",
-                            selected = authMethod == AuthMethod.OAUTH,
-                            onClick = { authMethod = AuthMethod.OAUTH },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
                 Spacer(Modifier.height(16.dp))
 
                 if (needsBaseUrl) {
@@ -824,25 +853,14 @@ internal fun AddCredentialSheet(wallet: WalletStore, onDismiss: () -> Unit) {
                 RetroTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it; error = null },
-                    label = when {
-                        authMethod == AuthMethod.OAUTH -> "Setup Token"
-                        isLocalProvider -> "API Key (optional)"
-                        else -> "API Key"
-                    },
+                    label = if (isLocalProvider) "API Key (optional)" else "API Key",
                     mono = true,
                     secret = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                if (authMethod == AuthMethod.OAUTH) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        withCommand("Run ", "claude setup-token", " in your terminal to get a token. Setup tokens use your Claude Pro/Max subscription."),
-                        color = Fog,
-                        fontSize = 12.sp,
-                    )
-                } else if (isLocalProvider) {
+                if (isLocalProvider) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "Leave blank if your local server has no auth. Any key you enter is stored encrypted on-device and forwarded as a Bearer token.",
@@ -889,7 +907,7 @@ internal fun AddCredentialSheet(wallet: WalletStore, onDismiss: () -> Unit) {
                     scope.launch {
                         // Encryption (PBKDF2) runs on Dispatchers.Default inside addCredential().
                         try {
-                            wallet.addCredential(providerId, label, cleanKey, authMethod, base)
+                            wallet.addCredential(providerId, label, cleanKey, base)
                             onDismiss()
                         } catch (e: CancellationException) {
                             throw e
@@ -905,32 +923,6 @@ internal fun AddCredentialSheet(wallet: WalletStore, onDismiss: () -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-            )
-        }
-    }
-}
-
-/** One half of the API key / setup token toggle. */
-@Composable
-private fun CredentialTypeOption(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 44.dp),
-        shape = RectangleShape,
-        color = if (selected) VioletSoft else Color.Transparent,
-        border = BorderStroke(1.dp, if (selected) Violet else SeamStrong),
-    ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
-            CapsText(
-                text,
-                style = MonoLabelStyle.copy(fontSize = 12.sp),
-                color = if (selected) Lilac else Fog,
             )
         }
     }

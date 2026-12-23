@@ -361,7 +361,7 @@ final class RoutingResolverTests: XCTestCase {
             }
             let credentials = try XCTUnwrap(c["credentials"] as? [[String: Any]], name).map { k in
                 Credential(id: k["id"] as? String ?? "", providerId: k["providerId"] as? String ?? "", label: "key",
-                           authMethod: .apiKey,
+                           authMethod: try XCTUnwrap(AuthMethod(rawValue: k["authMethod"] as? String ?? "api_key"), name),
                            createdAt: Date(timeIntervalSince1970: ((k["createdAt"] as? NSNumber)?.doubleValue ?? 0) / 1000),
                            baseUrl: nil)
             }
@@ -371,6 +371,9 @@ final class RoutingResolverTests: XCTestCase {
             // Connect availability is the same decision without a model.
             XCTAssertEqual(RoutingResolver.canServe(providerId: requested, group: group, credentials: credentials)?.id,
                            decision?.credential.id, name)
+            // And the message says why, exactly where a setup token is the reason.
+            XCTAssertEqual(RoutingResolver.isRetired(requestedProviderId: requested, group: group, credentials: credentials),
+                           name.hasPrefix("retired:") && decision == nil, name)
             guard let expect = c["expect"] as? [String: Any] else {
                 XCTAssertNil(decision, name)
                 continue
@@ -421,5 +424,22 @@ final class RoutingResolverTests: XCTestCase {
         let all = NativeBridgeHandler.connectProviders(requested: [], credentials: [openai]) { _ in nil }
         XCTAssertEqual(all.providers["openai"]?["available"] as? Bool, true)
         XCTAssertEqual(all.sessionProviders, ["openai"])
+    }
+
+    /// What is left of a setup token is no key: its provider is only listed
+    /// for an app that another key of it serves.
+    func testConnectDoesNotListASetupToken() {
+        let retired = Credential(id: "t1", providerId: "anthropic", label: "Plan", authMethod: .oauth, createdAt: Date(timeIntervalSince1970: 0))
+        let claude = credential("anthropic", "Claude")
+        let openai = credential("openai", "OpenAI")
+        func listed(_ requested: [String], _ credentials: [Credential], in group: Group? = nil) -> [String] {
+            NativeBridgeHandler.connectProviders(requested: requested, credentials: credentials) {
+                RoutingResolver.canServe(providerId: $0, group: group, credentials: credentials)
+            }.sessionProviders
+        }
+        XCTAssertEqual(listed([], [retired, openai]), ["openai"])
+        XCTAssertEqual(listed(["anthropic", "openai"], [retired, openai]), ["openai"])
+        XCTAssertEqual(listed([], [retired, claude, openai]), ["openai"])
+        XCTAssertEqual(listed([], [retired, claude, openai], in: group("anthropic", pin: claude.id)), ["anthropic", "openai"])
     }
 }

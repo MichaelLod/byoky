@@ -274,7 +274,7 @@ struct AppsView: View {
                     if group.providerId.isEmpty {
                         Text("No routing — apps use the provider they request")
                     } else if let pinnedCred {
-                        Text("Using \(pinnedCred.label)")
+                        Text(pinnedCred.isRetired ? "\(pinnedCred.label) · No longer supported" : "Using \(pinnedCred.label)")
                     } else {
                         Text("Any \(provider?.name ?? group.providerId) credential")
                     }
@@ -695,7 +695,13 @@ struct GroupEditorSheet: View {
     @State private var selectedModelInfo: String?
 
     private var matchingCredentials: [Credential] {
-        wallet.credentials.filter { $0.providerId == providerId }
+        wallet.credentials.keys.filter { $0.providerId == providerId }
+    }
+
+    /// The group is on what is left of a setup token. It may stay there, and
+    /// its apps without a key, but that isn't offered to any other group.
+    private var retiredPin: Credential? {
+        wallet.credentials.first { $0.id == pinValue && $0.isRetired }
     }
 
     /// A provider can list hundreds; typing finds the rest.
@@ -746,14 +752,17 @@ struct GroupEditorSheet: View {
                         loadSuggestedModels(for: newValue)
                     }
 
-                    if !matchingCredentials.isEmpty {
+                    if !matchingCredentials.isEmpty || retiredPin != nil {
                         Picker("Credential", selection: $pinValue) {
                             Text("Any \(Provider.find(providerId)?.name ?? providerId) credential").tag("")
+                            if let retiredPin { Text("\(retiredPin.label) · No longer supported").tag(retiredPin.id) }
                             ForEach(matchingCredentials, id: \.id) { c in
                                 Text(c.label).tag(c.id)
                             }
                         }
-                    } else {
+                        .accessibilityIdentifier("groupEditor.credential")
+                    }
+                    if matchingCredentials.isEmpty {
                         // Inline warning when the chosen provider has no
                         // credentials. The save still goes through
                         // (permissive mode) but the user is told up front

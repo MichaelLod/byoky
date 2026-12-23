@@ -9,7 +9,7 @@ tags:
 # Coverage:
 #   1. The auto-filled label follows the provider: picking OpenAI and then
 #      Anthropic saves the key as "Anthropic", not "OpenAI".
-#   2. A setup token shows as "Setup Token" on its card, as in the sheet.
+#   2. Anthropic takes an API key, and no Claude setup token.
 #   3. A local server's URL shows on its card and can be changed there.
 #   4. Settings has a back arrow.
 #   5. Deleting a routing group asks first.
@@ -26,15 +26,23 @@ tags:
     env:
       PASSWORD: "TestPassword123!long"
 
-# 1 + 2. OpenAI, then Anthropic, as a setup token.
+# 1 + 2. OpenAI, then Anthropic: a setup token first, which is refused.
 - tapOn: "Add API Key"
 - tapOn: "OpenAI"
 - tapOn: "Anthropic"
-- tapOn: "Setup Token"
-- tapOn:
-    text: "Setup Token"
-    index: 1
+- assertNotVisible: "Setup Token"
+- tapOn: "API Key"
 - inputText: "sk-ant-oat01-maestro-dummy"
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      text: "Save"
+    direction: DOWN
+- tapOn: "Save"
+- assertVisible: "This is a Claude setup token.*platform.claude.com."
+- tapOn: "API Key"
+- eraseText: 40
+- inputText: "sk-ant-api03-maestro-dummy"
 - hideKeyboard
 - scrollUntilVisible:
     element:
@@ -44,22 +52,23 @@ tags:
 - extendedWaitUntil:
     visible: "1 credential"
     timeout: 30000
-# The card reads "Anthropic · SETUP TOKEN" (described as "Anthropic, Setup Token").
-- assertVisible: "Anthropic, Setup Token"
+# The card reads "Anthropic · API KEY" (described as "Anthropic, API Key").
+- assertVisible: "Anthropic, API Key"
 - assertNotVisible: ".*OpenAI.*"
-- assertNotVisible: ".*OAuth.*"
 
 # 3. Ollama with its default server URL, then point it at 127.0.0.1.
 - tapOn: "Open add menu"
 - tapOn: "Add credential"
 # The provider list scrolls on its own, low in the sheet.
 - repeat:
-    times: 4
+    times: 12
+    while:
+      notVisible: "Ollama \\(local\\)"
     commands:
       - swipe:
-          start: "50%, 85%"
-          end: "50%, 65%"
-          duration: 300
+          start: "50%, 80%"
+          end: "50%, 66%"
+          duration: 600
 - tapOn: "Ollama \\(local\\)"
 - scrollUntilVisible:
     element:

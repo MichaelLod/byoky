@@ -16,8 +16,8 @@
 
 ## 3. iOS and Android
 
-- [ ] 3.1 iOS: the same rules, texts and tests, including a wallet stored by 1.2.0; unit and UI tests pass
-- [ ] 3.2 Android: the same; unit and emulator tests pass
+- [x] 3.1 iOS: the same rules, texts and tests, including a wallet stored by 1.2.0; unit and UI tests pass
+- [x] 3.2 Android: the same; unit and emulator tests pass
 
 ## 4. Bridge and plugin
 

@@ -43,6 +43,7 @@ import com.byoky.app.data.CapabilityWarning
 import com.byoky.app.data.capabilityWarning
 import com.byoky.app.data.detectAppCapabilities
 import com.byoky.app.data.formatTokens
+import com.byoky.app.data.keys
 import com.byoky.app.proxy.KeyModels
 import com.byoky.app.proxy.OfferedModel
 import com.byoky.app.proxy.TranslationEngine
@@ -475,6 +476,7 @@ private fun GroupBucket(
                 Text(
                     when {
                         group.providerId.isEmpty() -> "No routing — apps use the provider they request"
+                        pinnedCred?.isRetired == true -> "${pinnedCred.label} · No longer supported"
                         pinnedCred != null -> "Using ${pinnedCred.label}"
                         else -> "Any ${provider?.name ?: group.providerId} credential"
                     },
@@ -908,12 +910,16 @@ internal fun GroupEditorDialog(
     var providerExpanded by remember { mutableStateOf(false) }
     var credentialExpanded by remember { mutableStateOf(false) }
 
-    val matchingCreds = credentials.filter { it.providerId == providerId }
+    val matchingCreds = credentials.keys.filter { it.providerId == providerId }
+    // The group is on what is left of a setup token. It may stay there, and
+    // its apps without a key, but that isn't offered to any other group.
+    val retiredPin = credentials.firstOrNull { it.id == pinnedCredentialId && it.isRetired }
     val providerName = Provider.find(providerId)?.name ?: providerId
 
     // Resolve the current pin to a display label for the dropdown anchor.
-    val pinnedLabel: String = remember(pinnedCredentialId, matchingCreds) {
+    val pinnedLabel: String = remember(pinnedCredentialId, matchingCreds, retiredPin) {
         matchingCreds.firstOrNull { it.id == pinnedCredentialId }?.label
+            ?: retiredPin?.let { "${it.label} · No longer supported" }
             ?: "Any $providerName credential"
     }
 
@@ -1025,7 +1031,7 @@ internal fun GroupEditorDialog(
                     }
                 }
 
-                if (matchingCreds.isNotEmpty()) {
+                if (matchingCreds.isNotEmpty() || retiredPin != null) {
                     ExposedDropdownMenuBox(
                         expanded = credentialExpanded,
                         onExpandedChange = { credentialExpanded = !credentialExpanded },
@@ -1065,7 +1071,8 @@ internal fun GroupEditorDialog(
                             }
                         }
                     }
-                } else {
+                }
+                if (matchingCreds.isEmpty()) {
                     // Inline warning when the chosen provider has no
                     // credential. The save still goes through (permissive
                     // mode) but the user is told up front that this group
@@ -1181,7 +1188,7 @@ internal fun GroupEditorDialog(
                 onClick = {
                     try {
                         val picked = (pickedBackup as? BackupDraft.Result.Backup)?.backup
-                        val credentialPin = pinnedCredentialId?.takeIf { id -> matchingCreds.any { it.id == id } }
+                        val credentialPin = pinnedCredentialId?.takeIf { id -> retiredPin != null || matchingCreds.any { it.id == id } }
                         if (existing == null) {
                             wallet.createGroup(
                                 name = name,

@@ -16,7 +16,7 @@ import java.util.Locale
  */
 data class RequestCost(val microDollars: Long, val covered: Coverage? = null) {
     enum class Coverage(val id: String) {
-        /** A Claude setup token. */
+        /** A Claude setup token. Only in logs from before 1.3.0. */
         SUBSCRIPTION("subscription"),
 
         /** A server on the user's own machine. */

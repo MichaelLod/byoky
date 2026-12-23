@@ -31,23 +31,18 @@ tags:
     env:
       PROVIDER_NAME: "Anthropic"
       API_KEY: ${ANTHROPIC_API_KEY}
-      # Anthropic shows an extra "API Key" FilterChip (index 0) above
-      # the text field (index 1).
-      API_KEY_FIELD_INDEX: "1"
 
 - runFlow:
     file: subflows/add_credential.yaml
     env:
       PROVIDER_NAME: "OpenAI"
       API_KEY: ${OPENAI_API_KEY}
-      API_KEY_FIELD_INDEX: "0"
 
 - runFlow:
     file: subflows/add_credential.yaml
     env:
       PROVIDER_NAME: "Google Gemini"
       API_KEY: ${GEMINI_API_KEY}
-      API_KEY_FIELD_INDEX: "0"
 
 - tapOn:
     text: "Wallet"

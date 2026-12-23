@@ -1,8 +1,10 @@
 package com.byoky.app.proxy
 
+import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.Credential
 import com.byoky.app.data.DEFAULT_GROUP_ID
 import com.byoky.app.data.Group
+import com.byoky.app.data.GroupBackup
 import com.byoky.app.data.Provider
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
@@ -55,7 +57,7 @@ class RoutingResolverTest {
     fun aStalePinNeverFallsBackToAnotherKey() {
         val group = Group(id = "g", name = "Work", providerId = "anthropic", credentialId = "gone")
         assertNull(RoutingResolver.resolve("anthropic", "claude-y", group, listOf(key1, key2), families))
-        assertNull(RoutingResolver.resolveDirect("anthropic", group, listOf(key1, key2)))
+        assertNull(RoutingResolver.resolve("anthropic", null, group, listOf(key1, key2), null))
     }
 
     @Test
@@ -122,7 +124,7 @@ class RoutingResolverTest {
         // Direct: group binds openai but pins an Anthropic key.
         val direct = Group(id = "g", name = "Tampered", providerId = "openai", credentialId = "k1")
         assertNull(RoutingResolver.resolve("openai", "gpt-5.5", direct, listOf(key1, openai), families))
-        assertNull(RoutingResolver.resolveDirect("openai", direct, listOf(key1, openai)))
+        assertNull(RoutingResolver.resolve("openai", null, direct, listOf(key1, openai), null))
     }
 
     // ── A group bound elsewhere never falls back to the app's key (F002) ─
@@ -146,11 +148,11 @@ class RoutingResolverTest {
         // A stale pin.
         val stalePin = Group(id = "g", name = "Gemini", providerId = "gemini", credentialId = "removed")
         assertNull(RoutingResolver.resolve("anthropic", "claude-sonnet-4-6", stalePin, listOf(key1, gemini), families))
-        // Without the translation engine, ProxyService uses resolveDirect alone.
-        assertNull(RoutingResolver.resolveDirect("openai", local, listOf(openai)))
-        assertNull(RoutingResolver.resolveDirect("anthropic", toDeepSeek, listOf(key1)))
+        // Without the translation engine, only the app's own provider counts.
+        assertNull(RoutingResolver.resolve("openai", null, local, listOf(openai), null))
+        assertNull(RoutingResolver.resolve("anthropic", null, toDeepSeek, listOf(key1), null))
         // The default group binds nothing: the app's own key serves it.
-        assertEquals("k1", RoutingResolver.resolveDirect("anthropic", Group.makeDefault(), listOf(key1))?.credential?.id)
+        assertEquals("k1", RoutingResolver.resolve("anthropic", null, Group.makeDefault(), listOf(key1), null)?.credential?.id)
     }
 
     // ── Requests that name no model are routed too (F041) ────────────────
@@ -328,12 +330,19 @@ class RoutingResolverTest {
             val keys = c.getJSONArray("credentials")
             val credentials = (0 until keys.length()).map { k ->
                 val key = keys.getJSONObject(k)
-                Credential(id = key.getString("id"), providerId = key.getString("providerId"), label = "key", createdAt = key.getLong("createdAt"))
+                Credential(
+                    id = key.getString("id"), providerId = key.getString("providerId"), label = "key",
+                    authMethod = SharedVectors.authMethod(key), createdAt = key.getLong("createdAt"),
+                )
             }
 
             val decision = RoutingResolver.resolve(requested, model, group, credentials, families)
             // Connect availability is the same decision without a model.
             assertEquals(name, decision?.credential?.id, RoutingResolver.canServe(requested, group, credentials, families)?.id)
+            // And the message says why, exactly where a setup token is the reason.
+            val retired = name.startsWith("retired:") && decision == null
+            assertEquals(name, retired, RoutingResolver.isRetired(requested, group, credentials, families))
+            assertEquals(name, retired, message(requested, group, credentials) == RETIRED)
             val expect = c.optJSONObject("expect")
             if (expect == null) {
                 assertNull(name, decision)
@@ -354,6 +363,26 @@ class RoutingResolverTest {
             assertEquals(name, swap?.takeUnless { it.isNull("dstModel") }?.getString("dstModel"), decision.swapDstModel)
             assertEquals(name, if (expect.isNull("modelOverride")) null else expect.getString("modelOverride"), decision.modelOverride)
         }
+    }
+
+    private fun message(requested: String, group: Group?, credentials: List<Credential>, engine: RoutingResolver.Families? = families) =
+        RoutingResolver.noCredentialMessage(requested, credentials, group, engine, routingSupported = true)
+
+    /** Without the translation engine too, and in no message it counts as a key. */
+    @Test
+    fun whatIsLeftOfASetupTokenIsNoKey() {
+        val token = Credential(id = "t1", providerId = "anthropic", label = "Plan", authMethod = AuthMethod.OAUTH, createdAt = 0)
+        assertNull(RoutingResolver.resolve("anthropic", "m", null, listOf(token, key1), null))
+        assertEquals(RETIRED, message("anthropic", null, listOf(token, key1), engine = null))
+        assertEquals("k1", RoutingResolver.resolve("anthropic", "m", null, listOf(key1, token), null)?.credential?.id)
+
+        val group = Group(id = "g", name = "G", providerId = "anthropic", credentialId = "k1", backup = GroupBackup("anthropic", "t1"))
+        assertNull(RoutingResolver.resolveBackup("anthropic", "m", group, listOf(key1, token), null))
+        assertEquals(
+            "No API key for Ollama (local) found. You have keys for: OpenAI. Add one, or assign this app to one of those providers.",
+            message("ollama", null, listOf(token, openai)),
+        )
+        assertEquals("No API keys in your wallet. Add a key for any provider to get started.", message("ollama", null, listOf(token)))
     }
 
     // ── Connect availability (F101) ──────────────────────────────────────
@@ -393,5 +422,10 @@ class RoutingResolverTest {
         assertNull(RoutingResolver.geminiUrl((base + ":generateContent").toHttpUrl(), "gemini-3.8-flash"))
         // The OpenAI-compatible endpoint names the model in the body: the pin goes there.
         assertNull(RoutingResolver.geminiUrl("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".toHttpUrl(), "gemini-3.8-flash"))
+    }
+
+    private companion object {
+        /** Core's buildNoCredentialMessage for a route that leads to a setup token. */
+        const val RETIRED = "This app used a Claude setup token. Byoky no longer supports Claude subscriptions, because Anthropic's terms don't allow it. Add an Anthropic API key to your wallet."
     }
 }

@@ -1,6 +1,5 @@
 package com.byoky.app.proxy
 
-import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.Credential
 import org.json.JSONArray
 import org.json.JSONObject
@@ -12,11 +11,13 @@ import org.json.JSONObject
  * cross-family translation, same-family swap or auto-routing) and
  * `{available:false}` otherwise, so `session.providers[id].available` works
  * for every requested id. An app that names no providers gets every
- * provider the wallet holds a key for, as before. Pure, unit-tested.
+ * provider the wallet holds a key for, as before; what is left of a setup
+ * token is none, so whether its provider has one that serves this app is
+ * `canServe`'s to say. Pure, unit-tested.
  */
 object ConnectProviders {
 
-    data class Entry(val providerId: String, val available: Boolean, val authMethod: String)
+    data class Entry(val providerId: String, val available: Boolean)
 
     data class Result(
         val entries: List<Entry>,
@@ -31,15 +32,11 @@ object ConnectProviders {
     fun build(requested: List<String>, credentials: List<Credential>, canServe: (String) -> Credential?): Result {
         if (requested.isEmpty()) {
             val held = credentials.distinctBy { it.providerId }
-            return Result(
-                entries = held.map { Entry(it.providerId, true, authMethodOf(it)) },
-                sessionProviders = held.map { it.providerId },
-            )
+                .filter { !it.isRetired || canServe(it.providerId) != null }
+                .map { it.providerId }
+            return Result(held.map { Entry(it, true) }, sessionProviders = held)
         }
-        val entries = requested.distinct().map { id ->
-            val credential = canServe(id)
-            Entry(id, credential != null, credential?.let(::authMethodOf) ?: "api_key")
-        }
+        val entries = requested.distinct().map { id -> Entry(id, canServe(id) != null) }
         return Result(entries, entries.filter { it.available }.map { it.providerId })
     }
 
@@ -59,9 +56,6 @@ object ConnectProviders {
             id?.takeIf { PROVIDER_ID.matches(it) }
         }
     }
-
-    private fun authMethodOf(credential: Credential) =
-        if (credential.authMethod == AuthMethod.OAUTH) "oauth" else "api_key"
 
     private val PROVIDER_ID = Regex("^[a-z0-9_]{1,64}$")
 }

@@ -50,14 +50,6 @@ internal fun BackupFields(
     canRoute: Boolean,
     autoRouteModel: (String) -> String?,
 ) {
-    if (BackupDraft.isOnSetupToken(providerId, ownKey, credentials)) {
-        Text(
-            "A group on a Claude setup token can’t have a backup. Backups work between API keys.",
-            color = Dim,
-            fontSize = 11.sp,
-        )
-        return
-    }
     val keys = BackupDraft.choices(providerId, ownKey, credentials, canRoute)
     // The group's own key isn't offered: picking it above clears it here.
     val key = keys.firstOrNull { it.id == draft.credentialId }

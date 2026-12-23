@@ -17,7 +17,7 @@ final class GroupBackupUITests: XCTestCase {
                {"providerId": "ollama", "label": "Mac", "baseUrl": "http://127.0.0.1:9"},
                {"providerId": "anthropic", "label": "Work", "apiKey": "sk-ant-api03-not-a-real-key"},
                {"providerId": "deepseek", "label": "DS", "apiKey": "sk-not-a-real-key"},
-               {"providerId": "anthropic", "label": "Plan", "apiKey": "sk-ant-oat01-not-a-real-token", "setupToken": true}],
+               {"providerId": "anthropic", "label": "Plan", "apiKey": "not-a-real-token", "setupToken": true}],
              "groups": [
                {"name": "Local", "providerId": "ollama", "model": "llama3.3"},
                {"name": "Claude", "providerId": "anthropic", "key": "Work"},
@@ -83,10 +83,28 @@ final class GroupBackupUITests: XCTestCase {
         XCTAssertTrue(line.exists)
     }
 
-    func testASetupTokensGroupIsToldWhyItHasNone() {
+    /// A group that was on a Claude setup token stays on what is left of it
+    /// until the user picks something else; no other group is offered that.
+    func testOnlyAGroupThatWasOnASetupTokenShowsIt() {
+        let retired = "Plan · No longer supported"
+        let credential = app.buttons["groupEditor.credential"]
         edit("Subscription")
-        let why = app.staticTexts["A group on a Claude setup token can’t have a backup. Backups work between API keys."]
-        reach(why)
-        XCTAssertFalse(backup.exists)
+        reach(credential)
+        XCTAssertTrue("\(credential.label) \(credential.value ?? "")".contains(retired), credential.debugDescription)
+        save.tapAway()
+        let footer = app.staticTexts[retired]
+        reach(footer)
+
+        edit("Claude")
+        reach(credential)
+        let other = app.buttons["Any Anthropic credential"]
+        credential.tap(toShow: other)
+        XCTAssertFalse(app.buttons[retired].exists)
+        other.tapAway()
+        reach(backup)
+        let none = app.buttons["No backup"]
+        backup.tap(toShow: none)
+        XCTAssertTrue(app.buttons["DS · DeepSeek"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Plan'")).firstMatch.exists)
     }
 }

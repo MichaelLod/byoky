@@ -2,7 +2,6 @@ package com.byoky.app.proxy
 
 import android.content.Context
 import com.byoky.app.data.ApiKeyFormat
-import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.Credential
 import com.byoky.app.data.Group
 import com.byoky.app.data.Provider
@@ -11,6 +10,7 @@ import com.byoky.app.data.RequestPrice
 import com.byoky.app.data.RequestPricing
 import com.byoky.app.data.RoutingDecision
 import com.byoky.app.data.RoutingTranslation
+import com.byoky.app.data.SetupToken
 import com.byoky.app.data.UsageLedger
 import com.byoky.app.data.UsageMeter
 import com.byoky.app.data.UsageParser
@@ -121,7 +121,7 @@ class ProxyService(
         val group = wallet.groupForOrigin(appOrigin)
         val app = AppRequest(provider, parsedUrl, url, method, headers, body, binaryBody)
         val credentials = wallet.credentials.value
-        val decision = resolveRouting(app, group, credentials)
+        val decision = RoutingResolver.resolve(providerId, app.model, group, credentials, translationEngine?.let(::families))
             ?: throw ProxyError("PROVIDER_UNAVAILABLE", noCredentialMessage(providerId, credentials, group))
         val first = prepare(app, decision)
 
@@ -137,7 +137,7 @@ class ProxyService(
             val served = UpstreamCall.fetch(
                 first,
                 backup = {
-                    prepareBackup(app, decision, group, credentials)?.takeIf { wallet.coverBackup(reservation, priceFor(it, estimate)) }
+                    prepareBackup(app, group, credentials)?.takeIf { wallet.coverBackup(reservation, priceFor(it, estimate)) }
                 },
                 limited = wallet.limitedKeys,
                 isCancelled = exchange::isCancelled,
@@ -260,18 +260,17 @@ class ProxyService(
 
     /**
      * What [call] cost with [usage]; null without a known price or an engine
-     * to ask. A local server and a setup token cost nothing extra whatever
-     * was asked.
+     * to ask. A local server costs nothing whatever was asked.
      */
     private fun priceOf(call: UpstreamCall, usage: UsageLedger.Usage, cached: UsageParser.CacheParts?): RequestCost? {
         val engine = translationEngine?.takeIf { it.isSupported } ?: return null
-        if (!Provider.isLocal(call.providerId) && call.credential.authMethod != AuthMethod.OAUTH) {
+        if (!Provider.isLocal(call.providerId)) {
             if (call.pricing.free) return RequestCost(0)
             if (call.pricing.unpriced != null) return null
         }
         return engine.costOf(
             usage.inputTokens, usage.outputTokens, cached ?: UsageParser.CacheParts(),
-            call.providerId, call.pricing.model, call.credential.authMethod, wallet.now(),
+            call.providerId, call.pricing.model, wallet.now(),
         )
     }
 
@@ -332,13 +331,6 @@ class ProxyService(
     // Routing
     // ──────────────────────────────────────────────────────────────────────
 
-    private fun resolveRouting(app: AppRequest, group: Group?, credentials: List<Credential>): RoutingDecision? {
-        val engine = translationEngine
-            // No engine: direct match only, still honoring the group's pinned key and model.
-            ?: return RoutingResolver.resolveDirect(app.provider.id, group, credentials)
-        return RoutingResolver.resolve(app.provider.id, app.model, group, credentials, families(engine))
-    }
-
     /**
      * The translation a request needs within the OpenAI family: a Responses
      * app swapped to a host that has only Chat Completions, or a Chat
@@ -360,15 +352,11 @@ class ProxyService(
     /**
      * Whether a request for [providerId] from [appOrigin] can be served, and
      * with which key (see [RoutingResolver.canServe]). For the connect
-     * response; without the translation engine only direct keys count, as
-     * in [resolveRouting].
+     * response.
      */
-    fun canServe(appOrigin: String, providerId: String): Credential? {
-        val group = wallet.groupForOrigin(appOrigin)
-        val credentials = wallet.credentials.value
-        val engine = translationEngine ?: return RoutingResolver.resolveDirect(providerId, group, credentials)?.credential
-        return RoutingResolver.canServe(providerId, group, credentials, families(engine))
-    }
+    fun canServe(appOrigin: String, providerId: String): Credential? = RoutingResolver.canServe(
+        providerId, wallet.groupForOrigin(appOrigin), wallet.credentials.value, translationEngine?.let(::families),
+    )
 
     /** Family questions answered by the bundled core. */
     private fun families(engine: TranslationEngine) = object : RoutingResolver.Families {
@@ -385,7 +373,11 @@ class ProxyService(
      * the header with an error quoting the value, so fail cleanly instead.
      */
     private fun apiKey(credential: Credential, providerName: String): String {
-        val key = wallet.decryptKey(credential)
+        val key = try {
+            wallet.decryptKey(credential)
+        } catch (_: SetupToken.Stored) {
+            throw ProxyError("PROVIDER_UNAVAILABLE", RoutingResolver.RETIRED_MESSAGE)
+        }
         if (!ApiKeyFormat.isValid(key)) throw unusableKey(providerName, credential.label)
         return key
     }
@@ -450,13 +442,11 @@ class ProxyService(
 
     /**
      * The call for the group's backup; null without a usable one, or when the
-     * request can't go there. Backups are between API keys only: a Claude
-     * setup token neither has one nor is one.
+     * request can't go there.
      */
-    private fun prepareBackup(app: AppRequest, first: RoutingDecision, group: Group?, credentials: List<Credential>): UpstreamCall? {
-        if (first.credential.authMethod != AuthMethod.API_KEY) return null
+    private fun prepareBackup(app: AppRequest, group: Group?, credentials: List<Credential>): UpstreamCall? {
         val decision = RoutingResolver.resolveBackup(app.provider.id, app.model, group, credentials, translationEngine?.let(::families))
-            ?.takeIf { it.credential.authMethod == AuthMethod.API_KEY } ?: return null
+            ?: return null
         return try {
             prepare(app, decision)
         } catch (_: Exception) {
@@ -481,7 +471,7 @@ class ProxyService(
         val apiKey = apiKey(credential, provider.name)
 
         val outHeaders = HeaderPolicy.forwardedHeaders(app.headers)
-        ProviderAuth.apply(outHeaders, providerId, credential.authMethod, apiKey)
+        ProviderAuth.apply(outHeaders, providerId, apiKey)
 
         // The group is the strongest routing force: a pinned model wins over
         // the app's choice even when no translation or swap is needed.
@@ -490,14 +480,6 @@ class ProxyService(
         val sent = read(app, upstreamUrl, outBody)
         modelOverride?.takeIf { it.isNotEmpty() }?.let { checkPin(it, app, sent) }
 
-        // Anthropic setup tokens only accept Claude-Code-shaped requests; the
-        // tool-alias map is applied in reverse on the response.
-        var toolNameMap: Map<String, String> = emptyMap()
-        if (isSetupToken(providerId, credential) && outBody != null) {
-            val shaped = shapeForSetupToken(outBody.toString(Charsets.UTF_8))
-            toolNameMap = shaped.toolNameMap
-            outBody = shaped.body.toByteArray(Charsets.UTF_8)
-        }
         outBody = injectStreamUsageOptions(providerId, outBody)
 
         // A pin isn't applied to embeddings, audio and the like.
@@ -505,7 +487,7 @@ class ProxyService(
         return UpstreamCall(
             credential, providerId, model = sent.model, pricing = sent.pricing,
             request = buildRequest(upstreamUrl, app.method, outHeaders, outBody), url = upstreamUrl,
-            toolNameMap = toolNameMap, actualModel = pinned,
+            actualModel = pinned,
         )
     }
 
@@ -551,26 +533,15 @@ class ProxyService(
 
         val dstApiKey = apiKey(credential, Provider.find(translation.dstProviderId)?.name ?: translation.dstProviderId)
         val outHeaders = HeaderPolicy.forwardedHeaders(app.headers, HeaderPolicy.ROUTED_EXCLUDED)
-        ProviderAuth.apply(outHeaders, translation.dstProviderId, credential.authMethod, dstApiKey)
+        ProviderAuth.apply(outHeaders, translation.dstProviderId, dstApiKey)
 
         val sent = read(app, upstreamUrl, translatedBody.toByteArray(Charsets.UTF_8))
-        // The translated body is Anthropic-shaped when the destination is
-        // Anthropic, so setup tokens get the same Claude Code shaping as the
-        // direct path (the extension does this too). Responses then undo the
-        // tool aliases first and translate back to the app's dialect second.
-        var outText = translatedBody
-        var toolNameMap: Map<String, String> = emptyMap()
-        if (isSetupToken(translation.dstProviderId, credential)) {
-            val shaped = shapeForSetupToken(translatedBody)
-            outText = shaped.body
-            toolNameMap = shaped.toolNameMap
-        }
-        val outBody = injectStreamUsageOptions(translation.dstProviderId, outText.toByteArray(Charsets.UTF_8))
+        val outBody = injectStreamUsageOptions(translation.dstProviderId, translatedBody.toByteArray(Charsets.UTF_8))
         return UpstreamCall(
             credential, translation.dstProviderId, model = sent.model, pricing = sent.pricing,
             request = buildRequest(upstreamUrl, app.method, outHeaders, outBody, defaultContentType = "application/json"),
             url = upstreamUrl,
-            toolNameMap = toolNameMap, translation = UpstreamCall.Translation(ctxJson, isStreaming),
+            translation = UpstreamCall.Translation(ctxJson, isStreaming),
             actualProviderId = translation.dstProviderId, actualModel = translation.dstModel,
         )
     }
@@ -601,7 +572,7 @@ class ProxyService(
 
         val dstApiKey = apiKey(credential, Provider.find(swapToProviderId)?.name ?: swapToProviderId)
         val outHeaders = HeaderPolicy.forwardedHeaders(app.headers, HeaderPolicy.ROUTED_EXCLUDED)
-        ProviderAuth.apply(outHeaders, swapToProviderId, credential.authMethod, dstApiKey)
+        ProviderAuth.apply(outHeaders, swapToProviderId, dstApiKey)
         val swappedBody = if (!swapDstModel.isNullOrEmpty()) pinModel(body, swapDstModel, swapToProviderId, url) else body
         val sent = read(app, upstreamUrl, swappedBody)
         if (!swapDstModel.isNullOrEmpty()) checkPin(swapDstModel, app, sent)
@@ -626,31 +597,10 @@ class ProxyService(
             relayTranslated(call, call.translation, response, sink, meter)
             return
         }
-        val toolNameMap = call.toolNameMap
-        val engine = translationEngine?.takeIf { it.isSupported }
-        val rewriter = if (toolNameMap.isNotEmpty() && engine != null && response.isSuccessful) engine else null
-        when {
-            !ResponseChunks.isText(response.header("content-type")) -> streamBytes(response, meter) { sink.onBytes(it) }
-            rewriter == null -> streamText(response, meter) { text -> sink.onChunk(text) }
-            isEventStream(response) -> {
-                val handle = rewriter.createClaudeCodeSSERewriter(toolNameMap)
-                var flushed = false
-                try {
-                    streamText(response, meter) { text ->
-                        val out = rewriter.processClaudeCodeSSE(handle, text)
-                        if (out.isNotEmpty()) sink.onChunk(out)
-                    }
-                    val tail = rewriter.flushClaudeCodeSSE(handle)
-                    flushed = true
-                    if (tail.isNotEmpty()) sink.onChunk(tail)
-                } finally {
-                    if (!flushed) rewriter.releaseClaudeCodeSSE(handle)
-                }
-            }
-            else -> {
-                val full = readText(response, meter)
-                sink.onChunk(rewriter.rewriteClaudeCodeJSONBody(toolNameMap, full))
-            }
+        if (ResponseChunks.isText(response.header("content-type"))) {
+            streamText(response, meter) { text -> sink.onChunk(text) }
+        } else {
+            streamBytes(response, meter) { sink.onBytes(it) }
         }
     }
 
@@ -669,7 +619,6 @@ class ProxyService(
         val engine = translationEngine
             ?: throw ProxyError("TRANSLATION_FAILED", "Translation engine unavailable")
         val ctxJson = translation.contextJson
-        val unalias = call.toolNameMap.takeIf { it.isNotEmpty() && engine.isSupported }
         when {
             !response.isSuccessful -> {
                 // Only a body within MAX_TRANSLATED_ERROR_CHARS is held
@@ -684,38 +633,20 @@ class ProxyService(
             }
             translation.isStreaming -> {
                 val handle = engine.createStreamTranslator(ctxJson)
-                val aliasHandle = unalias?.let { engine.createClaudeCodeSSERewriter(it) }
                 var flushed = false
-                var aliasFlushed = aliasHandle == null
                 try {
                     streamText(response, meter) { text ->
-                        val restored = if (aliasHandle != null) engine.processClaudeCodeSSE(aliasHandle, text) else text
-                        if (restored.isNotEmpty()) {
-                            val out = engine.processStreamChunk(handle, restored)
-                            if (out.isNotEmpty()) sink.onChunk(out)
-                        }
-                    }
-                    if (aliasHandle != null) {
-                        val aliasTail = engine.flushClaudeCodeSSE(aliasHandle)
-                        aliasFlushed = true
-                        if (aliasTail.isNotEmpty()) {
-                            val out = engine.processStreamChunk(handle, aliasTail)
-                            if (out.isNotEmpty()) sink.onChunk(out)
-                        }
+                        val out = engine.processStreamChunk(handle, text)
+                        if (out.isNotEmpty()) sink.onChunk(out)
                     }
                     val tail = engine.flushStreamTranslator(handle)
                     flushed = true
                     if (tail.isNotEmpty()) sink.onChunk(tail)
                 } finally {
-                    if (!aliasFlushed && aliasHandle != null) engine.releaseClaudeCodeSSE(aliasHandle)
                     if (!flushed) engine.releaseStreamTranslator(handle)
                 }
             }
-            else -> {
-                val full = readText(response, meter)
-                val restored = if (unalias != null) engine.rewriteClaudeCodeJSONBody(unalias, full) else full
-                sink.onChunk(engine.translateResponse(ctxJson, restored))
-            }
+            else -> sink.onChunk(engine.translateResponse(ctxJson, readText(response, meter)))
         }
     }
 
@@ -743,18 +674,6 @@ class ProxyService(
             .build()
     }
 
-    private fun isSetupToken(providerId: String, credential: Credential): Boolean =
-        providerId == "anthropic" && credential.authMethod == AuthMethod.OAUTH
-
-    /** Claude Code shaping for setup tokens, via the bundled core when the sandbox is available. */
-    private fun shapeForSetupToken(body: String): ClaudeCodeShaping.Shaped {
-        val engine = translationEngine?.takeIf { it.isSupported }
-        val prepare: ((String) -> ClaudeCodeShaping.Shaped)? = engine?.let { e ->
-            { text -> e.prepareClaudeCodeBody(text).let { ClaudeCodeShaping.Shaped(it.body, it.toolNameMap) } }
-        }
-        return ClaudeCodeShaping.shape(body, prepare)
-    }
-
     private fun responseHeaders(response: Response): Map<String, String> {
         val out = mutableMapOf<String, String>()
         for ((name, values) in response.headers.toMultimap()) {
@@ -767,9 +686,6 @@ class ProxyService(
 
     private fun statusText(response: Response): String =
         response.message.ifEmpty { if (response.isSuccessful) "OK" else "Error" }
-
-    private fun isEventStream(response: Response): Boolean =
-        response.header("content-type")?.lowercase()?.contains("text/event-stream") == true
 
     /**
      * Read the body incrementally as UTF-8 text, never splitting a multi-byte

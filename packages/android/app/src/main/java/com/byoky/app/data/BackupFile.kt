@@ -20,8 +20,8 @@ import java.util.UUID
  *   payload = { version: 2, exportedAt: <ms>, credentials: [ … ] }
  *   credential = { id, providerId, label, authMethod: "api_key" | "oauth",
  *                  createdAt, baseUrl?, encryptedKey? (api_key),
- *                  encryptedAccessToken? (oauth), encryptedRefreshToken?,
- *                  expiresAt?, …unknown fields ignored }
+ *                  encryptedAccessToken? (oauth, only written before 1.3.0),
+ *                  …unknown fields ignored }
  *
  * `encrypt` is [CryptoService.encrypt] (byte-compatible with core's). Every
  * `encrypted*` field is the plaintext secret encrypted on its own under the
@@ -62,7 +62,6 @@ object BackupFile {
     data class PlainCredential(
         val providerId: String,
         val label: String,
-        val authMethod: AuthMethod,
         val createdAt: Long,
         val baseUrl: String?,
         val secret: String,
@@ -79,9 +78,10 @@ object BackupFile {
         val baseUrl: String?,
         /** `encryptedKey` or `encryptedAccessToken`; null/empty means no secret. */
         val encryptedSecret: String?,
-        val hasRefreshToken: Boolean,
-        val expiresAt: Long?,
-    )
+    ) {
+        /** Never imported; the import says how many it left out. */
+        val isSetupToken: Boolean get() = providerId == "anthropic" && authMethod == "oauth"
+    }
 
     // ── Export ───────────────────────────────────────────────────────────
 
@@ -105,13 +105,13 @@ object BackupFile {
                 .put("id", cred.id)
                 .put("providerId", cred.providerId)
                 .put("label", cred.label)
-                .put("authMethod", authMethodName(cred.authMethod))
+                .put("authMethod", "api_key")
                 .put("createdAt", cred.createdAt)
             // Only providers without a fixed host have a meaningful base URL.
             if (CredentialBaseUrl.isRequired(cred.providerId)) {
                 cred.baseUrl?.takeIf { it.isNotEmpty() }?.let { obj.put("baseUrl", CredentialBaseUrl.normalize(cred.providerId, it) ?: it) }
             }
-            obj.put(if (cred.authMethod == AuthMethod.OAUTH) "encryptedAccessToken" else "encryptedKey", encryptedSecrets[i])
+            obj.put("encryptedKey", encryptedSecrets[i])
             array.put(obj)
         }
         val payload = JSONObject()
@@ -188,14 +188,11 @@ object BackupFile {
             createdAt = (c.opt("createdAt") as? Number)?.toDouble()?.takeIf { it.isFinite() && it > 0 }?.toLong() ?: 0L,
             baseUrl = (c.opt("baseUrl") as? String)?.takeIf { it.isNotEmpty() },
             encryptedSecret = secret,
-            hasRefreshToken = (c.opt("encryptedRefreshToken") as? String)?.isNotEmpty() == true,
-            expiresAt = (c.opt("expiresAt") as? Number)?.toLong(),
         )
     }
 
     /** What Android stores for an imported entry, after sanitizing it. */
     data class Importable(
-        val authMethod: AuthMethod,
         /** Only for providers without a fixed host, and only if safe (see [CredentialBaseUrl]). */
         val baseUrl: String?,
         /** Never in the future: routing prefers the newest credential. */
@@ -205,8 +202,8 @@ object BackupFile {
     /**
      * Whether and how Android can import [entry]; null means skip it:
      *  - unknown or retired providers;
-     *  - OAuth credentials other than Anthropic setup tokens (refreshable
-     *    logins expire and Android has no refresh flow);
+     *  - OAuth credentials: Claude setup tokens (which the import counts by
+     *    themselves) and logins that need refreshing;
      *  - providers without a fixed host whose base URL is missing or unsafe
      *    (not https, or http to anything but a loopback host for local
      *    servers, see [CredentialBaseUrl]).
@@ -214,21 +211,12 @@ object BackupFile {
      */
     fun sanitize(entry: FileEntry, now: Long = System.currentTimeMillis()): Importable? {
         val provider = Provider.find(entry.providerId) ?: return null
-        val method = when (entry.authMethod) {
-            "api_key" -> AuthMethod.API_KEY
-            "oauth" -> {
-                val usable = entry.providerId == "anthropic" &&
-                    !entry.hasRefreshToken &&
-                    (entry.expiresAt == null || entry.expiresAt > now)
-                if (usable) AuthMethod.OAUTH else return null
-            }
-            else -> return null
-        }
+        if (entry.authMethod != "api_key") return null
         val baseUrl = if (provider.requiresCustomBaseUrl) {
             CredentialBaseUrl.normalize(provider.id, entry.baseUrl) ?: return null
         } else null
         val createdAt = if (entry.createdAt <= 0) now else minOf(entry.createdAt, now)
-        return Importable(method, baseUrl, createdAt)
+        return Importable(baseUrl, createdAt)
     }
 
     /**
@@ -276,8 +264,6 @@ object BackupFile {
     }
 
     private fun duplicateKey(c: PlainCredential): List<String> = listOf(c.providerId, c.secret, c.baseUrl ?: "")
-
-    fun authMethodName(method: AuthMethod): String = if (method == AuthMethod.OAUTH) "oauth" else "api_key"
 
     /** Runs [block] for every item concurrently on [Dispatchers.Default], preserving order. */
     /** Each item checks for cancellation before its (PBKDF2-heavy) work starts. */

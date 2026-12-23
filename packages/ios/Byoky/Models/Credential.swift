@@ -2,6 +2,8 @@ import Foundation
 
 enum AuthMethod: String, Codable {
     case apiKey = "api_key"
+    /// A Claude setup token. No new ones since 1.3.0; what an earlier version
+    /// stored is `isRetired`.
     case oauth
 }
 
@@ -17,20 +19,29 @@ struct Credential: Identifiable, Codable {
     /// whose upstream host is fixed globally.
     var baseUrl: String?
 
-    static func create(providerId: String, label: String, authMethod: AuthMethod = .apiKey, baseUrl: String? = nil) -> Credential {
+    /// What is left of a Claude setup token: the wallet deleted the token. It
+    /// serves nothing, and keeps its apps from being served by another key
+    /// until the user decides (`RoutingResolver`). Core's `isRetired`.
+    var isRetired: Bool { authMethod == .oauth }
+
+    /// This entry as what is left of a setup token.
+    var retired: Credential {
+        Credential(id: id, providerId: providerId, label: label, authMethod: .oauth, createdAt: createdAt, baseUrl: baseUrl)
+    }
+
+    static func create(providerId: String, label: String, baseUrl: String? = nil) -> Credential {
         Credential(
             id: UUID().uuidString,
             providerId: providerId,
             label: label,
-            authMethod: authMethod,
+            authMethod: .apiKey,
             createdAt: Date(),
             baseUrl: baseUrl
         )
     }
 
-    /// Apply the provider's auth headers for this credential. Setup-token
-    /// bodies are shaped separately by `ClaudeCodeShaping`.
-    static func applyAuth(to request: inout URLRequest, providerId: String, authMethod: AuthMethod, apiKey: String) {
+    /// Apply the provider's auth headers for this credential.
+    static func applyAuth(to request: inout URLRequest, providerId: String, apiKey: String) {
         // Azure OpenAI uses an `api-key` header, not `Authorization: Bearer`.
         // This matches the extension behavior in proxy-utils.ts:71. Without
         // this special case, mobile sends the wrong header and Azure rejects
@@ -54,7 +65,7 @@ struct Credential: Identifiable, Codable {
             return
         }
         if providerId == "anthropic" {
-            applyAnthropicAuth(to: &request, authMethod: authMethod, apiKey: apiKey)
+            applyAnthropicAuth(to: &request, apiKey: apiKey)
             return
         }
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -63,34 +74,16 @@ struct Credential: Identifiable, Codable {
     /// Mirrors the anthropic branch of `buildHeaders` in
     /// packages/core/src/proxy-utils.ts. URLRequest header names are
     /// case-insensitive, so values set here replace the app's, never duplicate.
-    private static func applyAnthropicAuth(to request: inout URLRequest, authMethod: AuthMethod, apiKey: String) {
-        // Betas that opt every request into a tier most plans can't bill
-        // (long context) — dropped for API keys and setup tokens alike.
+    private static func applyAnthropicAuth(to request: inout URLRequest, apiKey: String) {
+        // Betas that opt every request into a tier most keys can't bill
+        // (long context).
         let incompatibleBetas: Set<String> = ["context-1m-2025-08-07"]
-        var betas = (request.value(forHTTPHeaderField: "anthropic-beta") ?? "")
+        let betas = (request.value(forHTTPHeaderField: "anthropic-beta") ?? "")
             .components(separatedBy: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !incompatibleBetas.contains($0) }
 
-        if authMethod == .oauth {
-            // Setup tokens: Claude-CLI-like headers and Bearer auth. The body
-            // is shaped separately (ClaudeCodeShaping).
-            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-            // A current Claude Code release: Anthropic refuses newer models
-            // (claude-opus-5-5) to older ones with a 400. Core sends the same.
-            request.setValue("claude-cli/2.1.316", forHTTPHeaderField: "User-Agent")
-            request.setValue("cli", forHTTPHeaderField: "x-app")
-            if request.value(forHTTPHeaderField: "Accept") == nil {
-                request.setValue("application/json", forHTTPHeaderField: "Accept")
-            }
-            for beta in ["claude-code-20250219", "oauth-2025-04-20", "fine-grained-tool-streaming-2025-05-14", "interleaved-thinking-2025-05-14"]
-            where !betas.contains(beta) {
-                betas.append(beta)
-            }
-        } else {
-            request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        }
-
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue(betas.isEmpty ? nil : betas.joined(separator: ","), forHTTPHeaderField: "anthropic-beta")
         // Translated requests drop the app's anthropic-version (it belonged
         // to the source dialect), so always make sure one is present.
@@ -98,6 +91,27 @@ struct Credential: Identifiable, Codable {
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         }
         request.setValue("true", forHTTPHeaderField: "anthropic-dangerous-direct-browser-access")
+    }
+}
+
+extension [Credential] {
+    /// Without what is left of Claude setup tokens, which are no keys.
+    var keys: [Credential] { filter { !$0.isRetired } }
+}
+
+/// Claude setup tokens, which Byoky no longer takes: Anthropic's terms don't
+/// allow other programs to use a subscription.
+enum SetupToken {
+    static let refusal = "This is a Claude setup token. Byoky no longer supports Claude subscriptions, because Anthropic's terms don't allow it. Use an API key from platform.claude.com."
+
+    static func matches(_ key: String) -> Bool {
+        key.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("sk-ant-oat")
+    }
+
+    /// What an import says about those in the file; nil without any.
+    static func leftOut(_ count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return "\(count) Claude setup token\(count == 1 ? " was" : "s were") left out: Byoky no longer supports Claude subscriptions."
     }
 }
 

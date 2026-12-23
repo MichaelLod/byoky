@@ -3,7 +3,6 @@ package com.byoky.app.proxy
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.GroupBackup
 import com.byoky.app.data.RequestCost
 import com.byoky.app.data.RequestPrice
@@ -108,8 +107,7 @@ class ProxyServiceCapTest {
                 engine.costOf(
                     u.getLong("inputTokens"), u.getLong("outputTokens"),
                     UsageParser.CacheParts(u.optLong("cacheReadTokens"), u.optLong("cacheWriteTokens"), u.optLong("cacheWriteLongTokens")),
-                    c.getString("providerId"), c.text("model"),
-                    if (c.getString("authMethod") == "oauth") AuthMethod.OAUTH else AuthMethod.API_KEY, Instant.parse(c.getString("at")).toEpochMilli(),
+                    c.getString("providerId"), c.text("model"), Instant.parse(c.getString("at")).toEpochMilli(),
                 ),
             )
         }

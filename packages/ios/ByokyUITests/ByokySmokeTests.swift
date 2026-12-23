@@ -289,7 +289,7 @@ final class ByokyWalletUITests: XCTestCase {
     }
 
     /// No http://localhost prefill for a server that can't run on the
-    /// phone, and a setup token is badged "Setup Token".
+    /// phone, and Anthropic takes an API key like the others.
     func testCredentialForms() {
         let addCredential = app.buttons["fab.menu.addCredential"]
         app.buttons["fab.button"].tap(toShow: addCredential)
@@ -315,14 +315,12 @@ final class ByokyWalletUITests: XCTestCase {
 
         if !anthropic.isHittable { app.swipeDown() }
         XCTAssertTrue(anthropic.waitForExistence(timeout: 5))
-        let setupToken = app.buttons["credentialEntry.authMethod.setupToken"]
-        anthropic.tap(toShow: setupToken)
-        setupToken.tap(toShow: app.buttons.matching(NSPredicate(format: "identifier == 'credentialEntry.authMethod.setupToken' AND selected == true")).firstMatch)
         let key = app.secureTextFields["credentialEntry.apiKey"]
-        key.tapAndType("sk-ant-oat01-not-a-real-token")
+        anthropic.tap(toShow: key)
+        XCTAssertFalse(app.buttons["Setup Token"].exists)
+        key.tapAndType("sk-ant-api03-not-a-real-key")
         app.buttons["credentialEntry.save"].tap(toShow: app.buttons["wallet.credential.rename"], within: 10)
-        XCTAssertTrue(app.staticTexts["Setup Token"].exists)
-        XCTAssertFalse(app.staticTexts["OAuth"].exists)
+        XCTAssertTrue(app.staticTexts["API Key"].exists)
     }
 
     /// Settings explains the Safari extension.

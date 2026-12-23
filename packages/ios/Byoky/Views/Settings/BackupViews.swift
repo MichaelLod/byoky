@@ -150,7 +150,8 @@ struct ExportBackupView: View {
             ProgressView(value: progress)
                 .tint(Theme.violet)
                 .padding(.horizontal, 40)
-            Text("Encrypting \(wallet.credentials.count) key\(wallet.credentials.count == 1 ? "" : "s")…")
+            let count = wallet.credentials.keys.count
+            Text("Encrypting \(count) key\(count == 1 ? "" : "s")…")
                 .font(.mono(13, relativeTo: .callout))
                 .foregroundStyle(Theme.fog)
         }
@@ -383,7 +384,7 @@ struct ImportBackupView: View {
                                 Text(Provider.find(entry.providerId)?.name ?? entry.providerId)
                                     .font(.body.weight(.medium))
                                     .foregroundStyle(Theme.bone)
-                                Text(entry.authMethod == .oauth ? "\(entry.label) · Setup token" : entry.label)
+                                Text(entry.label)
                                     .font(.caption)
                                     .foregroundStyle(Theme.fog)
                                 if let baseUrl = entry.baseUrl {
@@ -406,7 +407,7 @@ struct ImportBackupView: View {
                 .retroRow()
             }
 
-            skippedSection(duplicates: preview.duplicates, unsupported: preview.unsupported)
+            skippedSection(duplicates: preview.duplicates, unsupported: preview.unsupported, setupTokens: preview.setupTokens)
 
             Section {
                 if preview.toAdd.isEmpty {
@@ -438,14 +439,14 @@ struct ImportBackupView: View {
                 .accessibilityIdentifier("importBackup.summary")
             }
             .retroRow()
-            skippedSection(duplicates: summary.duplicates, unsupported: summary.unsupported)
+            skippedSection(duplicates: summary.duplicates, unsupported: summary.unsupported, setupTokens: summary.setupTokens)
         }
         .retroList()
     }
 
     @ViewBuilder
-    private func skippedSection(duplicates: Int, unsupported: Int) -> some View {
-        if duplicates > 0 || unsupported > 0 {
+    private func skippedSection(duplicates: Int, unsupported: Int, setupTokens: Int) -> some View {
+        if duplicates > 0 || unsupported > 0 || setupTokens > 0 {
             Section {
                 if duplicates > 0 {
                     Text("\(duplicates) already in your wallet \(duplicates == 1 ? "is" : "are") skipped.")
@@ -454,6 +455,11 @@ struct ImportBackupView: View {
                 if unsupported > 0 {
                     Text("\(unsupported) \(unsupported == 1 ? "key isn't" : "keys aren't") usable on iPhone (unknown provider, missing or unsafe server address, or unsupported sign-in) and \(unsupported == 1 ? "is" : "are") skipped.")
                         .foregroundStyle(Theme.fog)
+                }
+                if let leftOut = SetupToken.leftOut(setupTokens) {
+                    Text(leftOut)
+                        .foregroundStyle(Theme.fog)
+                        .accessibilityIdentifier("importBackup.setupTokens")
                 }
             }
             .retroRow()

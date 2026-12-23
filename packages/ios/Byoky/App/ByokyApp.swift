@@ -56,11 +56,11 @@ struct ByokyApp: App {
                 try? w.addCredential(providerId: "openai", label: "OpenAI", apiKey: openaiKey)
             }
             // Any other keys: `keys: [{ "providerId", "label", "apiKey", "baseUrl", "setupToken" }]`.
-            for key in config["keys"] as? [[String: Any]] ?? [] {
+            let keys = config["keys"] as? [[String: Any]] ?? []
+            for key in keys {
                 try? w.addCredential(
                     providerId: key["providerId"] as? String ?? "", label: key["label"] as? String ?? "",
                     apiKey: key["apiKey"] as? String ?? "",
-                    authMethod: key["setupToken"] as? Bool == true ? .oauth : .apiKey,
                     baseUrl: key["baseUrl"] as? String
                 )
             }
@@ -70,6 +70,15 @@ struct ByokyApp: App {
                     name: group["name"] ?? "", providerId: group["providerId"] ?? "",
                     credentialId: w.credentials.first { $0.label == group["key"] }?.id, model: group["model"]
                 )
+            }
+            // Those with `"setupToken": true` become a Claude setup token as
+            // 1.2.0 stored it, and the wallet is opened as after the update.
+            let tokens = keys.filter { $0["setupToken"] as? Bool == true }.compactMap { $0["label"] as? String }
+            if !tokens.isEmpty {
+                let stored = w.credentials.map { tokens.contains($0.label) ? $0.retired : $0 }
+                try? KeychainService.shared.saveCodable(key: "credentials", value: stored)
+                w.lock()
+                try? w.unlock(password: password)
             }
             // Apps already connected, as if each had connected in the
             // in-wallet browser: `connectedApps: ["https://…"]`.

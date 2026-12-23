@@ -79,7 +79,7 @@ final class KeyModels {
               let apiKey = try? wallet.decryptKey(for: credential) else { return nil }
         var request = URLRequest(url: url)
         for (name, value) in ask["headers"] as? [String: String] ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
-        Credential.applyAuth(to: &request, providerId: provider.id, authMethod: credential.authMethod, apiKey: apiKey)
+        Credential.applyAuth(to: &request, providerId: provider.id, apiKey: apiKey)
         return request
     }
 

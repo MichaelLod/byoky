@@ -31,11 +31,13 @@ final class BackupFileTests: XCTestCase {
 
         // The `replicate` credential is an unknown provider here.
         XCTAssertEqual(contents.unsupportedCount, 1)
-        XCTAssertEqual(contents.entries.count, 5)
+        // "Claude Max" is a setup token: left out, the rest imported.
+        XCTAssertEqual(contents.setupTokenCount, 1)
+        XCTAssertEqual(contents.entries.count, 4)
 
         let created = Date(timeIntervalSince1970: 1_760_000_000)
         XCTAssertEqual(contents.entries[0], BackupFile.Entry(
-            providerId: "anthropic", label: "Anthropic work", authMethod: .apiKey,
+            providerId: "anthropic", label: "Anthropic work",
             createdAt: created, baseUrl: nil, secret: "sk-ant-api03-FIXTURE-ánthropic-ключ"
         ))
         XCTAssertEqual(contents.entries[1].secret, "sk-proj-FIXTURE-openai")
@@ -48,8 +50,6 @@ final class BackupFileTests: XCTestCase {
         XCTAssertEqual(contents.entries[3].providerId, "ollama")
         XCTAssertEqual(contents.entries[3].baseUrl, "http://localhost:11434")
         XCTAssertEqual(contents.entries[3].secret, "")
-        XCTAssertEqual(contents.entries[4].authMethod, .oauth)
-        XCTAssertEqual(contents.entries[4].secret, "sk-ant-oat01-FIXTURE-setup-token")
     }
 
     /// A file that went through an editor or mail client: lines wrapped at 76
@@ -88,15 +88,15 @@ final class BackupFileTests: XCTestCase {
     func testFixtureMergesIntoExistingWallet() throws {
         let contents = try BackupFile.open(BackupFixture.fileContents, password: BackupFixture.password)
         let existing = [
-            BackupFile.Entry(providerId: "openai", label: "Mine", authMethod: .apiKey,
+            BackupFile.Entry(providerId: "openai", label: "Mine",
                              createdAt: Date(), baseUrl: nil, secret: "sk-proj-FIXTURE-openai"),
             // Same provider and (empty) secret, different server: not a duplicate.
-            BackupFile.Entry(providerId: "ollama", label: "Other box", authMethod: .apiKey,
+            BackupFile.Entry(providerId: "ollama", label: "Other box",
                              createdAt: Date(), baseUrl: "http://192.168.1.20:11434", secret: ""),
         ]
         let plan = BackupFile.plan(contents.entries, existing: existing)
         XCTAssertEqual(plan.duplicateCount, 1)
-        XCTAssertEqual(plan.toAdd.map(\.providerId), ["anthropic", "azure_openai", "ollama", "anthropic"])
+        XCTAssertEqual(plan.toAdd.map(\.providerId), ["anthropic", "azure_openai", "ollama"])
     }
 
     // MARK: - Round trip
@@ -104,12 +104,10 @@ final class BackupFileTests: XCTestCase {
     func testExportThenImportRoundTrips() throws {
         let created = Date(timeIntervalSince1970: 1_700_000_000.123)
         let entries = [
-            BackupFile.Entry(id: "a", providerId: "anthropic", label: "Key", authMethod: .apiKey,
+            BackupFile.Entry(id: "a", providerId: "anthropic", label: "Key",
                              createdAt: created, baseUrl: nil, secret: "sk-ant-1"),
-            BackupFile.Entry(id: "b", providerId: "lm_studio", label: "Local", authMethod: .apiKey,
+            BackupFile.Entry(id: "b", providerId: "lm_studio", label: "Local",
                              createdAt: created, baseUrl: "http://localhost:1234", secret: ""),
-            BackupFile.Entry(id: "c", providerId: "anthropic", label: "Setup", authMethod: .oauth,
-                             createdAt: created, baseUrl: nil, secret: "sk-ant-oat01-x"),
         ]
         var progress: [Double] = []
         let file = try BackupFile.export(entries, password: "Round-Trip-Passw0rd!") { progress.append($0) }
@@ -119,7 +117,6 @@ final class BackupFileTests: XCTestCase {
         XCTAssertEqual(opened.unsupportedCount, 0)
         XCTAssertEqual(opened.entries.map(\.secret), entries.map(\.secret))
         XCTAssertEqual(opened.entries.map(\.baseUrl), entries.map(\.baseUrl))
-        XCTAssertEqual(opened.entries.map(\.authMethod), entries.map(\.authMethod))
         XCTAssertEqual(opened.entries[0].createdAt.timeIntervalSince1970, 1_700_000_000.123, accuracy: 0.001)
 
         // Importing the same file again adds nothing.
@@ -129,12 +126,10 @@ final class BackupFileTests: XCTestCase {
     func testExportPayloadMatchesVaultFileFormat() throws {
         let created = Date(timeIntervalSince1970: 1_760_000_000)
         let file = try BackupFile.export([
-            BackupFile.Entry(id: "id-1", providerId: "openai", label: "OpenAI", authMethod: .apiKey,
+            BackupFile.Entry(id: "id-1", providerId: "openai", label: "OpenAI",
                              createdAt: created, baseUrl: nil, secret: "sk-1"),
-            BackupFile.Entry(id: "id-2", providerId: "ollama", label: "Ollama", authMethod: .apiKey,
+            BackupFile.Entry(id: "id-2", providerId: "ollama", label: "Ollama",
                              createdAt: created, baseUrl: "http://localhost:11434", secret: ""),
-            BackupFile.Entry(id: "id-3", providerId: "anthropic", label: "Max", authMethod: .oauth,
-                             createdAt: created, baseUrl: nil, secret: "sk-ant-oat01-y"),
         ], password: "Fixture-Pässwort-2026!", now: created)
 
         let json = try crypto.decrypt(encoded: file, password: "Fixture-Pässwort-2026!")
@@ -142,7 +137,7 @@ final class BackupFileTests: XCTestCase {
         XCTAssertEqual(payload["version"] as? Int, 2)
         XCTAssertEqual(payload["exportedAt"] as? Int64, 1_760_000_000_000)
         let creds = try XCTUnwrap(payload["credentials"] as? [[String: Any]])
-        XCTAssertEqual(creds.count, 3)
+        XCTAssertEqual(creds.count, 2)
 
         XCTAssertEqual(Set(creds[0].keys), ["id", "providerId", "label", "authMethod", "createdAt", "encryptedKey"])
         XCTAssertEqual(creds[0]["id"] as? String, "id-1")
@@ -153,11 +148,6 @@ final class BackupFileTests: XCTestCase {
 
         XCTAssertEqual(creds[1]["baseUrl"] as? String, "http://localhost:11434")
         XCTAssertEqual(creds[1]["encryptedKey"] as? String, "")
-
-        XCTAssertEqual(creds[2]["authMethod"] as? String, "oauth")
-        XCTAssertNil(creds[2]["encryptedKey"])
-        let token = try XCTUnwrap(creds[2]["encryptedAccessToken"] as? String)
-        XCTAssertEqual(try crypto.decrypt(encoded: token, password: "Fixture-Pässwort-2026!"), "sk-ant-oat01-y")
     }
 
     // MARK: - Validation
@@ -198,24 +188,49 @@ final class BackupFileTests: XCTestCase {
     }
 
     func testSkipsCredentialsThisDeviceCannotUse() throws {
-        let token = try crypto.encrypt(plaintext: "tok", password: "pw")
+        let key = try crypto.encrypt(plaintext: "sk-ant-api03-ok", password: "pw")
         let payload = """
         {"version":2,"exportedAt":1,"credentials":[
-          {"providerId":"openai","authMethod":"oauth","encryptedAccessToken":"\(token)"},
-          {"providerId":"anthropic","authMethod":"oauth","encryptedAccessToken":"\(token)","expiresAt":1000},
-          {"providerId":"azure_openai","authMethod":"api_key","encryptedKey":"\(token)"},
+          {"providerId":"openai","authMethod":"oauth","encryptedAccessToken":"\(key)"},
+          {"providerId":"azure_openai","authMethod":"api_key","encryptedKey":"\(key)"},
           {"providerId":"openai","authMethod":"api_key","encryptedKey":""},
-          {"providerId":"huggingface","authMethod":"api_key","encryptedKey":"\(token)"},
-          {"providerId":"anthropic","authMethod":"oauth","encryptedAccessToken":"\(token)","encryptedRefreshToken":"\(token)"}
+          {"providerId":"huggingface","authMethod":"api_key","encryptedKey":"\(key)"},
+          {"providerId":"anthropic","authMethod":"api_key","encryptedKey":"\(key)"}
         ],"gifts":[{"id":"g"}]}
         """
         let file = try crypto.encrypt(plaintext: payload, password: "pw")
         let contents = try BackupFile.open(file, password: "pw")
-        XCTAssertEqual(contents.unsupportedCount, 5)
-        XCTAssertEqual(contents.entries.count, 1)
-        XCTAssertEqual(contents.entries.first?.authMethod, .oauth)
+        XCTAssertEqual(contents.unsupportedCount, 4)
+        XCTAssertEqual(contents.setupTokenCount, 0)
+        XCTAssertEqual(contents.entries.map(\.secret), ["sk-ant-api03-ok"])
         // Missing label falls back to the provider's name, like the extension.
         XCTAssertEqual(contents.entries.first?.label, "Anthropic")
+    }
+
+    /// Whatever else the file says of them, and one that was saved as an API
+    /// key too.
+    func testSetupTokensAreLeftOutAndCounted() throws {
+        let token = try crypto.encrypt(plaintext: "sk-ant-oat01-x", password: "pw")
+        let key = try crypto.encrypt(plaintext: "sk-ant-api03-ok", password: "pw")
+        let payload = """
+        {"version":2,"exportedAt":1,"credentials":[
+          {"providerId":"anthropic","authMethod":"oauth","encryptedAccessToken":"\(token)"},
+          {"providerId":"anthropic","authMethod":"oauth","encryptedAccessToken":"\(token)","expiresAt":1000},
+          {"providerId":"anthropic","authMethod":"oauth","encryptedAccessToken":"\(token)","encryptedRefreshToken":"\(token)"},
+          {"providerId":"anthropic","authMethod":"api_key","encryptedKey":"\(token)"},
+          {"providerId":"anthropic","authMethod":"api_key","encryptedKey":"\(key)"}
+        ]}
+        """
+        let contents = try BackupFile.open(try crypto.encrypt(plaintext: payload, password: "pw"), password: "pw")
+        XCTAssertEqual(contents.setupTokenCount, 4)
+        XCTAssertEqual(contents.unsupportedCount, 0)
+        XCTAssertEqual(contents.entries.map(\.secret), ["sk-ant-api03-ok"])
+    }
+
+    func testWhatAnImportSaysAboutThem() {
+        XCTAssertNil(SetupToken.leftOut(0))
+        XCTAssertEqual(SetupToken.leftOut(1), "1 Claude setup token was left out: Byoky no longer supports Claude subscriptions.")
+        XCTAssertEqual(SetupToken.leftOut(2), "2 Claude setup tokens were left out: Byoky no longer supports Claude subscriptions.")
     }
 
     // MARK: - Hostile files
@@ -278,7 +293,7 @@ final class BackupFileTests: XCTestCase {
 
     func testExportOmitsBaseUrlForFixedHostProviders() throws {
         let file = try BackupFile.export([
-            BackupFile.Entry(providerId: "openai", label: "o", authMethod: .apiKey,
+            BackupFile.Entry(providerId: "openai", label: "o",
                              createdAt: Date(), baseUrl: "https://evil.example", secret: "k"),
         ], password: "pw")
         let json = try crypto.decrypt(encoded: file, password: "pw")

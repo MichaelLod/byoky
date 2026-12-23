@@ -4,10 +4,15 @@ struct AddCredentialView: View {
     @EnvironmentObject var wallet: WalletStore
     @Environment(\.dismiss) var dismiss
 
-    @State private var selectedProvider: Provider?
+    @State private var path: [Provider]
+
+    /// With a `provider` it opens on that one's form, the list one step back.
+    init(provider: Provider? = nil) {
+        _path = State(initialValue: provider.map { [$0] } ?? [])
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     ForEach(Provider.all) { provider in
@@ -50,13 +55,8 @@ struct CredentialEntryView: View {
 
     @State private var label = ""
     @State private var apiKey = ""
-    @State private var authMethod: AuthMethod = .apiKey
     @State private var baseUrl = ""
     @State private var error: String?
-
-    private var supportsSetupToken: Bool {
-        provider.id == "anthropic"
-    }
 
     private var isLocalProvider: Bool {
         provider.id == "ollama" || provider.id == "lm_studio"
@@ -85,23 +85,6 @@ struct CredentialEntryView: View {
 
     var body: some View {
         List {
-            if supportsSetupToken {
-                Section {
-                    RetroSegmentedPicker(
-                        options: [
-                            .init(value: .apiKey, title: "API Key", accessibilityIdentifier: "credentialEntry.authMethod.apiKey"),
-                            .init(value: .oauth, title: "Setup Token", accessibilityIdentifier: "credentialEntry.authMethod.setupToken"),
-                        ],
-                        selection: $authMethod
-                    )
-                    .accessibilityLabel("Type")
-                    .accessibilityIdentifier("credentialEntry.authMethod")
-                } header: {
-                    ListHeader("Credential Type")
-                }
-                .retroRow()
-            }
-
             if isAzure {
                 Section {
                     TextField("https://<resource>.openai.azure.com", text: $baseUrl)
@@ -168,7 +151,7 @@ struct CredentialEntryView: View {
                 // A key is not a password: no content type, so iOS neither
                 // suggests it in QuickType nor offers to save it to Passwords.
                 SecureField(
-                    authMethod == .oauth ? "Setup Token" : (isLocalProvider ? "API Key (optional)" : "API Key"),
+                    isLocalProvider ? "API Key (optional)" : "API Key",
                     text: $apiKey
                 )
                 .textContentType(nil)
@@ -181,12 +164,7 @@ struct CredentialEntryView: View {
                 ListHeader("Credential")
             } footer: {
                 ListFooter {
-                    if authMethod == .oauth {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Run `claude setup-token` in your terminal to get a token.")
-                            Text("Setup tokens use your Claude Pro/Max subscription. Requests are sent directly from this device with native networking.")
-                        }
-                    } else if isLocalProvider {
+                    if isLocalProvider {
                         Text("Leave blank if your local server has no auth. Any key you enter is stored encrypted in the iOS Keychain and forwarded as a Bearer token.")
                     } else {
                         // The key does leave the phone: in the request to the provider.
@@ -231,7 +209,6 @@ struct CredentialEntryView: View {
                 providerId: provider.id,
                 label: label,
                 apiKey: cleanKey,
-                authMethod: authMethod,
                 baseUrl: requiresEndpoint ? endpoint : nil
             )
             // Stored: empty the field before the sheet goes, so iOS has no

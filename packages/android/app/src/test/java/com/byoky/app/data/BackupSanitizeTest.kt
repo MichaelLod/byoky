@@ -26,7 +26,7 @@ class BackupSanitizeTest {
         baseUrl: String? = null,
         createdAt: Long = 1_700_000_000_000L,
         authMethod: String = "api_key",
-    ) = BackupFile.FileEntry(providerId, providerId, authMethod, createdAt, baseUrl, "x", hasRefreshToken = false, expiresAt = null)
+    ) = BackupFile.FileEntry(providerId, providerId, authMethod, createdAt, baseUrl, "x")
 
     @Test
     fun fixedHostProvidersNeverKeepABaseUrl() {
@@ -128,8 +128,8 @@ class BackupSanitizeTest {
         val password = "Export-Passw0rd!"
         val file = BackupFile.encode(
             listOf(
-                BackupFile.PlainCredential("openai", "o", AuthMethod.API_KEY, 1, "https://stale.example", ""),
-                BackupFile.PlainCredential("ollama", "l", AuthMethod.API_KEY, 1, "http://localhost:11434/", ""),
+                BackupFile.PlainCredential("openai", "o", 1, "https://stale.example", ""),
+                BackupFile.PlainCredential("ollama", "l", 1, "http://localhost:11434/", ""),
             ),
             password,
         )
@@ -143,7 +143,7 @@ class BackupSanitizeTest {
     fun decryptingKeysStopsWhenCancelled() = runBlocking {
         val password = "Cancel-Passw0rd!"
         val secret = CryptoService.encrypt("sk-test", password)
-        val entries = List(200) { BackupFile.FileEntry("openai", "k$it", "api_key", 0, null, secret, false, null) }
+        val entries = List(200) { BackupFile.FileEntry("openai", "k$it", "api_key", 0, null, secret) }
         val done = AtomicInteger(0)
         val job = launch(Dispatchers.Default) {
             BackupFile.decryptSecrets(entries, password) { done.incrementAndGet() }

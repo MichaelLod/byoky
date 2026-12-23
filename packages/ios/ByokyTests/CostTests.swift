@@ -18,7 +18,6 @@ final class CostTests: XCTestCase {
             )
             let cost = TranslationEngine.shared.costOf(
                 usage, providerId: try XCTUnwrap(c["providerId"] as? String), model: c["model"] as? String,
-                authMethod: try XCTUnwrap(AuthMethod(rawValue: c["authMethod"] as? String ?? "")),
                 at: try XCTUnwrap(ISO8601DateFormatter().date(from: c["at"] as? String ?? ""))
             )
             let expect = c["expect"] as? [String: Any]

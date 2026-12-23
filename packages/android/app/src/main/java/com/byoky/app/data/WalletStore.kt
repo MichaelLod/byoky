@@ -268,7 +268,7 @@ class WalletStore(
      * wallet.
      */
     suspend fun unlock(password: String): UnlockResult =
-        withContext(Dispatchers.Default) { unlockBlocking(password, checkTypedPassword(password)) }
+        withContext(Dispatchers.Default) { openWallet(password, checkTypedPassword(password)) }
 
     /**
      * Re-check the master password right before a sensitive action (export;
@@ -307,12 +307,13 @@ class WalletStore(
     }
 
     /** The rest of an unlock, once [password] was checked with [result]. */
-    private fun unlockBlocking(password: String, result: UnlockResult): UnlockResult {
+    private suspend fun openWallet(password: String, result: UnlockResult): UnlockResult {
         if (result != UnlockResult.Success) return result
 
         masterPassword = password
         awaitLaunchCleanup()
         loadCredentials()
+        deleteSetupTokens()
         pruneRemovedProviders()
         loadGroups()
         clearStalePins()
@@ -423,7 +424,7 @@ class WalletStore(
         val wallet = walletFingerprint()
         if (_status.value != WalletStatus.LOCKED || wallet == null) return@withContext null
         when (val released = biometric.release(cipher, wallet)) {
-            is BiometricUnlock.Release.Password -> unlockBlocking(released.value, checkPassword(released.value))
+            is BiometricUnlock.Release.Password -> openWallet(released.value, checkPassword(released.value))
             BiometricUnlock.Release.Refused -> null
         }
     }
@@ -520,16 +521,21 @@ class WalletStore(
     /**
      * Add a credential. Encrypting the key is a 600k-iteration PBKDF2, so the
      * whole thing runs on [Dispatchers.Default]; safe to call from the UI.
+     *
+     * An Anthropic key takes the place of what is left of Claude setup
+     * tokens: in the list, since an app without a group uses its provider's
+     * first key, and in the groups that named one.
      */
-    suspend fun addCredential(providerId: String, label: String, apiKey: String, authMethod: AuthMethod = AuthMethod.API_KEY, baseUrl: String? = null) = withContext(Dispatchers.Default) {
+    suspend fun addCredential(providerId: String, label: String, apiKey: String, baseUrl: String? = null) = withContext(Dispatchers.Default) {
         val password = masterPassword ?: throw IllegalStateException("Wallet locked")
+        require(!SetupToken.matches(apiKey)) { SetupToken.REFUSAL }
         val key = ApiKeyFormat.normalize(apiKey) ?: throw IllegalArgumentException(ApiKeyFormat.INVALID_MESSAGE)
         // Fixed-host providers never keep a base URL; the others must have a safe one.
         val safeBaseUrl = CredentialBaseUrl.normalize(providerId, baseUrl)
         if (CredentialBaseUrl.isRequired(providerId) && safeBaseUrl == null) {
             throw IllegalArgumentException("A valid server URL is required for this provider")
         }
-        val credential = Credential(providerId = providerId, label = label, authMethod = authMethod, baseUrl = safeBaseUrl)
+        val credential = Credential(providerId = providerId, label = label, baseUrl = safeBaseUrl)
         // Local providers may legitimately ship with an empty key
         // (unauthenticated server). Only persist ciphertext when a key was
         // actually supplied — decryptKey handles the missing-entry case.
@@ -537,7 +543,33 @@ class WalletStore(
             val encrypted = CryptoService.encrypt(key, password)
             prefs.edit().putString("key_${credential.id}", encrypted).apply()
         }
-        _credentials.update { it + credential }
+        fun isReplaced(it: Credential) = it.isRetired && it.providerId == providerId
+        _credentials.update { list ->
+            val at = list.indexOfFirst(::isReplaced).takeIf { it >= 0 } ?: list.size
+            list.take(at) + credential + list.drop(at)
+        }
+        saveCredentials()
+        val retired = _credentials.value.filter(::isReplaced).mapTo(HashSet()) { it.id }
+        if (retired.isNotEmpty()) replaceRetired(retired, credential.id)
+    }
+
+    /**
+     * Move the groups from the entries of [retired] setup tokens to the new
+     * key [id], then remove those. When the groups can't be saved, both stay
+     * as they were: the key has been added all the same.
+     */
+    private suspend fun replaceRetired(retired: Set<String>, id: String) {
+        val before = _groups.value
+        try {
+            _groups.value = movedToKey(before, retired, id)
+            if (_groups.value != before) saveGroups()
+        } catch (_: Exception) {
+            _groups.value = before
+            return
+        }
+        // In case one couldn't be at the unlock: with its entry gone nothing would try again.
+        deleteSetupTokens()
+        _credentials.update { list -> list.filterNot { it.id in retired } }
         saveCredentials()
     }
 
@@ -552,7 +584,8 @@ class WalletStore(
     /**
      * Unpin groups from keys that no longer exist, so they fall back to any
      * key of their provider instead of failing (the extension does the same
-     * on removal).
+     * on removal). What is left of a setup token exists, so its groups keep
+     * their pin.
      */
     private fun clearStalePins() {
         val ids = _credentials.value.mapTo(HashSet()) { it.id }
@@ -603,7 +636,18 @@ class WalletStore(
      */
     fun hasSecret(credentialId: String): Boolean = prefs.contains("key_$credentialId")
 
+    /**
+     * The key to send. Never a setup token ([SetupToken.Stored]), also while
+     * one couldn't be deleted yet (see [deleteSetupTokens]).
+     */
     fun decryptKey(credential: Credential): String {
+        if (credential.isRetired) throw SetupToken.Stored()
+        val secret = readSecret(credential)
+        if (SetupToken.matches(secret)) throw SetupToken.Stored()
+        return secret
+    }
+
+    private fun readSecret(credential: Credential): String {
         val password = masterPassword ?: throw IllegalStateException("Wallet locked")
         val encrypted = prefs.getString("key_${credential.id}", null)
         if (encrypted == null) {
@@ -634,7 +678,7 @@ class WalletStore(
         if (masterPassword == null) throw IllegalStateException("Wallet locked")
         credentials.map { cred ->
             async(Dispatchers.Default) {
-                try { decryptKey(cred) } catch (_: Exception) { null }.also { onStep() }
+                try { readSecret(cred) } catch (_: Exception) { null }.also { onStep() }
             }
         }.awaitAll()
     }
@@ -646,6 +690,10 @@ class WalletStore(
      * credentials are not touched. Encryption runs in parallel on
      * [Dispatchers.Default]; the final write is not cancellable so a
      * half-written import can't happen.
+     *
+     * A key is dated before what is left of its provider's setup tokens:
+     * automatic routing takes a provider's newest key, and a newer one from
+     * a file would get the token's apps, and their bill.
      */
     suspend fun addImportedCredentials(
         items: List<BackupFile.PlainCredential>,
@@ -658,13 +706,13 @@ class WalletStore(
                 async(Dispatchers.Default) {
                     require(item.id !in existingIds) { "Credential id collision" }
                     require(ApiKeyFormat.isValid(item.secret)) { ApiKeyFormat.INVALID_MESSAGE }
+                    require(!SetupToken.matches(item.secret)) { SetupToken.REFUSAL }
                     val safeBaseUrl = CredentialBaseUrl.normalize(item.providerId, item.baseUrl)
                     require(!CredentialBaseUrl.isRequired(item.providerId) || safeBaseUrl != null) { "Unsafe server URL" }
                     val credential = Credential(
                         id = item.id,
                         providerId = item.providerId,
                         label = item.label,
-                        authMethod = item.authMethod,
                         createdAt = minOf(item.createdAt, System.currentTimeMillis()),
                         baseUrl = safeBaseUrl,
                     )
@@ -681,7 +729,11 @@ class WalletStore(
             val editor = prefs.edit()
             prepared.forEach { (cred, encrypted) -> if (encrypted != null) editor.putString("key_${cred.id}", encrypted) }
             if (!editor.commit()) throw IllegalStateException("Could not save the imported keys")
-            val added = prepared.map { it.first }
+            val retired = _credentials.value.filter { it.isRetired }
+            val added = prepared.map { (cred, _) ->
+                val before = retired.filter { it.providerId == cred.providerId }.minOfOrNull { it.createdAt - 1 }
+                cred.copy(createdAt = minOf(cred.createdAt, before ?: Long.MAX_VALUE))
+            }
             _credentials.update { it + added }
             saveCredentials()
             added
@@ -1137,6 +1189,40 @@ class WalletStore(
     }
 
     /**
+     * Delete the Claude setup tokens an earlier version stored. Their entries
+     * stay, without a token, until the user decides what their apps use (see
+     * [Credential.isRetired]). Runs on every unlock, off the main thread: a
+     * write that failed is tried again, and one with nothing to do is none.
+     *
+     * 1.2.0 also let one through as an API key. Looking for those takes a
+     * PBKDF2 per Anthropic key, so that is done once per wallet; none can be
+     * added since.
+     */
+    private suspend fun deleteSetupTokens() {
+        try {
+            val checked = prefs.getBoolean(SETUP_TOKENS_CHECKED_KEY, false)
+            if (!checked) {
+                val keys = _credentials.value.keys.filter { it.providerId == "anthropic" }
+                val tokens = keys.zip(decryptSecrets(keys))
+                    .mapNotNullTo(HashSet()) { (key, secret) -> key.id.takeIf { secret != null && SetupToken.matches(secret) } }
+                _credentials.update { list -> list.map { if (it.id in tokens) it.copy(authMethod = AuthMethod.OAUTH) else it } }
+            }
+            val retired = _credentials.value.filter { it.isRetired }
+            if (checked && retired.isEmpty()) return
+            // One write, so that no entry loses its token without saying what it was.
+            val editor = prefs.edit()
+            if (!checked) editor.putString("credentials", credentialsJson()).putBoolean(SETUP_TOKENS_CHECKED_KEY, true)
+            retired.forEach { credential ->
+                prefs.getString("key_${credential.id}", null)?.let(secretCache::remove)
+                editor.remove("key_${credential.id}")
+            }
+            editor.commit()
+        } catch (_: Exception) {
+            // The vault's Keystore key failed; nothing uses the tokens meanwhile.
+        }
+    }
+
+    /**
      * Drop any stored credentials that reference providers we've removed from
      * the registry (replicate, huggingface, the legacy "azure-openai" id).
      * Runs once per unlock; cheap if there's nothing to do.
@@ -1294,6 +1380,7 @@ class WalletStore(
         class ProviderInvalid : GroupError("Invalid provider")
         class CredentialNotFound : GroupError("Credential not found")
         class CredentialMismatch : GroupError("Credential does not match provider")
+        class CredentialRetired : GroupError("Claude setup tokens are no longer supported. Pick an API key.")
         class BackupProviderInvalid : GroupError("Invalid backup provider")
         class BackupKeyNotFound : GroupError("Backup key not found")
         class BackupKeyMismatch : GroupError("Backup key does not match its provider")
@@ -1309,7 +1396,7 @@ class WalletStore(
         if (backup.credentialId != null) {
             val key = _credentials.value.firstOrNull { it.id == backup.credentialId } ?: throw GroupError.BackupKeyNotFound()
             if (key.providerId != backup.providerId) throw GroupError.BackupKeyMismatch()
-            if (key.authMethod != AuthMethod.API_KEY) throw GroupError.BackupNotAnApiKey()
+            if (key.isRetired) throw GroupError.BackupNotAnApiKey()
         }
         return backup.copy(model = backup.model?.trim()?.ifEmpty { null })
     }
@@ -1328,6 +1415,7 @@ class WalletStore(
             val cred = _credentials.value.firstOrNull { it.id == credentialId }
                 ?: throw GroupError.CredentialNotFound()
             if (cred.providerId != providerId) throw GroupError.CredentialMismatch()
+            if (cred.isRetired) throw GroupError.CredentialRetired()
         }
         if (_groups.value.any { it.name.equals(trimmed, ignoreCase = true) }) {
             throw GroupError.NameDuplicate()
@@ -1392,6 +1480,8 @@ class WalletStore(
             val cred = _credentials.value.firstOrNull { it.id == credentialId }
                 ?: throw GroupError.CredentialNotFound()
             if (cred.providerId != next.providerId) throw GroupError.CredentialMismatch()
+            // A group on one may stay there, but none is moved to it.
+            if (cred.isRetired && credentialId != _groups.value[idx].credentialId) throw GroupError.CredentialRetired()
             next = next.copy(credentialId = credentialId)
         }
         if (unsetModel) {
@@ -1428,6 +1518,10 @@ class WalletStore(
 
     private fun saveCredentials() {
         limitedKeys.clear()
+        prefs.edit().putString("credentials", credentialsJson()).apply()
+    }
+
+    private fun credentialsJson(): String {
         val arr = JSONArray()
         _credentials.value.forEach { c ->
             arr.put(JSONObject().apply {
@@ -1439,7 +1533,7 @@ class WalletStore(
                 c.baseUrl?.let { put("baseUrl", it) }
             })
         }
-        prefs.edit().putString("credentials", arr.toString()).apply()
+        return arr.toString()
     }
 
     private fun loadSessions() {
@@ -1731,6 +1825,7 @@ class WalletStore(
         private const val MAX_LOG_ENTRIES = 500
 
         private const val AUTO_LOCK_KEY = "autoLockMinutes"
+        private const val SETUP_TOKENS_CHECKED_KEY = "setupTokensChecked"
         private const val IDLE_CHECK_INTERVAL_MS = 10_000L
         private const val SITE_DATA_CLEANER_TIMEOUT_MS = 30_000L
 

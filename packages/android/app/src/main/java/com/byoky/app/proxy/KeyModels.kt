@@ -77,7 +77,7 @@ class KeyModels(waitMs: Long = 5_000, private val now: () -> Long = System::curr
 
                 val headers = mutableMapOf<String, String>()
                 ask.optJSONObject("headers")?.let { h -> h.keys().forEach { headers[it.lowercase()] = h.getString(it) } }
-                ProviderAuth.apply(headers, providerId, credential.authMethod, wallet.decryptKey(credential))
+                ProviderAuth.apply(headers, providerId, wallet.decryptKey(credential))
                 val request = Request.Builder().url(url).apply { headers.forEach { (name, value) -> header(name, value) } }.build()
                 val body = client.newCall(request).execute().use { if (it.code == 200) it.body?.string() else null }
                     ?: return@withContext null

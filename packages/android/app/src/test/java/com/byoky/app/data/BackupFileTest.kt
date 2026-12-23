@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -70,8 +71,10 @@ class BackupFileTest {
     fun classifiesWhatAndroidCanUse() {
         val entries = BackupFile.decode(fixture(), fixturePassword).associateBy { it.label }
         val now = 1761000200000L
-        assertEquals(AuthMethod.API_KEY, BackupFile.sanitize(entries.getValue("Anthropic main"), now)?.authMethod)
-        assertEquals(AuthMethod.OAUTH, BackupFile.sanitize(entries.getValue("Claude setup token"), now)?.authMethod)
+        assertNotNull(BackupFile.sanitize(entries.getValue("Anthropic main"), now))
+        // Left out, and counted by itself.
+        assertNull(BackupFile.sanitize(entries.getValue("Claude setup token"), now))
+        assertEquals(listOf("Claude setup token"), entries.values.filter { it.isSetupToken }.map { it.label })
         // Refreshable OAuth login: Android has no refresh flow.
         assertNull(BackupFile.sanitize(entries.getValue("Gemini OAuth login"), now))
         // Retired provider.
@@ -140,10 +143,10 @@ class BackupFileTest {
     fun kotlinExportRoundTripsThroughImport() = runBlocking {
         val password = "Round-Trip-Passw0rd!"
         val original = listOf(
-            BackupFile.PlainCredential("anthropic", "Work key", AuthMethod.API_KEY, 1700000000001, null, "sk-ant-api03-RT-1"),
-            BackupFile.PlainCredential("anthropic", "Claude Max", AuthMethod.OAUTH, 1700000000002, null, "sk-ant-oat01-RT-2"),
-            BackupFile.PlainCredential("ollama", "Home server", AuthMethod.API_KEY, 1700000000003, "http://localhost:11434", ""),
-            BackupFile.PlainCredential("openai", "Ünïcode label", AuthMethod.API_KEY, 1700000000004, null, "sk-proj-RT-4 ✓"),
+            BackupFile.PlainCredential("anthropic", "Work key", 1700000000001, null, "sk-ant-api03-RT-1"),
+            BackupFile.PlainCredential("gemini", "Gemini", 1700000000002, null, "AIza-RT-2"),
+            BackupFile.PlainCredential("ollama", "Home server", 1700000000003, "http://localhost:11434", ""),
+            BackupFile.PlainCredential("openai", "Ünïcode label", 1700000000004, null, "sk-proj-RT-4 ✓"),
         )
         var steps = 0
         val file = BackupFile.encode(original, password, exportedAt = 1700000009999) { synchronized(this) { steps++ } }
@@ -157,17 +160,13 @@ class BackupFileTest {
         val first = payload.getJSONArray("credentials").getJSONObject(0)
         assertEquals("api_key", first.getString("authMethod"))
         assertTrue(first.has("encryptedKey"))
-        val oauth = payload.getJSONArray("credentials").getJSONObject(1)
-        assertEquals("oauth", oauth.getString("authMethod"))
-        assertTrue(oauth.has("encryptedAccessToken"))
-        assertFalse(oauth.has("encryptedKey"))
         assertEquals("", payload.getJSONArray("credentials").getJSONObject(2).getString("encryptedKey"))
 
         val entries = BackupFile.decode(file, password)
         val secrets = BackupFile.decryptSecrets(entries, password)
         val restored = entries.mapIndexed { i, e ->
             val safe = BackupFile.sanitize(e)!!
-            BackupFile.PlainCredential(e.providerId, e.label, safe.authMethod, safe.createdAt, safe.baseUrl, secrets[i])
+            BackupFile.PlainCredential(e.providerId, e.label, safe.createdAt, safe.baseUrl, secrets[i])
         }
         assertEquals(original.map { it.copy(id = "") }, restored.map { it.copy(id = "") })
 
@@ -177,21 +176,21 @@ class BackupFileTest {
     @Test
     fun mergeSkipsExactDuplicatesAndNeverReusesIds() {
         val existing = listOf(
-            BackupFile.PlainCredential("anthropic", "Mine", AuthMethod.API_KEY, 1, null, "sk-ant-same", id = "existing-1"),
-            BackupFile.PlainCredential("ollama", "Desk", AuthMethod.API_KEY, 1, "http://10.0.0.1:11434", "", id = "existing-2"),
+            BackupFile.PlainCredential("anthropic", "Mine", 1, null, "sk-ant-same", id = "existing-1"),
+            BackupFile.PlainCredential("ollama", "Desk", 1, "http://10.0.0.1:11434", "", id = "existing-2"),
         )
         val candidates = listOf(
             // Same provider + secret: duplicate even with another label.
-            BackupFile.PlainCredential("anthropic", "Theirs", AuthMethod.API_KEY, 2, null, "sk-ant-same", id = "existing-1"),
+            BackupFile.PlainCredential("anthropic", "Theirs", 2, null, "sk-ant-same", id = "existing-1"),
             // Same secret, different provider: not a duplicate.
-            BackupFile.PlainCredential("openai", "Other", AuthMethod.API_KEY, 2, null, "sk-ant-same"),
+            BackupFile.PlainCredential("openai", "Other", 2, null, "sk-ant-same"),
             // Keyless local server at another address: not a duplicate.
-            BackupFile.PlainCredential("ollama", "Laptop", AuthMethod.API_KEY, 2, "http://10.0.0.2:11434", ""),
+            BackupFile.PlainCredential("ollama", "Laptop", 2, "http://10.0.0.2:11434", ""),
             // Keyless local server at the same address: duplicate.
-            BackupFile.PlainCredential("ollama", "Desk again", AuthMethod.API_KEY, 2, "http://10.0.0.1:11434", ""),
-            BackupFile.PlainCredential("gemini", "New", AuthMethod.API_KEY, 2, null, "AIza-new"),
+            BackupFile.PlainCredential("ollama", "Desk again", 2, "http://10.0.0.1:11434", ""),
+            BackupFile.PlainCredential("gemini", "New", 2, null, "AIza-new"),
             // Repeated inside the file itself.
-            BackupFile.PlainCredential("gemini", "New copy", AuthMethod.API_KEY, 2, null, "AIza-new"),
+            BackupFile.PlainCredential("gemini", "New copy", 2, null, "AIza-new"),
         )
         val plan = BackupFile.merge(candidates, existing)
         assertEquals(listOf("Other", "Laptop", "New"), plan.toAdd.map { it.label })
@@ -204,8 +203,8 @@ class BackupFileTest {
     @Test
     fun fileCredentialsGetFreshIdsEvenWhenTheyMatchStoredOnes() {
         val plan = BackupFile.merge(
-            listOf(BackupFile.PlainCredential("openai", "A", AuthMethod.API_KEY, 1, null, "sk-1", id = "same-id")),
-            listOf(BackupFile.PlainCredential("openai", "B", AuthMethod.API_KEY, 1, null, "sk-2", id = "same-id")),
+            listOf(BackupFile.PlainCredential("openai", "A", 1, null, "sk-1", id = "same-id")),
+            listOf(BackupFile.PlainCredential("openai", "B", 1, null, "sk-2", id = "same-id")),
         )
         assertEquals(1, plan.toAdd.size)
         assertNotEquals("same-id", plan.toAdd.single().id)
@@ -226,7 +225,7 @@ class BackupFileTest {
             expected.put(JSONObject()
                 .put("providerId", it.providerId)
                 .put("label", it.label)
-                .put("authMethod", BackupFile.authMethodName(it.authMethod))
+                .put("authMethod", "api_key")
                 .put("baseUrl", it.baseUrl ?: JSONObject.NULL)
                 .put("secret", it.secret))
         }

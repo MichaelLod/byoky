@@ -79,8 +79,8 @@ android {
         buildConfig = true
     }
 
-    // Test vectors shared with core and iOS (endpoint policy, setup-token
-    // shaping), so the JVM tests read the same file instead of a copy.
+    // Test vectors shared with core and iOS (endpoint policy, routing,
+    // costs), so the JVM tests read the same file instead of a copy.
     sourceSets {
         getByName("test") {
             resources.srcDir("../../core/tests/vectors")

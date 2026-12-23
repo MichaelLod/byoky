@@ -42,8 +42,6 @@ struct UpstreamCall {
     let model: String?
     let pricing: RequestPricing
     let request: URLRequest
-    /// Tool names to give back in the reply (`ClaudeCodeShaping`).
-    let toolNameMap: [String: String]
     /// Set when the reply has to be translated back.
     let translationContext: String?
     /// The app's URL, with the credential's own host in place of a placeholder.
@@ -139,23 +137,17 @@ struct UpstreamCall {
 
         let key = try apiKey(credential)
 
-        // Setup tokens only work for Claude-Code-shaped requests. Binary
-        // and form bodies are forwarded as they are.
-        var toolNameMap: [String: String] = [:]
+        // Binary and form bodies are forwarded as they are.
         if let text = body?.asText {
-            var shaped: String? = text
-            if ClaudeCodeShaping.applies(providerId: providerId, authMethod: credential.authMethod) {
-                (shaped, toolNameMap) = ClaudeCodeShaping.shape(body: text)
-            }
-            body = injectStreamUsageOptions(providerId: providerId, body: shaped).map(ProxyBody.text)
+            body = injectStreamUsageOptions(providerId: providerId, body: text).map(ProxyBody.text)
         }
 
         // Embeddings, audio and the like keep the app's model.
         let pinned = pin.flatMap { ProxyPolicy.isModelPinnableRequest(url: app.url) ? $0 : nil }
         return UpstreamCall(
             credential: credential, providerId: providerId, model: sent.model, pricing: sent.pricing,
-            request: request(app, to: url, body: body, providerId: providerId, credential: credential, key: key, timeout: timeout),
-            toolNameMap: toolNameMap, translationContext: nil, appURL: appURL,
+            request: request(app, to: url, body: body, providerId: providerId, key: key, timeout: timeout),
+            translationContext: nil, appURL: appURL,
             loggedURL: appURL, actualProviderId: nil, actualModel: pinned
         )
     }
@@ -200,22 +192,14 @@ struct UpstreamCall {
         let sent = read(app.method, rewritten, .text(body))
         let key = try apiKey(credential)
 
-        // A setup-token destination needs the translated (now Anthropic-
-        // shaped) body in Claude Code shape too.
-        var toolNameMap: [String: String] = [:]
-        if ClaudeCodeShaping.applies(providerId: destination, authMethod: credential.authMethod) {
-            let shaped = ClaudeCodeShaping.shape(body: body)
-            body = shaped.body ?? body
-            toolNameMap = shaped.toolNameMap
-        }
         body = injectStreamUsageOptions(providerId: destination, body: body) ?? body
 
         return UpstreamCall(
             credential: credential, providerId: destination, model: sent.model, pricing: sent.pricing,
             // The app's anthropic-version belongs to the source dialect.
-            request: request(app, to: url, body: .text(body), providerId: destination, credential: credential, key: key,
+            request: request(app, to: url, body: .text(body), providerId: destination, key: key,
                              timeout: timeout, excluding: ["anthropic-version"]),
-            toolNameMap: toolNameMap, translationContext: context, appURL: app.url,
+            translationContext: context, appURL: app.url,
             loggedURL: rewritten, actualProviderId: destination, actualModel: translation.dstModel
         )
     }
@@ -251,9 +235,9 @@ struct UpstreamCall {
 
         return UpstreamCall(
             credential: credential, providerId: destination, model: sent.model, pricing: sent.pricing,
-            request: request(app, to: url, body: body, providerId: destination, credential: credential, key: key,
+            request: request(app, to: url, body: body, providerId: destination, key: key,
                              timeout: timeout, excluding: ["anthropic-version"]),
-            toolNameMap: [:], translationContext: nil, appURL: app.url,
+            translationContext: nil, appURL: app.url,
             loggedURL: rewritten, actualProviderId: destination, actualModel: pin
         )
     }
@@ -289,7 +273,7 @@ struct UpstreamCall {
     /// The app's allowed headers (see `ProxyPolicy.forwardedHeaders`), a form
     /// body's own Content-Type with its boundary, and the key.
     private static func request(
-        _ app: AppRequest, to url: URL, body: ProxyBody?, providerId: String, credential: Credential, key: String,
+        _ app: AppRequest, to url: URL, body: ProxyBody?, providerId: String, key: String,
         timeout: TimeInterval, excluding: Set<String> = []
     ) -> URLRequest {
         var request = URLRequest(url: url)
@@ -302,7 +286,7 @@ struct UpstreamCall {
         if let contentType = body?.contentTypeOverride {
             request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         }
-        Credential.applyAuth(to: &request, providerId: providerId, authMethod: credential.authMethod, apiKey: key)
+        Credential.applyAuth(to: &request, providerId: providerId, apiKey: key)
         return request
     }
 
@@ -342,13 +326,13 @@ struct UpstreamCall {
 
 extension UpstreamCall {
     /// What this call cost with `usage`, or nil without a known price. A
-    /// local server and a setup token cost nothing extra whatever was asked.
+    /// local server costs nothing whatever was asked.
     func cost(of usage: UsageParser.TokenUsage, at date: Date) -> RequestCost? {
-        if !Provider.isLocal(providerId), credential.authMethod != .oauth {
+        if !Provider.isLocal(providerId) {
             if pricing.free { return .microDollars(0) }
             if pricing.unpriced != nil { return nil }
         }
-        return TranslationEngine.shared.costOf(usage, providerId: providerId, model: pricing.model, authMethod: credential.authMethod, at: date)
+        return TranslationEngine.shared.costOf(usage, providerId: providerId, model: pricing.model, at: date)
     }
 
     /// What it may cost, for the check of a dollar cap.

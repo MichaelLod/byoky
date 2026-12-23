@@ -29,11 +29,19 @@ final class KeychainService {
 
     private init() {}
 
+    #if DEBUG
+    /// Tests throw here, to see what a write or delete that fails leaves behind.
+    var fault: ((_ key: String) throws -> Void)?
+    #endif
+
     // MARK: - Raw Data
 
     /// Update the item in place, or add it if it doesn't exist yet. Never
     /// deletes first, so a failed write leaves the previous value intact.
     func save(key: String, data: Data) throws {
+        #if DEBUG
+        try fault?(key)
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -95,6 +103,9 @@ final class KeychainService {
     }
 
     func delete(key: String) throws {
+        #if DEBUG
+        try fault?(key)
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

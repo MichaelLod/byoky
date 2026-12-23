@@ -857,11 +857,12 @@ final class BridgeHarness: NSObject, WKNavigationDelegate {
         provider: String = "openai",
         baseUrl: String? = nil,
         pinnedModel: String? = nil,
+        password: String = "e2e-\(UUID().uuidString)",
         maxTranslatedErrorBytes: Int = NativeBridgeHandler.defaultMaxTranslatedErrorBytes
     ) async throws -> BridgeHarness {
         let wallet = WalletStore.shared
         try XCTSkipUnless(wallet.status == .uninitialized, "needs a simulator without a wallet")
-        try wallet.createPassword("e2e-\(UUID().uuidString)")
+        try wallet.createPassword(password)
         StubUpstream.reset()
         let harness = BridgeHarness(wallet: wallet, maxTranslatedErrorBytes: maxTranslatedErrorBytes)
         test.addTeardownBlock { @MainActor in

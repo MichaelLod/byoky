@@ -29,7 +29,9 @@ struct RoutingResolver {
     ///      group binding. Skipped when a group is set (group intent wins).
     ///
     /// Returns `nil` (signaling "no credential available") only when none of
-    /// the above yields a usable credential.
+    /// the above yields a usable credential, or when the way leads to what is
+    /// left of a Claude setup token (`isRetired`). The app then waits for the
+    /// user, rather than running up a bill on another key.
     ///
     /// A group's credential pin only counts when that key belongs to the
     /// group's provider (core's `pinnedCredential`): groups aren't integrity
@@ -41,6 +43,30 @@ struct RoutingResolver {
         group: Group?,
         credentials: [Credential],
         engine: TranslationEngine = .shared
+    ) -> RoutingDecision? {
+        let picked = pick(requestedProviderId: requestedProviderId, requestedModel: requestedModel,
+                          group: group, credentials: credentials, engine: engine)
+        return picked?.credential.isRetired == true ? nil : picked
+    }
+
+    /// Whether `resolve` found nothing because the way leads to a Claude
+    /// setup token (core's `isRouteRetired`).
+    static func isRetired(
+        requestedProviderId: String,
+        group: Group?,
+        credentials: [Credential],
+        engine: TranslationEngine = .shared
+    ) -> Bool {
+        pick(requestedProviderId: requestedProviderId, requestedModel: nil,
+             group: group, credentials: credentials, engine: engine)?.credential.isRetired == true
+    }
+
+    private static func pick(
+        requestedProviderId: String,
+        requestedModel: String?,
+        group: Group?,
+        credentials: [Credential],
+        engine: TranslationEngine
     ) -> RoutingDecision? {
         // 1. Cross-family translation.
         if let cross = tryCrossFamily(
@@ -355,7 +381,9 @@ struct RoutingResolver {
     }
 
     /// Human-readable message for a PROVIDER_UNAVAILABLE proxy error
-    /// (core's `buildNoCredentialMessage`). Three cases:
+    /// (core's `buildNoCredentialMessage`). `retired`: a Claude setup token
+    /// served the app (`isRetired`), which comes before the other cases, and
+    /// `userCredentialProviderIds` doesn't count what is left of one:
     ///   1. The app's group routes to a provider the user has no key for,
     ///      or has a key for but no model to translate with.
     ///   2. The user has keys, just not for the requested provider.
@@ -364,8 +392,10 @@ struct RoutingResolver {
         requestedProviderId: String,
         userCredentialProviderIds: [String],
         group: Group?,
+        retired: Bool = false,
         engine: TranslationEngine = .shared
     ) -> String {
+        if retired { return retiredMessage }
         let req = requestedProviderId
         // An empty providerId means the sentinel default group — no routing,
         // so treat as if no group were set.
@@ -383,6 +413,8 @@ struct RoutingResolver {
         }
         return "No API keys in your wallet. Add a key for any provider to get started."
     }
+
+    static let retiredMessage = "This app used a Claude setup token. Byoky no longer supports Claude subscriptions, because Anthropic's terms don't allow it. Add an Anthropic API key to your wallet."
 
     /// A provider's display name ("Ollama (local)"), or its id when unknown.
     private static func providerName(_ providerId: String) -> String {
