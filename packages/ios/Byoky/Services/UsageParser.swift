@@ -135,8 +135,10 @@ enum UsageParser {
         }
 
         // OpenAI Responses API: `usage` with input/output tokens; in streams
-        // the final `response.completed` event carries the whole response.
-        let responsesUsage = parsed["type"] as? String == "response.completed"
+        // the last event (response.completed, or response.incomplete for a
+        // reply cut off at its limit) carries the whole response.
+        let lastEvents: Set<String> = ["response.completed", "response.incomplete", "response.failed"]
+        let responsesUsage = lastEvents.contains(parsed["type"] as? String ?? "")
             ? (parsed["response"] as? [String: Any])?["usage"] as? [String: Any]
             : usage
         if let usage = responsesUsage,

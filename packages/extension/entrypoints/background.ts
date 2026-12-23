@@ -2,19 +2,20 @@ import {
   type Credential,
   type Session,
   type SessionProvider,
+  type SessionRoute,
   type SessionTranslation,
-  type SessionSwap,
   type RequestLogEntry,
   type PendingApproval,
   type ConnectRequest,
   type ConnectResponse,
   type ProviderRequirement,
   type ProxyRequest,
-  type SerializedFormDataEntry,
   type Group,
+  type GroupBackup,
   type ProviderId,
-  type TranslationContext,
-  type ModelFamily,
+  type PricedCall,
+  type RequestCost,
+  type TokenUsage,
   DEFAULT_GROUP_ID,
   encrypt,
   credentialAad,
@@ -23,11 +24,12 @@ import {
   deriveWalletMacKey,
   PROVIDERS,
   buildHeaders,
-  parseModel,
   parseUsage,
   detectRequestCapabilities,
-  injectStreamUsageOptions,
   computeAllowanceCheck,
+  costOf,
+  hasPrice,
+  spendMonth,
   shouldEstimateUsage,
   isModelPinnableRequest,
   filterResponseHeaders,
@@ -36,20 +38,9 @@ import {
   resolveProviderBaseUrl,
   injectClaudeCodeSystemPrompt,
   rewriteToolNamesForClaudeCode,
-  familyOf,
-  rewriteProxyUrl,
-  isChatCompletionsEndpoint,
-  stopSequencesToCut,
-  translateRequest,
-  translateResponse,
-  createStreamTranslator,
-  translateErrorResponse,
-  rewriteRequestModel,
-  rewriteRequestUrl,
-  fitRequestToModel,
   isTextContentType,
-  TranslationError,
   resolveRoute,
+  resolveBackupRoute,
   buildNoCredentialMessage,
   modelListRequest,
   parseModelsList,
@@ -68,6 +59,21 @@ import { KEYLESS_PROVIDERS, openCredentialSecret, upgradeWallet } from '../lib/w
 import { isProviderIdList, parseProviderRequirements } from '../lib/connect-request';
 import { isExtensionPageUrl, isInsecureOrigin } from '../lib/origin';
 import { MAX_BINARY_CHUNK_BYTES, bytesToBase64 } from '../lib/binary-body';
+import {
+  LimitedKeys,
+  UpstreamRefusal,
+  applyResponseTranslation,
+  calledWith,
+  buildResponseStreamRewriter,
+  fetchWithBackup,
+  loggedModel,
+  prepareUpstream,
+  rebaseOntoCredential,
+  translateErrorBody,
+  type AppRequest,
+  type BackupReason,
+  type Upstream,
+} from '../lib/upstream';
 import {
   REVOKED_ORIGINS_KEY,
   TRUST_RESET_NOTICE_KEY,
@@ -88,6 +94,7 @@ import {
   hasSignedRoutingState,
   isEmptyWallet,
   parseAllowance,
+  parseBackup,
   readRoutingState,
   readUsageState,
   salvageUsage,
@@ -97,6 +104,7 @@ import {
   withHold,
   withUsage,
   type RoutingState,
+  type SpendTotals,
   type UsageTotals,
 } from '../lib/routing-state';
 
@@ -114,44 +122,6 @@ declare const chrome: {
     getContexts?(filter: { contextTypes?: string[] }): Promise<Array<{ contextType: string; documentUrl?: string }>>;
   };
 };
-
-function base64ToUint8(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function reconstructBody(
-  body: string | undefined,
-  bodyEncoding: string | undefined,
-): { body: BodyInit | undefined; stripContentType: boolean } {
-  if (body === undefined) return { body: undefined, stripContentType: false };
-
-  if (bodyEncoding === 'formdata') {
-    const entries = JSON.parse(body) as SerializedFormDataEntry[];
-    const formData = new FormData();
-    for (const entry of entries) {
-      if (entry.type === 'text') {
-        formData.append(entry.name, entry.value);
-      } else {
-        const binary = base64ToUint8(entry.value);
-        const blob = new Blob([new Uint8Array(binary)], { type: entry.contentType || 'application/octet-stream' });
-        formData.append(entry.name, blob, entry.filename);
-      }
-    }
-    return { body: formData, stripContentType: true };
-  }
-
-  if (bodyEncoding === 'base64') {
-    const binary = base64ToUint8(body);
-    return { body: binary.buffer as ArrayBuffer, stripContentType: false };
-  }
-
-  return { body, stripContentType: false };
-}
 
 /** A model a key can use, as the group editor offers it. */
 interface ListedModel {
@@ -319,6 +289,8 @@ export default defineBackground(() => {
   // takes them in. Allowance checks count them meanwhile. Kept in
   // storage.session too.
   let pendingUsage: UsageTotals = {};
+  /** The same for the estimated spending of the month. */
+  let pendingSpend: SpendTotals = {};
 
   // Unlock and re-authentication (before export) share one lockout, so
   // neither is an unthrottled oracle for the master password.
@@ -415,13 +387,14 @@ export default defineBackground(() => {
   async function restoreRoutingSession() {
     if (!hasSessionStorage) return;
     try {
-      const data = await browser.storage.session.get(['_pendingUsage', ...Object.values(EPOCH_SESSION_KEYS)]);
+      const data = await browser.storage.session.get(['_pendingUsage', '_pendingSpend', ...Object.values(EPOCH_SESSION_KEYS)]);
       for (const kind of Object.keys(epochHighWater) as EpochKind[]) {
         const seen = data[EPOCH_SESSION_KEYS[kind]];
         if (typeof seen === 'number') epochHighWater[kind] = Math.max(epochHighWater[kind], seen);
       }
       // As far as it parses: one app's bad count costs no other app its usage.
       pendingUsage = addUsageTotals(salvageUsage(data._pendingUsage).totals, pendingUsage);
+      pendingSpend = addUsageTotals(salvageUsage(data._pendingSpend).totals, pendingSpend);
     } catch {}
   }
 
@@ -967,21 +940,9 @@ export default defineBackground(() => {
 
       const sessionProvider = session.providers.find((sp) => sp.providerId === msg.providerId);
 
-      // Cross-family translation context (set when the resolved group routes
-      // this app to a credential in a different provider family).
-      const translation = sessionProvider?.translation;
-      // Same-family swap context (set when the resolved group routes this
-      // app to a different provider in the same translation family — no
-      // translation needed, just URL rewrite + credential swap + optional
-      // body.model override).
-      const swap = sessionProvider?.swap;
-      // The "effective" provider id is the one we actually call upstream:
-      // the destination if translation or swap is on, otherwise the source.
-      const effectiveProviderId = translation?.dstProviderId ?? swap?.dstProviderId ?? msg.providerId;
-
       // Look up and refresh the credential before entering the try/catch below.
-      let credential = await resolveCredential(session, msg.providerId);
-      if (!credential) {
+      const credential = await resolveCredential(session, msg.providerId);
+      if (!sessionProvider || !credential) {
         const allCreds = await getStoredCredentials();
         const group = await getGroupForOrigin(session.appOrigin);
         const message = buildNoCredentialMessage(
@@ -992,27 +953,14 @@ export default defineBackground(() => {
         await refuse(403, 'PROVIDER_UNAVAILABLE', message);
         return;
       }
-      // The key goes out with the headers of effectiveProviderId, so it has
-      // to be that provider's (see resolveSessionProviders).
-      if (credential.providerId !== effectiveProviderId) {
-        await refuse(403, 'PROVIDER_UNAVAILABLE', `The key this app is routed to is not a ${effectiveProviderId} key`);
-        return;
-      }
-
-      // An app knows only the registry's placeholder host for a provider
-      // without a fixed one (Azure's YOUR_RESOURCE, a local server's default
-      // port; the SDK's listModels uses it too). Unrouted, such a request
-      // goes to the credential's own host, as on the bridge path; any other
-      // host is still checked as it is (sourceUrlAllowed below).
-      const appUrl = !translation && !swap && PROVIDERS[msg.providerId]?.requiresCustomBaseUrl
-        ? rebaseOntoCredential(msg.providerId, msg.url, credential.baseUrl) ?? msg.url
-        : msg.url;
-      // The request as logged and charged: where it went.
-      const appRequest: ProxyRequest = appUrl === msg.url ? msg : { ...msg, url: appUrl };
+      // The request as logged and charged, and who answered it: both follow
+      // the call that served it (below).
+      let appRequest: ProxyRequest = msg;
+      let call = calledWith(sessionProvider, credential, msg);
 
       // Check the token allowance and hold what this request may use in one
       // step, so a burst of parallel requests can't all pass the check.
-      const reservation = await checkAndReserveAllowance(session.appOrigin, msg.providerId, msg);
+      const reservation = await checkAndReserveAllowance(session.appOrigin, msg.providerId, msg, calledWith(sessionProvider, credential, msg));
       if (!reservation.allowed) {
         await refuse(429, 'QUOTA_EXCEEDED', reservation.reason);
         return;
@@ -1026,7 +974,7 @@ export default defineBackground(() => {
       // Counts the reply, once, however often it is asked to.
       let usageRecorded: Promise<void> | undefined;
       const recordUsage = (entryId: string, chunks: string[]) =>
-        (usageRecorded ??= recordProxyUsage(session.appOrigin, appRequest, effectiveProviderId, entryId, responseStatus, responseContentType, chunks.join(''), streamComplete));
+        (usageRecorded ??= recordProxyUsage(session.appOrigin, appRequest, call, entryId, responseStatus, responseContentType, chunks.join(''), streamComplete));
       // Until the response is through and counted: a slow upstream (a
       // reasoning model, a long non-streamed answer) sends nothing for a while.
       const releaseWorker = holdWorker();
@@ -1034,110 +982,20 @@ export default defineBackground(() => {
       try {
         const apiKey = await decryptCredentialKey(credential);
 
-        // The URL the SDK sent must match the SOURCE provider's base URL.
-        // (After translation we issue against the destination's URL — see
-        // rewriteProxyUrl below.)
-        if (!sourceUrlAllowed(msg.providerId, appUrl, !!(translation || swap), credential.baseUrl)) {
-          send({
-            type: 'BYOKY_PROXY_RESPONSE_ERROR',
-            requestId: msg.requestId,
-            status: 403,
-            error: { code: 'INVALID_URL', message: 'Request URL does not match the provider\'s registered base URL' },
-          });
+        let upstream: Upstream;
+        try {
+          upstream = prepareUpstream(msg, sessionProvider, credential, apiKey);
+        } catch (err) {
+          if (!(err instanceof UpstreamRefusal)) throw err;
+          await refuse(err.status, err.code, err.message);
           return;
         }
-
-        // Routing rewrites the request onto the destination's chat endpoint,
-        // so only chat requests can be swapped or translated. Model lists,
-        // embeddings or the Responses API would be mangled into chat calls.
-        if ((translation || swap) && !isRoutableChatRequest(msg.providerId, msg.url)) {
-          send({
-            type: 'BYOKY_PROXY_RESPONSE_ERROR',
-            requestId: msg.requestId,
-            status: 400,
-            error: { code: 'ROUTING_UNSUPPORTED', message: `This app is routed to ${effectiveProviderId}, and only chat requests can be routed to another provider` },
-          });
-          return;
-        }
-
-        // Translate the request body up front, before any branch (the OAuth
-        // bridge path needs to see the translated body too).
-        let translatedBody: string | undefined = msg.body;
-        let translatedUrl = appUrl;
-        if (translation) {
-          if (msg.bodyEncoding) {
-            // Binary bodies cannot be translated — translation requires JSON.
-            send({
-              type: 'BYOKY_PROXY_RESPONSE_ERROR',
-              requestId: msg.requestId,
-              status: 400,
-              error: { code: 'TRANSLATION_NOT_SUPPORTED', message: 'Cross-family routing does not support binary request bodies.' },
-            });
-            return;
-          }
-          try {
-            translatedBody = applyRequestTranslation(translation, msg.body, msg.requestId, msg.url);
-          } catch (err) {
-            const code = err instanceof TranslationError ? err.code : 'TRANSLATION_FAILED';
-            send({
-              type: 'BYOKY_PROXY_RESPONSE_ERROR',
-              requestId: msg.requestId,
-              status: 502,
-              error: { code, message: err instanceof Error ? err.message : 'Translation failed' },
-            });
-            return;
-          }
-          const isStreaming = detectStreamingRequest(msg.body, msg.url);
-          const rewritten = rewriteProxyUrl(translation.dstProviderId, translation.dstModel, isStreaming, credential.baseUrl);
-          if (!rewritten) {
-            send({
-              type: 'BYOKY_PROXY_RESPONSE_ERROR',
-              requestId: msg.requestId,
-              status: 502,
-              error: { code: 'TRANSLATION_FAILED', message: `Cannot rewrite URL for destination provider ${translation.dstProviderId}` },
-            });
-            return;
-          }
-          translatedUrl = rewritten;
-        } else if (swap) {
-          // Same-family swap: no translation layer, just URL rewrite +
-          // optional body.model override. Binary bodies pass through
-          // unchanged (we only touch the JSON when swap.dstModel is set).
-          const isStreaming = detectStreamingRequest(msg.body, msg.url);
-          const rewritten = rewriteProxyUrl(swap.dstProviderId, swap.dstModel ?? '', isStreaming, credential.baseUrl);
-          if (!rewritten) {
-            send({
-              type: 'BYOKY_PROXY_RESPONSE_ERROR',
-              requestId: msg.requestId,
-              status: 502,
-              error: { code: 'SWAP_FAILED', message: `Cannot rewrite URL for destination provider ${swap.dstProviderId}` },
-            });
-            return;
-          }
-          translatedUrl = rewritten;
-        }
-        // A model the group pins in the app's own family (a same-family swap,
-        // or the direct path with a model override: the group's model is the
-        // strongest force) replaces the SDK's choice, and the request is
-        // fitted to that model's rules.
-        const pinnedModel = translation ? undefined : swap ? swap.dstModel : sessionProvider?.modelOverride;
-        // Gemini names the model in the URL, so the pin goes there.
-        if (pinnedModel) translatedUrl = rewriteRequestUrl({ dstProviderId: effectiveProviderId, dstModel: pinnedModel, url: translatedUrl });
-        if (pinnedModel && !msg.bodyEncoding && msg.body) {
-          try {
-            translatedBody = rewriteRequestModel({ dstProviderId: effectiveProviderId, dstModel: pinnedModel, url: msg.url }, msg.body);
-          } catch (err) {
-            send({
-              type: 'BYOKY_PROXY_RESPONSE_ERROR',
-              requestId: msg.requestId,
-              status: 400,
-              error: { code: err instanceof TranslationError ? err.code : 'ROUTING_UNSUPPORTED', message: err instanceof Error ? err.message : `This app's model can't serve the request` },
-            });
-            return;
-          }
-        }
-
-        const realHeaders = buildHeaders(effectiveProviderId, msg.headers, apiKey, credential.authMethod);
+        const use = (called: Upstream) => {
+          upstream = called;
+          call = called.call;
+          appRequest = called.appUrl === msg.url ? msg : { ...msg, url: called.appUrl };
+        };
+        use(upstream);
 
         // OAuth tokens for Anthropic route through the bridge (Node.js) to bypass TLS fingerprint detection.
         // Setup tokens require the Claude Code system prompt + Claude-Code-shaped tool names.
@@ -1145,8 +1003,9 @@ export default defineBackground(() => {
         // After translation, the body is already in Anthropic shape — the
         // Claude Code injection still applies because the bridge expects an
         // Anthropic-shaped request.
-        if (credential.authMethod === 'oauth' && effectiveProviderId === 'anthropic') {
-          const { body: rewrittenBody, toolNameMap } = rewriteToolNamesForClaudeCode(translatedBody);
+        if (credential.authMethod === 'oauth' && upstream.providerId === 'anthropic') {
+          const { translation } = upstream;
+          const { body: rewrittenBody, toolNameMap } = rewriteToolNamesForClaudeCode(upstream.body);
           const isThirdParty = Object.keys(toolNameMap).length > 0;
           const body = injectClaudeCodeSystemPrompt(rewrittenBody, {
             relocateExisting: isThirdParty,
@@ -1158,8 +1017,8 @@ export default defineBackground(() => {
           if (upstreamAbort.signal.aborted) return;
           await proxyViaBridge(
             port,
-            { ...msg, body, url: translatedUrl, providerId: effectiveProviderId },
-            realHeaders,
+            { ...msg, body, url: upstream.url, providerId: upstream.providerId },
+            upstream.headers,
             session,
             msg,
             upstreamAbort.signal,
@@ -1171,24 +1030,14 @@ export default defineBackground(() => {
           return;
         }
 
-        const proxyBody = msg.bodyEncoding ? translatedBody : injectStreamUsageOptions(effectiveProviderId, translatedBody);
-        const reconstructed = reconstructBody(proxyBody, msg.bodyEncoding);
-        const fetchHeaders = { ...realHeaders };
-        if (reconstructed.stripContentType) delete fetchHeaders['content-type'];
-
         // Cancelled while the key was being decrypted (or earlier): nothing
         // went upstream, so nothing is charged; finally only releases the hold.
         if (upstreamAbort.signal.aborted) return;
-        // redirect: 'error' — a redirect would carry the injected API key
-        // headers to wherever the upstream points.
         fetchSent = true;
-        const response = await fetch(translatedUrl, {
-          method: msg.method,
-          headers: fetchHeaders,
-          body: reconstructed.body,
-          redirect: 'error',
-          signal: upstreamAbort.signal,
-        });
+        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, msg, { pricedOnly: reservation.capped }), limitedKeys, upstreamAbort.signal);
+        use(served.upstream);
+        const { response } = served;
+        const { translation } = served.upstream;
 
         const upstreamHeaders: Record<string, string> = {};
         response.headers.forEach((v, k) => {
@@ -1207,7 +1056,7 @@ export default defineBackground(() => {
 
         responseStatus = response.status;
         responseContentType = respHeaders['content-type'] ?? '';
-        logEntryId = await logRequest(session, appRequest, response.status);
+        logEntryId = await logRequest(session, appRequest, response.status, undefined, served);
 
         // Decide streaming vs single-shot from the response Content-Type.
         // Translation activates a per-chunk SSE rewriter for streaming
@@ -1314,7 +1163,7 @@ export default defineBackground(() => {
           error: { code: 'PROXY_ERROR', message: 'Proxy request failed' },
         });
       } finally {
-        // Usage is read from the *destination* format (effectiveProviderId),
+        // Usage is read from the *destination* format (call.providerId),
         // since the chunks hold the untranslated upstream body. Recorded even
         // when the stream was cut off or a later step failed: the provider
         // billed it either way (a complete reply is counted already, above).
@@ -1326,7 +1175,7 @@ export default defineBackground(() => {
           } else if (fetchSent && upstreamAbort.signal.aborted) {
             // Cancelled before the response headers (for a non-streaming
             // reply that's until generation ends): the provider still bills.
-            await chargeCancelledRequest(session, appRequest);
+            await chargeCancelledRequest(session, appRequest, call);
           }
         } catch { /* usage bookkeeping must not break the response */ }
         reservation.release();
@@ -1749,6 +1598,16 @@ export default defineBackground(() => {
       if (route.translation) sp.translation = route.translation;
       else if (route.swap) sp.swap = route.swap;
       else if (route.modelOverride) sp.modelOverride = route.modelOverride;
+      // Between API keys only: a setup token's calls go through the bridge,
+      // and a subscription is no stand-in for a key.
+      const backup = resolveBackupRoute(providerId, group, credentials);
+      if (backup && route.credential.authMethod === 'api_key' && backup.credential.authMethod === 'api_key') {
+        const { credential, translation, swap, modelOverride } = backup;
+        sp.backup = {
+          credentialId: credential.id,
+          ...(translation ? { translation } : swap ? { swap } : modelOverride ? { modelOverride } : {}),
+        };
+      }
       providers.push(sp);
     }
     return { providers, providerMap };
@@ -1844,7 +1703,7 @@ export default defineBackground(() => {
           resetIdleTimer();
           ensureWalletUpgraded().catch(() => {});
           // Count what finished while the wallet was locked.
-          if (Object.keys(pendingUsage).length > 0) commitPendingUsage().catch(() => {});
+          if (Object.keys(pendingUsage).length > 0 || Object.keys(pendingSpend).length > 0) commitPendingUsage().catch(() => {});
           // Other open wallet views leave their unlock screen.
           browser.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: 'sessionChanged' }).catch(() => {});
           processPendingAfterUnlock();
@@ -2193,10 +2052,11 @@ export default defineBackground(() => {
         // limitsHold: apps are paused until the user resumes them, after a
         // part of this state failed its integrity check.
         const state = await readWalletState();
-        if (!state) return { allowances: [], usage: {}, limitsHold: null };
+        if (!state) return { allowances: [], usage: {}, spend: {}, limitsHold: null };
         return {
           allowances: state.routing.allowances,
           usage: addUsageTotals(state.usage, pendingUsage),
+          spend: spendThisMonth(addUsageTotals(state.spend, pendingSpend)),
           limitsHold: state.routing.hold ?? null,
         };
       }
@@ -2247,7 +2107,7 @@ export default defineBackground(() => {
 
       case 'createGroup': {
         const result = await createGroup(message.payload as {
-          name: string; providerId: string; credentialId?: string; model?: string;
+          name: string; providerId: string; credentialId?: string; model?: string; backup?: unknown;
         });
         if (result.error) return { error: result.error };
         return { group: result.group };
@@ -2256,7 +2116,7 @@ export default defineBackground(() => {
       case 'updateGroup': {
         const { id, patch } = message.payload as {
           id: string;
-          patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null };
+          patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null; backup?: unknown };
         };
         const result = await updateGroup(id, patch);
         if (result.error) return { error: result.error };
@@ -2477,6 +2337,7 @@ export default defineBackground(() => {
       return;
     }
 
+    const call: PricedCall = { providerId: msg.providerId, model: loggedModel(msg), authMethod: 'oauth' };
     let bridgeResponded = false;
     let status = 0;
     let contentType = '';
@@ -2494,7 +2355,7 @@ export default defineBackground(() => {
     let usageRecorded: Promise<void> | undefined;
     const recordUsage = (entry: Promise<string>) =>
       (usageRecorded ??= entry.then((logEntryId) =>
-        recordProxyUsage(session.appOrigin, appRequest, msg.providerId, logEntryId, status, contentType, chunks.join(''), complete)));
+        recordProxyUsage(session.appOrigin, appRequest, call, logEntryId, status, contentType, chunks.join(''), complete)));
 
     // Resolves once the request is over, however it ended, so the caller's
     // allowance reservation lasts as long as the request does.
@@ -2652,7 +2513,7 @@ export default defineBackground(() => {
     if (logEntry) {
       await recordUsage(logEntry).catch(() => {});
     } else if (appCancelled) {
-      await chargeCancelledRequest(session, appRequest).catch(() => {});
+      await chargeCancelledRequest(session, appRequest, call).catch(() => {});
     }
   }
 
@@ -2905,7 +2766,7 @@ export default defineBackground(() => {
     const requestId = msg.requestId;
     const sessionKey = msg.sessionKey;
     const providerId = msg.providerId;
-    let url = msg.url;
+    const url = msg.url;
     const method = msg.method;
     const headers = msg.headers as Record<string, string>;
     const body = msg.body as string | undefined;
@@ -3002,7 +2863,7 @@ export default defineBackground(() => {
     }
 
     const credential = await resolveCredential(session, providerId);
-    if (!credential) {
+    if (!sessionProvider || !credential) {
       const allCreds = await getStoredCredentials();
       const group = await getGroupForOrigin(session.appOrigin);
       const message = buildNoCredentialMessage(
@@ -3021,157 +2882,27 @@ export default defineBackground(() => {
       return;
     }
 
-    // Cross-family translation + same-family swap context
-    // (mirrors the popup port path).
-    const translation = sessionProvider?.translation;
-    const swap = sessionProvider?.swap;
-    const effectiveProviderId = translation?.dstProviderId ?? swap?.dstProviderId ?? providerId;
-    // The key goes out with effectiveProviderId's headers (as on the page path).
-    if (credential.providerId !== effectiveProviderId) {
-      await logRefused(403, 'PROVIDER_UNAVAILABLE', `The key this app is routed to is not a ${effectiveProviderId} key`);
-      conn.reply({
-        type: 'proxy_http_error',
-        requestId,
-        status: 403,
-        code: 'PROVIDER_UNAVAILABLE',
-        error: `The key this app is routed to is not a ${effectiveProviderId} key`,
-      });
-      return;
-    }
-
-    // Revalidate for requiresCustomBaseUrl providers now that we have the
-    // credential's baseUrl. Direct, a request to the registry's placeholder
-    // host goes to the credential's host instead; routed, rewriteProxyUrl
-    // below builds the destination URL and this one only names the endpoint.
-    if (providerCfg?.requiresCustomBaseUrl) {
-      const routed = !!(translation || swap);
-      if (!routed) url = rebaseOntoCredential(providerId, url, credential.baseUrl) ?? url;
-      if (!sourceUrlAllowed(providerId, url, routed, credential.baseUrl)) {
-        conn.reply({
-          type: 'proxy_http_error',
-          requestId,
-          status: 403,
-          code: 'INVALID_URL',
-          error: 'Request URL does not match the credential\'s registered base URL',
-        });
-        return;
-      }
-    }
-
-    // Routing rewrites the request onto the destination's chat endpoint, so
-    // only chat requests can be swapped or translated (same rule as the page
-    // path). Model lists or token counting would be mangled into chat calls.
-    if ((translation || swap) && !isRoutableChatRequest(providerId, url)) {
-      conn.reply({
-        type: 'proxy_http_error',
-        requestId,
-        status: 400,
-        code: 'ROUTING_UNSUPPORTED',
-        error: `This app is routed to ${effectiveProviderId}, and only chat requests can be routed to another provider`,
-      });
-      return;
-    }
-
-    // Routing rewrites a JSON body; a binary one can't be.
-    if (bodyEncoding && (translation || swap)) {
-      conn.reply({
-        type: 'proxy_http_error',
-        requestId,
-        status: 400,
-        code: 'ROUTING_UNSUPPORTED',
-        error: `This app is routed to ${effectiveProviderId}, and a binary request body can't be routed to another provider`,
-      });
-      return;
-    }
-
-    // The app's request as the log and allowance helpers expect it (which
-    // leave an encoded body uncounted and unparsed).
-    const appRequest = { providerId, url, method, body, bodyEncoding } as ProxyRequest;
+    const request: AppRequest = { requestId, providerId, url, method, headers, body, bodyEncoding };
 
     try {
-      const apiKey = await decryptCredentialKey(credential);
-
-      // Translate the request body up front, before any branch.
-      let translatedBody: string | undefined = body;
-      let translatedUrl = url;
-      if (translation) {
-        try {
-          translatedBody = applyRequestTranslation(translation, body, requestId, url);
-        } catch (err) {
-          // The request can't be put in the destination's dialect.
-          conn.reply({
-            type: 'proxy_http_error',
-            requestId,
-            status: 400,
-            code: err instanceof TranslationError ? err.code : 'TRANSLATION_FAILED',
-            error: err instanceof Error ? err.message : 'Translation failed',
-          });
-          return;
-        }
-        const isStreaming = detectStreamingRequest(body, url);
-        const rewritten = rewriteProxyUrl(translation.dstProviderId, translation.dstModel, isStreaming, credential.baseUrl);
-        if (!rewritten) {
-          conn.reply({
-            type: 'proxy_http_error',
-            requestId,
-            status: 400,
-            code: 'ROUTING_UNSUPPORTED',
-            error: `Cannot rewrite URL for destination provider ${translation.dstProviderId}`,
-          });
-          return;
-        }
-        translatedUrl = rewritten;
-      } else if (swap) {
-        // Same-family swap: URL rewrite + optional body.model override.
-        const isStreaming = detectStreamingRequest(body, url);
-        const rewritten = rewriteProxyUrl(swap.dstProviderId, swap.dstModel ?? '', isStreaming, credential.baseUrl);
-        if (!rewritten) {
-          conn.reply({
-            type: 'proxy_http_error',
-            requestId,
-            status: 400,
-            code: 'ROUTING_UNSUPPORTED',
-            error: `Cannot rewrite URL for destination provider ${swap.dstProviderId}`,
-          });
-          return;
-        }
-        translatedUrl = rewritten;
+      let upstream: Upstream;
+      try {
+        upstream = prepareUpstream(request, sessionProvider, credential, await decryptCredentialKey(credential), { fitToModel: true });
+      } catch (err) {
+        if (!(err instanceof UpstreamRefusal)) throw err;
+        await logRefused(err.status, err.code, err.message);
+        conn.reply({ type: 'proxy_http_error', requestId, status: err.status, code: err.code, error: err.message });
+        return;
       }
-      // A model the group pins in the app's own family, as on the page path.
-      const pinnedModel = translation ? undefined : swap ? swap.dstModel : sessionProvider?.modelOverride;
-      // Gemini names the model in the URL, so the pin goes there.
-      if (pinnedModel) translatedUrl = rewriteRequestUrl({ dstProviderId: effectiveProviderId, dstModel: pinnedModel, url: translatedUrl });
-      if (pinnedModel && body && !bodyEncoding) {
-        try {
-          translatedBody = rewriteRequestModel({ dstProviderId: effectiveProviderId, dstModel: pinnedModel, url }, body);
-        } catch (err) {
-          conn.reply({
-            type: 'proxy_http_error',
-            requestId,
-            status: 400,
-            code: err instanceof TranslationError ? err.code : 'ROUTING_UNSUPPORTED',
-            error: err instanceof Error ? err.message : `This app's model can't serve the request`,
-          });
-          return;
-        }
-      }
-      // Local tools send request shapes their users can't change, and some
-      // are refused outright by the model they name: OpenClaw sends a
-      // thinking budget, or thinking turned off, to Claude Opus 5.5. Such a
-      // request is fitted to that model's rules whatever the group pins: a
-      // pin naming the model the tool already names leaves the body to this.
-      // A request that already fits, or was fitted to a pinned model above,
-      // goes out byte for byte.
-      if (!translation && translatedBody && !bodyEncoding) {
-        translatedBody = fitRequestToModel({ providerId: effectiveProviderId, url }, translatedBody);
-      }
-
-      const realHeaders = buildHeaders(effectiveProviderId, headers, apiKey, credential.authMethod);
+      // The app's request as the log and allowance helpers expect it (which
+      // leave an encoded body uncounted and unparsed).
+      const loggedAs = (called: Upstream) => ({ providerId, url: called.appUrl, method, body, bodyEncoding }) as ProxyRequest;
+      let appRequest = loggedAs(upstream);
 
       // OAuth tokens for Anthropic must route through the native bridge (Node.js)
       // to bypass TLS fingerprint detection on api.anthropic.com.
       // Bridge does the fetch directly and streams response to proxy-server (no double hop).
-      if (credential.authMethod === 'oauth' && effectiveProviderId === 'anthropic') {
+      if (credential.authMethod === 'oauth' && upstream.providerId === 'anthropic') {
         if (!conn.open) return;
 
         // Translation + OAuth direct-fetch is unsupported in the bridge HTTP
@@ -3179,7 +2910,7 @@ export default defineBackground(() => {
         // without round-tripping through the extension, so we have no place
         // to insert the SSE rewriter that would translate chunks back to the
         // source dialect.
-        if (translation) {
+        if (upstream.translation) {
           conn.reply({
             type: 'proxy_http_error',
             requestId,
@@ -3206,13 +2937,13 @@ export default defineBackground(() => {
         // a third-party framework — also relocate its system prompt out of the
         // system field (Anthropic also classifies on system content). The bridge
         // reverses the tool name mapping on the streaming response.
-        const { body: rewrittenBody, toolNameMap } = rewriteToolNamesForClaudeCode(translatedBody);
+        const { body: rewrittenBody, toolNameMap } = rewriteToolNamesForClaudeCode(upstream.body);
         const isThirdParty = Object.keys(toolNameMap).length > 0;
         const finalBody = injectClaudeCodeSystemPrompt(rewrittenBody, {
           relocateExisting: isThirdParty,
         });
 
-        const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest);
+        const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest, upstream.call);
         if (!reservation.allowed) {
           const refusal = allowanceRefusal(requestId, reservation.reason);
           await logRefused(refusal.status as number, refusal.code as string, reservation.reason);
@@ -3249,13 +2980,13 @@ export default defineBackground(() => {
             // its final usage event, is charged an estimate (bytes / 4 each way).
             // The bridge only takes this path for Anthropic setup tokens, whose
             // replies are JSON or SSE.
-            if (status >= 200 && status < 300 && shouldEstimateUsage(effectiveProviderId, url, 'application/json') &&
+            if (status >= 200 && status < 300 && shouldEstimateUsage('anthropic', url, 'application/json') &&
                 (inputTokens == null || outputTokens == null || report?.complete !== true)) {
               if (!inputTokens) inputTokens = Math.ceil((body?.length ?? 0) / 4);
               if (!outputTokens) outputTokens = Math.ceil(responseChars / 4);
             }
             const logId = await logRequest(session, appRequest, status);
-            await updateLogEntry(logId, { inputTokens, outputTokens, model: loggedModel(appRequest) });
+            await updateLogEntry(logId, { inputTokens, outputTokens, model: loggedModel(appRequest), covered: 'subscription' });
             browser.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: 'usageUpdated' }).catch(() => {});
             await addUsage(session.appOrigin, providerId, (inputTokens ?? 0) + (outputTokens ?? 0));
           };
@@ -3276,22 +3007,19 @@ export default defineBackground(() => {
         conn.reply({
           type: 'proxy_direct_fetch',
           requestId,
-          url: translatedUrl,
+          url: upstream.url,
           method,
-          headers: realHeaders,
+          headers: upstream.headers,
           body: finalBody,
           toolNameMap,
-          providerId: effectiveProviderId,
+          providerId: upstream.providerId,
         });
         return;
       }
 
-      const bridgeBody = bodyEncoding
-        ? reconstructBody(translatedBody, bodyEncoding).body
-        : injectStreamUsageOptions(effectiveProviderId, translatedBody);
       // Check the allowance and hold what this request may use in one step,
       // as on the page path.
-      const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest);
+      const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest, upstream.call);
       if (!reservation.allowed) {
         const refusal = allowanceRefusal(requestId, reservation.reason);
         await logRefused(refusal.status as number, refusal.code as string, reservation.reason);
@@ -3304,16 +3032,13 @@ export default defineBackground(() => {
       let complete = false;
       const chunks: string[] = [];
       try {
-        // redirect: 'error' — see the extension-port proxy path. `signal`
-        // stops the upstream call when the client hangs up; the finally
-        // below still charges what it used.
-        const response = await fetch(translatedUrl, {
-          method,
-          headers: realHeaders,
-          body: bridgeBody || undefined,
-          redirect: 'error',
-          signal,
-        });
+        // `signal` stops the upstream call when the client hangs up; the
+        // finally below still charges what it used.
+        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, request, { fitToModel: true, pricedOnly: reservation.capped }), limitedKeys, signal);
+        upstream = served.upstream;
+        appRequest = loggedAs(upstream);
+        const { response } = served;
+        const { translation } = upstream;
         responseStatus = response.status;
 
         const upstreamHeaders: Record<string, string> = {};
@@ -3331,7 +3056,7 @@ export default defineBackground(() => {
           headers: responseHeaders,
         });
 
-        logEntryId = await logRequest(session, appRequest, response.status);
+        logEntryId = await logRequest(session, appRequest, response.status, undefined, served);
 
         // Translation: stream rewriter for SSE responses, one-shot for JSON
         // and for any error (Gemini labels its JSON errors text/event-stream).
@@ -3421,7 +3146,7 @@ export default defineBackground(() => {
         // cut off or a later step failed: the provider billed it either way.
         // The hold is released only once the usage is counted.
         if (logEntryId) {
-          await recordProxyUsage(session.appOrigin, appRequest, effectiveProviderId, logEntryId, responseStatus, responseContentType, chunks.join(''), complete)
+          await recordProxyUsage(session.appOrigin, appRequest, upstream.call, logEntryId, responseStatus, responseContentType, chunks.join(''), complete)
             .catch(() => {});
         }
         reservation.release();
@@ -3584,199 +3309,6 @@ export default defineBackground(() => {
     return credentials.find((c) => c.id === sp.credentialId);
   }
 
-  // ─── Translation helpers ────────────────────────────────────────────────
-
-  /**
-   * Build a TranslationContext for a given session translation + request.
-   * Captures the model the SDK asked for so it can be echoed back in
-   * responses.
-   */
-  function buildTranslationContext(
-    translation: SessionTranslation,
-    requestBody: string | undefined,
-    requestId: string,
-    requestUrl?: string,
-  ): TranslationContext | null {
-    const srcFamily = familyOf(translation.srcProviderId);
-    const dstFamily = familyOf(translation.dstProviderId);
-    if (!srcFamily || !dstFamily) return null;
-    // dstProviderId lets an adapter tell providers of one family apart (the
-    // OpenAI API itself wants max_completion_tokens).
-    const ctx: TranslationContext = {
-      srcFamily: srcFamily as ModelFamily,
-      dstFamily: dstFamily as ModelFamily,
-      srcModel: (requestBody ? parseModel(requestBody) : undefined) ?? modelFromUrl(requestUrl),
-      dstModel: translation.dstModel,
-      dstProviderId: translation.dstProviderId,
-      isStreaming: detectStreamingRequest(requestBody, requestUrl),
-      requestId,
-    };
-    ctx.stopSequences = stopSequencesToCut(ctx, requestBody);
-    return ctx;
-  }
-
-  /**
-   * The model a request names, for the log: its body's, or for Gemini, which
-   * names it in the path, its URL's (F066). An encoded (binary) body has none.
-   */
-  function loggedModel(req: Pick<ProxyRequest, 'url' | 'body' | 'bodyEncoding'>): string | undefined {
-    return (req.bodyEncoding ? undefined : parseModel(req.body)) ?? modelFromUrl(req.url);
-  }
-
-  /** Gemini puts the model in the path: /v1beta/models/{model}:generateContent. */
-  function modelFromUrl(url: string | undefined): string | undefined {
-    if (!url) return undefined;
-    try {
-      const match = /\/models\/([^/:]+):/.exec(new URL(url).pathname);
-      return match ? decodeURIComponent(match[1]) : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
-   * Whether `url`, as the app sent it, fits the provider it asked for.
-   * Unrouted it is where the request goes, so it must be that provider's
-   * host: for one without a fixed host (Azure OpenAI, Ollama, LM Studio),
-   * the credential's own (`credentialBaseUrl`). Routed, the request goes to
-   * the destination's URL and this one only names the endpoint; a provider
-   * without a fixed host then has no host to hold it to, so any URL one of
-   * its credentials could have (https, or http to this machine for a local
-   * server) passes.
-   */
-  function sourceUrlAllowed(providerId: string, url: string, routed: boolean, credentialBaseUrl?: string): boolean {
-    if (!routed) return validateProxyUrl(providerId, url, credentialBaseUrl);
-    if (!PROVIDERS[providerId]?.requiresCustomBaseUrl) return validateProxyUrl(providerId, url);
-    try {
-      return validateProxyUrl(providerId, url, new URL(url).origin);
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Apps and the bridge know only the registry's placeholder host for a
-   * provider without a fixed one (Azure's YOUR_RESOURCE, the local servers'
-   * default ports). A request they send there goes to the credential's own
-   * origin, same path and query: the placeholder has no path, so the app's
-   * path is already whole, and a credential's own path (LM Studio's
-   * `http://localhost:1234/v1`) is not put in front of it again. Null when
-   * `url` names another host (validated as it is), already names the
-   * credential's origin, or the credential has no usable base URL.
-   */
-  function rebaseOntoCredential(providerId: string, url: string, credentialBaseUrl: string | undefined): string | null {
-    const placeholder = PROVIDERS[providerId]?.baseUrl;
-    const base = resolveProviderBaseUrl(providerId, credentialBaseUrl);
-    if (!placeholder || !base) return null;
-    try {
-      const target = new URL(url);
-      const origin = new URL(base).origin;
-      if (target.origin !== new URL(placeholder).origin || target.origin === origin) return null;
-      return `${origin}${target.pathname}${target.search}`;
-    } catch {
-      return null;
-    }
-  }
-
-  function isRoutableChatRequest(providerId: string, url: string): boolean {
-    const family = familyOf(providerId);
-    return !!family && isChatCompletionsEndpoint(family, url);
-  }
-
-  function detectStreamingRequest(body: string | undefined, url?: string): boolean {
-    // Gemini asks for a stream in the URL, not the body.
-    if (url) {
-      try {
-        if (new URL(url).pathname.endsWith(':streamGenerateContent')) return true;
-      } catch { /* fall through to the body */ }
-    }
-    if (!body) return false;
-    try {
-      const parsed = JSON.parse(body) as { stream?: boolean };
-      return parsed.stream === true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
-   * Run the request body through the canonical-IR translation pipeline.
-   * Throws TranslationError on shapes the destination cannot represent.
-   */
-  function applyRequestTranslation(
-    translation: SessionTranslation,
-    body: string | undefined,
-    requestId: string,
-    requestUrl?: string,
-  ): string | undefined {
-    if (!body) return body;
-    const ctx = buildTranslationContext(translation, body, requestId, requestUrl);
-    if (!ctx) {
-      throw new TranslationError('TRANSLATION_FAILED', 'Cannot resolve translation families');
-    }
-    return translateRequest(ctx, body);
-  }
-
-  /**
-   * Translate a single non-streaming response body from the destination
-   * dialect back to the source dialect.
-   */
-  function applyResponseTranslation(
-    translation: SessionTranslation,
-    requestBody: string | undefined,
-    requestId: string,
-    responseBody: string,
-    requestUrl?: string,
-  ): string {
-    const ctx = buildTranslationContext(translation, requestBody, requestId, requestUrl);
-    if (!ctx) {
-      throw new TranslationError('TRANSLATION_FAILED', 'Cannot resolve translation families');
-    }
-    return translateResponse(ctx, responseBody);
-  }
-
-  /**
-   * A translated request's upstream error body, for the app: in the app's
-   * dialect when the destination's error parses as one (so its SDK can
-   * read it), with that dialect's error type for `status` (the response's
-   * HTTP status, which the app gets unchanged), otherwise as it came. An
-   * HTML 502 from a CDN or a plain-text error is passed through rather than
-   * failing the response.
-   */
-  function translateErrorBody(
-    translation: SessionTranslation,
-    requestBody: string | undefined,
-    requestId: string,
-    responseBody: string,
-    requestUrl: string | undefined,
-    status: number,
-  ): string {
-    const ctx = buildTranslationContext(translation, requestBody, requestId, requestUrl);
-    if (!ctx) return responseBody;
-    try {
-      return translateErrorResponse(ctx, responseBody, status) ?? responseBody;
-    } catch {
-      return responseBody;
-    }
-  }
-
-  /**
-   * Build the SSE stream rewriter that translates upstream chunks (in the
-   * destination dialect) back to the source dialect.
-   */
-  function buildResponseStreamRewriter(
-    translation: SessionTranslation,
-    requestId: string,
-    requestBody?: string,
-    requestUrl?: string,
-  ): { process(s: string): string; flush(): string } | undefined {
-    // The request body carries the model the app asked for, which the
-    // translated stream echoes back instead of the destination's.
-    const ctx = buildTranslationContext(translation, requestBody, requestId, requestUrl);
-    if (!ctx) return undefined;
-    return createStreamTranslator(ctx);
-  }
-
   async function decryptCredentialKey(
     credential: Credential,
   ): Promise<string> {
@@ -3800,13 +3332,29 @@ export default defineBackground(() => {
     }
   }
 
-  // buildHeaders, parseModel, parseUsage, computeAllowanceCheck imported from @byoky/core
+  // Keys that answered 429, left alone for a while when there is a backup.
+  const limitedKeys = new LimitedKeys();
+
+  /** The call for the backup of `sp`'s group; null without a usable one. */
+  async function prepareBackup(sp: SessionProvider, req: AppRequest, opts: {
+    fitToModel?: boolean;
+    /** The app has a dollar cap, which only a model with a known price can be held to. */
+    pricedOnly?: boolean;
+  }): Promise<Upstream | null> {
+    const route = sp.backup;
+    if (!route) return null;
+    const credential = (await getStoredCredentials()).find((c) => c.id === route.credentialId);
+    if (!credential || (opts.pricedOnly && !hasPrice(calledWith(route, credential, req), new Date()))) return null;
+    return prepareUpstream(req, route, credential, await decryptCredentialKey(credential), opts);
+  }
 
   async function logRequest(
     session: Session,
     req: ProxyRequest,
     status: number,
     error?: string,
+    /** The call that answered, when it can differ from the session's route. */
+    served?: { upstream: Upstream; backupFor?: BackupReason },
   ): Promise<string> {
     const id = crypto.randomUUID();
     // Strip query params from URL to avoid logging secrets (e.g. API keys in query strings)
@@ -3820,7 +3368,7 @@ export default defineBackground(() => {
     // Pull cross-family routing info from the session provider so we can
     // record what we actually called upstream (vs what the SDK requested).
     // Translation and swap are mutually exclusive — at most one is set.
-    const sp = session.providers.find((p) => p.providerId === req.providerId);
+    const sp: SessionRoute | undefined = served?.upstream.route ?? session.providers.find((p) => p.providerId === req.providerId);
     const translation = sp?.translation;
     const swap = sp?.swap;
 
@@ -3837,6 +3385,7 @@ export default defineBackground(() => {
     if (error) entry.error = error;
 
     if (sp) entry.credentialId = sp.credentialId;
+    if (served?.backupFor) entry.backupFor = served.backupFor;
     if (translation) {
       entry.actualProviderId = translation.dstProviderId;
       entry.actualModel = translation.dstModel;
@@ -3904,7 +3453,7 @@ export default defineBackground(() => {
 
   async function updateLogEntry(
     entryId: string,
-    updates: { inputTokens?: number; outputTokens?: number; model?: string },
+    updates: { inputTokens?: number; outputTokens?: number; model?: string; cost?: number; covered?: RequestLogEntry['covered'] },
   ) {
     await serializedStorage(async () => {
       const data = await browser.storage.local.get('requestLog');
@@ -3914,6 +3463,8 @@ export default defineBackground(() => {
       if (updates.inputTokens != null) entry.inputTokens = updates.inputTokens;
       if (updates.outputTokens != null) entry.outputTokens = updates.outputTokens;
       if (updates.model) entry.model = updates.model;
+      if (updates.cost != null) entry.cost = updates.cost;
+      if (updates.covered) entry.covered = updates.covered;
       await browser.storage.local.set({ requestLog: log });
     });
   }
@@ -3934,11 +3485,12 @@ export default defineBackground(() => {
   // key (lib/routing-state.ts); a wallet that had none yet seeds them from
   // the log when its state is first signed.
 
-  function addUsage(origin: string, providerId: string, tokens: number): Promise<void> {
+  function addUsage(origin: string, providerId: string, tokens: number, cost?: RequestCost): Promise<void> {
     // NaN or Infinity never gets in: it can't be signed, and it would hold
     // back every app's usage with it.
     if (!toTokenCount(tokens)) return Promise.resolve();
     pendingUsage = withUsage(pendingUsage, origin, providerId, tokens);
+    if (cost?.microDollars) pendingSpend = withUsage(pendingSpend, spendMonth(new Date()), origin, cost.microDollars);
     persistPendingUsage();
     return commitPendingUsage();
   }
@@ -3949,17 +3501,25 @@ export default defineBackground(() => {
    * pending until the next unlock.
    */
   async function commitPendingUsage(): Promise<void> {
-    let taken: UsageTotals | undefined;
+    let taken: { usage: UsageTotals; spend: SpendTotals } | undefined;
     try {
       await changeWalletState((state) => {
-        if (Object.keys(pendingUsage).length === 0) return { result: undefined };
-        taken = pendingUsage;
+        if (Object.keys(pendingUsage).length === 0 && Object.keys(pendingSpend).length === 0) return { result: undefined };
+        taken = { usage: pendingUsage, spend: pendingSpend };
         pendingUsage = {};
-        return { usage: addUsageTotals(state.usage, taken), result: undefined };
+        pendingSpend = {};
+        return {
+          usage: addUsageTotals(state.usage, taken.usage),
+          spend: currentMonthOnly(addUsageTotals(state.spend, taken.spend)),
+          result: undefined,
+        };
       });
     } catch (err) {
       // Not written: they are counted with the next write.
-      if (taken) pendingUsage = addUsageTotals(taken, pendingUsage);
+      if (taken) {
+        pendingUsage = addUsageTotals(taken.usage, pendingUsage);
+        pendingSpend = addUsageTotals(taken.spend, pendingSpend);
+      }
       throw err;
     } finally {
       if (taken) persistPendingUsage();
@@ -3968,13 +3528,27 @@ export default defineBackground(() => {
 
   function persistPendingUsage() {
     if (!hasSessionStorage) return;
-    browser.storage.session.set({ _pendingUsage: pendingUsage }).catch(() => {});
+    browser.storage.session.set({ _pendingUsage: pendingUsage, _pendingSpend: pendingSpend }).catch(() => {});
+  }
+
+  /** What each app has spent this month: a total of another month counts for nothing. */
+  function spendThisMonth(spend: SpendTotals): Record<string, number> {
+    const month = spendMonth(new Date());
+    return Object.hasOwn(spend, month) ? spend[month] : {};
+  }
+
+  function currentMonthOnly(spend: SpendTotals): SpendTotals {
+    const month = spendMonth(new Date());
+    return Object.hasOwn(spend, month) ? { [month]: spend[month] } : {};
   }
 
   // Tokens in-flight requests may still use, per app and provider.
   const reservedTokens = new Map<string, Map<string, number>>();
+  // ... and what they may cost, per app.
+  const reservedSpend = new Map<string, number>();
 
-  function reserveTokens(origin: string, providerId: string, tokens: number): () => void {
+  function reserve(origin: string, providerId: string, tokens: number, microDollars: number): () => void {
+    reservedSpend.set(origin, (reservedSpend.get(origin) ?? 0) + microDollars);
     const app = reservedTokens.get(origin) ?? new Map<string, number>();
     reservedTokens.set(origin, app);
     app.set(providerId, (app.get(providerId) ?? 0) + tokens);
@@ -3986,6 +3560,9 @@ export default defineBackground(() => {
       if (left > 0) app.set(providerId, left);
       else app.delete(providerId);
       if (app.size === 0) reservedTokens.delete(origin);
+      const spend = (reservedSpend.get(origin) ?? 0) - microDollars;
+      if (spend > 0) reservedSpend.set(origin, spend);
+      else reservedSpend.delete(origin);
     };
   }
 
@@ -4001,11 +3578,15 @@ export default defineBackground(() => {
     origin: string,
     providerId: string,
     req: ProxyRequest,
-  ): Promise<{ allowed: true; release: () => void } | { allowed: false; reason: string }> {
+    call: PricedCall,
+  ): Promise<{ allowed: true; release: () => void; capped: boolean } | { allowed: false; reason: string }> {
+    const now = new Date();
+    const estimate = estimateRequest(req);
+    const cost = costOf(estimate, call, now);
     const key = await walletMacKey();
     if (!key) return { allowed: false, reason: noWalletKeyError() };
     return serializedStorage(async () => {
-      const { routing, usage } = await loadWalletState(key);
+      const { routing, usage, spend } = await loadWalletState(key);
       if (routing.hold) return { allowed: false as const, reason: LIMITS_HOLD_MESSAGE };
       const allowance = routing.allowances.find((a) => a.origin === origin);
       if (allowance) {
@@ -4016,23 +3597,41 @@ export default defineBackground(() => {
           inputTokens: tokens,
           outputTokens: 0,
         }));
-        const check = computeAllowanceCheck(allowance, entries, providerId);
+        const spent = (totals: SpendTotals) => {
+          const month = spendThisMonth(totals);
+          return Object.hasOwn(month, origin) ? month[origin] : 0;
+        };
+        const check = computeAllowanceCheck(allowance, entries, providerId, {
+          microDollars: spent(spend) + spent(pendingSpend) + (reservedSpend.get(origin) ?? 0),
+          // A request that names no model (a model list) costs nothing.
+          ...(cost === null && call.model ? { unpricedModel: call.model } : {}),
+          resetsOn: new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }),
+        });
         if (!check.allowed) return { allowed: false as const, reason: check.reason ?? 'Token allowance exceeded' };
       }
-      return { allowed: true as const, release: reserveTokens(origin, providerId, estimateRequestTokens(req)) };
+      return {
+        allowed: true as const,
+        release: reserve(origin, providerId, estimate.inputTokens + estimate.outputTokens, cost?.microDollars ?? 0),
+        capped: allowance?.monthlyLimit !== undefined,
+      };
     });
   }
 
   /** A request the app cancelled before any response: charge its estimate. */
-  async function chargeCancelledRequest(session: Session, req: ProxyRequest) {
-    const inputTokens = req.body && !req.bodyEncoding ? Math.ceil(req.body.length / 4) : 0;
-    const outputTokens = Math.max(0, estimateRequestTokens(req) - inputTokens);
+  async function chargeCancelledRequest(session: Session, req: ProxyRequest, call: PricedCall) {
+    const { inputTokens, outputTokens } = estimateRequest(req);
+    const cost = costOf({ inputTokens, outputTokens }, call, new Date());
     const logEntryId = await logRequest(session, req, 499);
-    await updateLogEntry(logEntryId, { inputTokens, outputTokens, model: loggedModel(req) });
-    await addUsage(session.appOrigin, req.providerId, inputTokens + outputTokens);
+    await updateLogEntry(logEntryId, { inputTokens, outputTokens, model: loggedModel(req), ...loggedCost(cost) });
+    await addUsage(session.appOrigin, req.providerId, inputTokens + outputTokens, cost);
   }
 
-  // The most output tokens a request's estimate counts (estimateRequestTokens).
+  /** A cost as the log keeps it. */
+  function loggedCost(cost: RequestCost): Pick<RequestLogEntry, 'cost' | 'covered'> {
+    return cost === null ? {} : 'covered' in cost ? { covered: cost.covered } : { cost: cost.microDollars };
+  }
+
+  // The most output tokens a request's estimate counts (estimateRequest).
   const MAX_OUTPUT_ESTIMATE = 1_000_000;
 
   /**
@@ -4043,8 +3642,8 @@ export default defineBackground(() => {
    * the estimate unsignable. Same rule on iOS and Android, whose JSON
    * parsers refuse 1e400 outright.
    */
-  function estimateRequestTokens(req: ProxyRequest): number {
-    if (!req.body || req.bodyEncoding) return 0;
+  function estimateRequest(req: ProxyRequest): TokenUsage {
+    if (!req.body || req.bodyEncoding) return { inputTokens: 0, outputTokens: 0 };
     let maxOutput = 0;
     try {
       const body = JSON.parse(req.body) as Record<string, unknown>;
@@ -4055,7 +3654,7 @@ export default defineBackground(() => {
         }
       }
     } catch { /* not JSON: count the prompt only */ }
-    return Math.ceil(req.body.length / 4) + maxOutput;
+    return { inputTokens: Math.ceil(req.body.length / 4), outputTokens: maxOutput };
   }
 
   // How long the end of a reply waits for its usage to be written. Storage
@@ -4077,7 +3676,7 @@ export default defineBackground(() => {
   async function recordProxyUsage(
     origin: string,
     req: ProxyRequest,
-    upstreamProviderId: string,
+    call: PricedCall,
     logEntryId: string,
     status: number,
     contentType: string,
@@ -4086,7 +3685,7 @@ export default defineBackground(() => {
   ) {
     const model = loggedModel(req);
     const ok = status >= 200 && status < 300;
-    const parsed = ok ? parseUsage(upstreamProviderId, responseText) : undefined;
+    const parsed = ok ? parseUsage(call.providerId, responseText) : undefined;
     let inputTokens = parsed?.inputTokens;
     let outputTokens = parsed?.outputTokens;
     // A successful generation whose usage we can't read, or a stream cut off
@@ -4094,19 +3693,21 @@ export default defineBackground(() => {
     // way), so allowances can't be dodged by cancelling early. Embeddings,
     // images, audio, token counting and model lists aren't estimated. Same
     // rule on iOS and Android.
-    if (ok && shouldEstimateUsage(upstreamProviderId, req.url, contentType) && (!parsed || !complete)) {
+    if (ok && shouldEstimateUsage(call.providerId, req.url, contentType) && (!parsed || !complete)) {
       // An encoded (binary) body's length says nothing about its tokens.
       if (!inputTokens && !req.bodyEncoding) inputTokens = Math.ceil((req.body?.length ?? 0) / 4);
       if (!outputTokens) outputTokens = Math.ceil(responseText.length / 4);
     }
-    if (inputTokens != null || outputTokens != null || model) {
-      await updateLogEntry(logEntryId, { inputTokens, outputTokens, model });
+    const used = inputTokens != null || outputTokens != null;
+    const cost = used ? costOf({ ...parsed, inputTokens: inputTokens ?? 0, outputTokens: outputTokens ?? 0 }, call, new Date()) : null;
+    if (used || model) {
+      await updateLogEntry(logEntryId, { inputTokens, outputTokens, model, ...loggedCost(cost) });
       browser.runtime.sendMessage({
         type: 'BYOKY_INTERNAL',
         action: 'usageUpdated',
       }).catch(() => {});
     }
-    await addUsage(origin, req.providerId, (inputTokens ?? 0) + (outputTokens ?? 0));
+    await addUsage(origin, req.providerId, (inputTokens ?? 0) + (outputTokens ?? 0), cost);
   }
 
   async function getSessionUsage(sessionId: string) {
@@ -4178,6 +3779,8 @@ export default defineBackground(() => {
   }
 
   async function refreshSessionProviders() {
+    // A key or group was changed: a limit noted before may no longer hold.
+    limitedKeys.clear();
     if (sessions.size === 0) return;
     const credentials = await getStoredCredentials();
 
@@ -4388,8 +3991,9 @@ export default defineBackground(() => {
     trustEpochHighWater = 0;
     for (const kind of Object.keys(epochHighWater) as EpochKind[]) epochHighWater[kind] = 0;
     pendingUsage = {};
+    pendingSpend = {};
     if (hasSessionStorage) {
-      browser.storage.session.remove(['_trustEpoch', ...Object.values(EPOCH_SESSION_KEYS), '_pendingUsage']).catch(() => {});
+      browser.storage.session.remove(['_trustEpoch', ...Object.values(EPOCH_SESSION_KEYS), '_pendingUsage', '_pendingSpend']).catch(() => {});
     }
   }
 
@@ -4449,6 +4053,7 @@ export default defineBackground(() => {
   interface WalletState {
     routing: RoutingState;
     usage: UsageTotals;
+    spend: SpendTotals;
     routingEpoch: number;
     usageEpoch: number;
   }
@@ -4473,7 +4078,7 @@ export default defineBackground(() => {
     }
     if (!usageRead.intact) {
       usageEpoch = nextEpoch('usage', usageRead.epoch);
-      Object.assign(write, await signUsageState(usageRead.totals, key, usageEpoch));
+      Object.assign(write, await signUsageState(usageRead.totals, key, usageEpoch, usageRead.spend));
     }
     if (Object.keys(write).length > 0) await browser.storage.local.set(write);
     noteEpoch('routing', routingEpoch);
@@ -4481,7 +4086,7 @@ export default defineBackground(() => {
     // Open sessions follow the reset groups too. Not awaited: it reads this
     // state again, after this storage section.
     if (!routingRead.intact) refreshSessionProviders().catch(() => {});
-    return { routing, usage: usageRead.totals, routingEpoch, usageEpoch };
+    return { routing, usage: usageRead.totals, spend: usageRead.spend ?? {}, routingEpoch, usageEpoch };
   }
 
   /** The verified routing and usage state, or null without the wallet key. */
@@ -4491,7 +4096,7 @@ export default defineBackground(() => {
     return serializedStorage(() => loadWalletState(key));
   }
 
-  type WalletStateChange<T> = { routing?: RoutingState; usage?: UsageTotals; result: T };
+  type WalletStateChange<T> = { routing?: RoutingState; usage?: UsageTotals; spend?: SpendTotals; result: T };
 
   /**
    * Change the routing or usage state: `change` gets the verified state and
@@ -4504,16 +4109,16 @@ export default defineBackground(() => {
     if (!key) return null;
     return serializedStorage(async () => {
       const state = await loadWalletState(key);
-      const { routing, usage, result } = change(state);
-      if (!routing && !usage) return { result };
+      const { routing, usage, spend, result } = change(state);
+      if (!routing && !usage && !spend) return { result };
       const routingEpoch = nextEpoch('routing', state.routingEpoch);
       const usageEpoch = nextEpoch('usage', state.usageEpoch);
       await browser.storage.local.set({
         ...(routing ? await signRoutingState(routing, key, routingEpoch) : {}),
-        ...(usage ? await signUsageState(usage, key, usageEpoch) : {}),
+        ...(usage || spend ? await signUsageState(usage ?? state.usage, key, usageEpoch, spend ?? state.spend) : {}),
       });
       if (routing) noteEpoch('routing', routingEpoch);
-      if (usage) noteEpoch('usage', usageEpoch);
+      if (usage || spend) noteEpoch('usage', usageEpoch);
       return { result };
     });
   }
@@ -4548,15 +4153,19 @@ export default defineBackground(() => {
 
   /** Start counting the app's usage from zero again. */
   async function resetAppUsage(origin: string): Promise<{ success?: boolean; error?: string }> {
-    const changed = await changeWalletState(({ usage }) => {
-      // Tokens still pending for it go too.
-      if (Object.hasOwn(pendingUsage, origin)) {
-        pendingUsage = Object.fromEntries(Object.entries(pendingUsage).filter(([o]) => o !== origin));
-        persistPendingUsage();
-      }
-      return Object.hasOwn(usage, origin)
-        ? { usage: Object.fromEntries(Object.entries(usage).filter(([o]) => o !== origin)), result: undefined }
-        : { result: undefined };
+    const changed = await changeWalletState(({ usage, spend }) => {
+      const without = (counts: Record<string, unknown>) => Object.fromEntries(Object.entries(counts).filter(([o]) => o !== origin));
+      const unspent = (totals: SpendTotals) => Object.fromEntries(Object.entries(totals).map(([month, apps]) => [month, without(apps)])) as SpendTotals;
+      // What is still pending for it goes too.
+      pendingUsage = without(pendingUsage) as UsageTotals;
+      pendingSpend = unspent(pendingSpend);
+      persistPendingUsage();
+      const spent = Object.values(spend).some((apps) => Object.hasOwn(apps, origin));
+      return {
+        ...(Object.hasOwn(usage, origin) ? { usage: without(usage) as UsageTotals } : {}),
+        ...(spent ? { spend: unspent(spend) } : {}),
+        result: undefined,
+      };
     });
     return changed ? { success: true } : { error: noWalletKeyError() };
   }
@@ -4616,17 +4225,36 @@ export default defineBackground(() => {
     return changed ? changed.result : defaultGroup();
   }
 
+  /** The backup the popup sent for a group (null or undefined: none), checked against the keys. */
+  function checkedBackup(raw: unknown, creds: Credential[]): { backup?: GroupBackup; error?: string } {
+    const parsed = parseBackup(raw);
+    if (parsed === undefined) return {};
+    if (!parsed || !PROVIDERS[parsed.providerId]) return { error: 'Invalid backup provider' };
+    const { providerId, credentialId } = parsed;
+    if (credentialId) {
+      const cred = creds.find((c) => c.id === credentialId);
+      if (!cred) return { error: 'Backup key not found' };
+      if (cred.providerId !== providerId) return { error: 'Backup key does not match its provider' };
+      if (cred.authMethod !== 'api_key') return { error: 'A backup has to be an API key' };
+    }
+    const model = parsed.model?.trim();
+    return { backup: { providerId, ...(credentialId ? { credentialId } : {}), ...(model ? { model } : {}) } };
+  }
+
   async function createGroup(input: {
     name: string;
     providerId: string;
     credentialId?: string;
     model?: string;
+    backup?: unknown;
   }): Promise<{ group?: Group; error?: string }> {
     const name = input.name?.trim();
     if (!name || name.length > 200) return { error: 'Group name must be 1-200 characters' };
     if (!PROVIDERS[input.providerId]) return { error: 'Invalid provider' };
+    const creds = await getStoredCredentials();
+    const { backup, error } = checkedBackup(input.backup, creds);
+    if (error) return { error };
     if (input.credentialId) {
-      const creds = await getStoredCredentials();
       const cred = creds.find((c) => c.id === input.credentialId);
       if (!cred) return { error: 'Credential not found' };
       if (cred.providerId !== input.providerId) return { error: 'Credential does not match provider' };
@@ -4642,6 +4270,7 @@ export default defineBackground(() => {
         providerId: input.providerId,
         ...(input.credentialId ? { credentialId: input.credentialId } : {}),
         ...(model ? { model } : {}),
+        ...(backup ? { backup } : {}),
         createdAt: Date.now(),
       };
       return { routing: { ...routing, groups: [...routing.groups, group] }, result: { group } };
@@ -4651,10 +4280,10 @@ export default defineBackground(() => {
 
   async function updateGroup(
     id: string,
-    patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null },
+    patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null; backup?: unknown },
   ): Promise<{ group?: Group; error?: string }> {
     // Checked against the credentials as they are now, before the change.
-    const creds = patch.credentialId ? await getStoredCredentials() : [];
+    const creds = patch.credentialId || patch.backup ? await getStoredCredentials() : [];
     const changed = await changeRoutingState((routing): { routing?: RoutingState; result: { group?: Group; error?: string } } => {
       const fail = (error: string) => ({ result: { error } });
       const current = routing.groups.find((g) => g.id === id);
@@ -4689,6 +4318,13 @@ export default defineBackground(() => {
         const model = patch.model === null ? undefined : (patch.model.trim() || undefined);
         const { model: _old, ...rest } = next;
         next = model ? { ...rest, model } : rest;
+      }
+      if (patch.backup !== undefined) {
+        const { backup, error } = checkedBackup(patch.backup, creds);
+        if (error) return fail(error);
+        if (backup && id === DEFAULT_GROUP_ID) return fail('The default group has no key of its own, so it can\'t have a backup');
+        const { backup: _old, ...rest } = next;
+        next = backup ? { ...rest, backup } : rest;
       }
       return { routing: { ...routing, groups: routing.groups.map((g) => (g === current ? next : g)) }, result: { group: next } };
     });

@@ -1,5 +1,5 @@
 import type { ModelFamily } from '../models.js';
-import type { ModelShapingContext, TranslationContext } from './types.js';
+import type { Dialect, ModelShapingContext, TranslationContext } from './types.js';
 import type {
   IRRequest,
   IRResponseOrError,
@@ -9,8 +9,8 @@ import type {
 /**
  * A family adapter translates between one API dialect and the canonical IR.
  *
- * Each supported family (anthropic, openai, gemini, cohere) registers exactly
- * one adapter. The top-level dispatch functions in index.ts compose a source
+ * Each supported family (anthropic, openai, gemini, cohere) registers one
+ * adapter, and OpenAI a second one for its Responses API. The top-level dispatch functions in index.ts compose a source
  * adapter's parser with a destination adapter's serializer:
  *
  *   dstFamily.serializeRequest(ctx, srcFamily.parseRequest(body))
@@ -22,6 +22,9 @@ import type {
  */
 export interface FamilyAdapter {
   readonly family: ModelFamily;
+
+  /** The API it speaks, when that isn't the family's usual one. */
+  readonly dialect?: Dialect;
 
   /**
    * Canonical chat endpoint path fragment for matching (e.g. '/v1/messages').
@@ -54,6 +57,12 @@ export interface FamilyAdapter {
    * these. Byoky ends the reply at the others itself.
    */
   acceptedStopSequences(ctx: TranslationContext, stops: string[]): string[];
+
+  /**
+   * What the reply needs to know of the app's request, for the context
+   * (see createTranslationContext). Absent: nothing.
+   */
+  requestContext?(body: string): Partial<TranslationContext>;
 
   /**
    * Fit a parsed chat request in this family's own dialect, written for
@@ -113,13 +122,14 @@ export interface IRStreamSerializer {
 
 // ─── Registry ─────────────────────────────────────────────────────────────
 
-const ADAPTERS = new Map<ModelFamily, FamilyAdapter>();
+const ADAPTERS = new Map<Dialect, FamilyAdapter>();
 
 export function registerAdapter(adapter: FamilyAdapter): void {
-  ADAPTERS.set(adapter.family, adapter);
+  ADAPTERS.set(adapter.dialect ?? adapter.family, adapter);
 }
 
-export function getAdapter(family: ModelFamily): FamilyAdapter {
+/** The adapter for a family's usual API, or for a named dialect. */
+export function getAdapter(family: Dialect): FamilyAdapter {
   const adapter = ADAPTERS.get(family);
   if (!adapter) {
     throw new Error(`No translation adapter registered for family: ${family}`);
@@ -127,10 +137,10 @@ export function getAdapter(family: ModelFamily): FamilyAdapter {
   return adapter;
 }
 
-export function hasAdapter(family: ModelFamily): boolean {
+export function hasAdapter(family: Dialect): boolean {
   return ADAPTERS.has(family);
 }
 
 export function registeredFamilies(): ModelFamily[] {
-  return Array.from(ADAPTERS.keys());
+  return Array.from(new Set(Array.from(ADAPTERS.values(), (a) => a.family)));
 }

@@ -195,6 +195,56 @@ export function resolveRoute(
 }
 
 /**
+ * The route a request takes when its group's own key can't serve it, or null
+ * without a usable backup. The backup is decided by the same rules as a group
+ * of its own. One that leads to the same key and model is no backup.
+ */
+export function resolveBackupRoute(
+  requestedProviderId: ProviderId,
+  group: Group | undefined,
+  credentials: Credential[],
+): RoutingDecision | null {
+  if (!group?.providerId || !group.backup?.providerId) return null;
+  const first = resolveRoute(requestedProviderId, group, credentials);
+  // A group whose own key is gone is shown as broken, not papered over.
+  if (!first) return null;
+  const { providerId, credentialId, model } = group.backup;
+  const backup = resolveRoute(requestedProviderId, { ...group, providerId, credentialId, model, backup: undefined }, credentials);
+  if (!backup) return null;
+  return backup.credential.id === first.credential.id && routedModel(backup) === routedModel(first) ? null : backup;
+}
+
+/** The model a decision sends requests to; undefined leaves the app's. */
+export function routedModel(route: Pick<RoutingDecision, 'translation' | 'swap' | 'modelOverride'>): string | undefined {
+  return route.translation?.dstModel ?? route.swap?.dstModel ?? route.modelOverride;
+}
+
+/**
+ * Whether a provider's answer means its key or service can't serve the
+ * request, so that a backup should: a refused or empty key (401, 402, 403),
+ * a limit (429) or a fault of the provider's (5xx). Anything else is about
+ * the request itself, which another key wouldn't change.
+ */
+export function isBackupStatus(status: number): boolean {
+  return status === 401 || status === 402 || status === 403 || status === 429 || (status >= 500 && status <= 599);
+}
+
+const DEFAULT_LIMIT_WAIT_MS = 60_000;
+const MAX_LIMIT_WAIT_MS = 60 * 60_000;
+
+/**
+ * How long a key that answered 429 is left alone: what the provider asked
+ * for in `retry-after` (seconds or an HTTP date), a minute if it named nothing
+ * readable, and an hour at most.
+ */
+export function limitWaitMs(retryAfter: string | null | undefined, now: number): number {
+  const text = (retryAfter ?? '').trim();
+  const asked = /^\d+(\.\d+)?$/.test(text) ? Number(text) * 1000 : text.endsWith('GMT') ? Date.parse(text) - now : NaN;
+  if (!(asked > 0)) return DEFAULT_LIMIT_WAIT_MS;
+  return Math.min(Math.ceil(asked), MAX_LIMIT_WAIT_MS);
+}
+
+/**
  * Auto cross-family translation — tier-4 fallback. Fires when the user has
  * no credential for the requested provider and no group binding steering
  * them elsewhere. Picks any translatable credential they hold, targeting the

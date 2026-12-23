@@ -136,6 +136,25 @@ const session = await byoky.tryReconnect();
 `session.providers` has an entry for every provider you requested; one the
 wallet can't serve reads `{ available: false }`.
 
+### OpenAI's Responses API
+
+`createFetch('openai')` serves both of OpenAI's APIs, also when the user routes
+your app to another provider:
+
+```typescript
+const client = new OpenAI({
+  apiKey: session.sessionKey,
+  fetch: session.createFetch('openai'),
+  dangerouslyAllowBrowser: true,
+});
+const response = await client.responses.create({ model: 'gpt-5.5', input: 'Hello!', store: false });
+```
+
+What is stored at OpenAI can't move: `previous_response_id`, `conversation`,
+stored prompts, `background`, file search, code interpreter and remote MCP
+servers get `UNSUPPORTED_FEATURE` in a routed app. Send the conversation in
+`input` and it works everywhere.
+
 ### Cancelling requests
 
 The `fetch` from `createFetch` takes an `AbortSignal` like the real one:
@@ -239,7 +258,8 @@ const session = await byoky.connect({
 |------|---------|
 | `RATE_LIMITED` | Byoky's connect throttle: more than 10 new sessions per origin in 60 s (`err.details.retryAfter` in seconds), or a 429 from `listModels()`. Never a provider 429 on a proxied request. |
 | `USER_REJECTED` | The user denied the request in the wallet, or it timed out. With `modal: true`, closing the modal rejects with `WALLET_NOT_INSTALLED` (no wallet found) or a plain `Error('User cancelled')`. |
-| `QUOTA_EXCEEDED` | HTTP 429: the spending cap the user set for your app ran out. |
+| `QUOTA_EXCEEDED` | HTTP 429: the cap the user set for your app ran out: tokens, or estimated dollars per month. The message says which, and when a monthly cap starts again. |
+| `UNSUPPORTED_FEATURE` | HTTP 400: the user routed your app to another provider, and the request uses something only its own provider has. The message names it. |
 | `ENDPOINT_NOT_ALLOWED` | HTTP 403: the endpoint isn't an inference or model-list endpoint (Files, Batches, Assistants, admin APIs). |
 | `SESSION_EXPIRED` | HTTP 401: the session was revoked, the wallet locked, or it expired. A `createFetch` request first renews the session and retries (the wallet asks the user to unlock or approve, or approves a trusted site silently), for a session from `tryReconnect()` too; you get the 401 only when that fails, and `onDisconnect` fires. Connect again. |
 

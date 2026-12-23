@@ -127,7 +127,12 @@ export interface SessionProvider {
    * `dstModel`; `modelOverride` is only used on the plain direct path.
    */
   modelOverride?: string;
+  /** What serves a request that the key above can't (the group's backup). */
+  backup?: SessionRoute;
 }
+
+/** Which key serves a request, and how it gets to that key's provider. */
+export type SessionRoute = Pick<SessionProvider, 'credentialId' | 'translation' | 'swap' | 'modelOverride'>;
 
 export interface SessionTranslation {
   srcProviderId: ProviderId;
@@ -332,6 +337,13 @@ export interface RequestLogEntry {
   error?: string;
   inputTokens?: number;
   outputTokens?: number;
+  /**
+   * Its estimated cost in millionths of a dollar, at the list prices of that
+   * day. Absent when the wallet knows no price.
+   */
+  cost?: number;
+  /** Why it cost nothing extra: a subscription's token, or a server on the user's machine. */
+  covered?: 'subscription' | 'local';
   /** Model the SDK requested (extracted from the original request body). */
   model?: string;
   /**
@@ -349,6 +361,11 @@ export interface RequestLogEntry {
    * group routed it to another provider.
    */
   credentialId?: string;
+  /**
+   * Set when the group's backup served the request: the key that couldn't,
+   * and what its provider answered (0 when it couldn't be reached).
+   */
+  backupFor?: { credentialId: string; status: number };
   /** Capabilities the request body used (tools, vision, etc.). For drag-time warnings. */
   usedCapabilities?: CapabilitySet;
 }
@@ -390,6 +407,8 @@ export interface TokenAllowance {
   origin: string;
   totalLimit?: number;
   providerLimits?: Record<string, number>;
+  /** What the app may spend in a calendar month, in millionths of a dollar (see cost.ts). */
+  monthlyLimit?: number;
 }
 
 // --- Groups (alias layer) ---
@@ -410,7 +429,15 @@ export interface Group {
   providerId: ProviderId;
   credentialId?: string; // optional pin to an owned credential
   model?: string;        // optional default model; phase 1 informational, phase 2 substituted into requests
+  backup?: GroupBackup;  // what serves a request the group's own key can't (never set on the default group)
   createdAt: number;
+}
+
+/** Where a group's requests go when its own key can't serve them: another key, or another provider with a model. */
+export interface GroupBackup {
+  providerId: ProviderId;
+  credentialId?: string;
+  model?: string;
 }
 
 // origin → group id; absence means the app belongs to DEFAULT_GROUP_ID

@@ -431,7 +431,7 @@ const connectTargets: Array<{
   {
     badge: 'CLI & desktop',
     title: 'Terminal tools and agents',
-    desc: '@byoky/bridge is a localhost proxy that hands requests to the extension over native messaging. Works with OpenClaw, Claude Code and Hermes.',
+    desc: '@byoky/bridge is a localhost proxy that hands requests to the extension over native messaging. One command starts Codex, Claude Code or OpenCode with your wallet behind it, each with its own model and cap.',
     flow: [
       { label: 'CLI', sub: 'HTTP' },
       { label: 'Bridge', sub: 'localhost' },
@@ -547,8 +547,8 @@ function OpenClawCTA() {
                 <a href="/openclaw" className="btn btn-primary">
                   Read the 5-minute setup
                 </a>
-                <a href="/claude-code" className="btn btn-secondary">
-                  Claude Code guide
+                <a href="/coding-tools" className="btn btn-secondary">
+                  Codex, Claude Code and more
                 </a>
               </div>
             </div>
@@ -779,7 +779,7 @@ function Security() {
     { icon: <LockIcon />, title: 'AES-256-GCM', desc: 'PBKDF2 600K iterations. Keychain / Keystore-backed on mobile.' },
     { icon: <ShieldIcon />, title: 'Zero key exposure', desc: 'Keys never leave the wallet. Apps get per-session tokens.' },
     { icon: <EyeIcon />, title: 'Full audit log', desc: 'Every request logged locally with origin, provider, and status.' },
-    { icon: <GaugeIcon />, title: 'Spending caps', desc: 'Token allowances per app. The proxy enforces limits.' },
+    { icon: <GaugeIcon />, title: 'Spending caps', desc: 'Dollars per month or tokens, per app. The wallet stops an app that reaches its cap.' },
     { icon: <ArchiveIcon />, title: 'Encrypted backup', desc: 'Export .byoky files protected by a separate password.' },
     { icon: <CloudOffIcon />, title: 'No servers', desc: 'No accounts, no cloud sync, no relay, no telemetry.' },
   ];

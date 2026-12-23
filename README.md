@@ -26,6 +26,7 @@
 - **Apps connect instead of copying keys.** No more pasting `sk-...` into a settings page. Approve an app, see every request it makes, set spending caps, revoke it with one click.
 - **No servers.** No accounts, no cloud sync, no relay. Byoky doesn't run anything that sits between you and your provider. The wallet talks only to the AI providers you add.
 - **Groups.** Bucket connected apps by purpose ("Personal", "Work"), pin each group to a credential and, if you like, to one of the models your key can use, then drag apps between groups to switch. Live sessions reroute without code changes.
+- **Backup keys.** Give a group a second key, or another provider and model. It answers when the first is over its limit or its provider is down, and the app sees one ordinary reply.
 - **Cross-provider routing.** Drag an app from a Claude group into a GPT group and the wallet translates on the fly: Anthropic ↔ OpenAI ↔ Gemini ↔ Cohere request bodies, response bodies and SSE streams.
 - **Fully open source.** Every component, including the mobile apps, is in this repo under MIT.
 
@@ -153,6 +154,12 @@ CLI app → HTTP → Bridge (localhost) → Native Messaging → Extension → L
 
 ```bash
 npm install -g @byoky/bridge
+byoky-bridge run codex   # or claude, opencode; `run -- <command>` for any other program
+```
+
+`run` asks for approval in the wallet and starts the tool with a key that only works while it runs. It changes no files. Each tool is an app of its own in the wallet, with its own model and cap, and waits when the wallet locks. To set a tool up yourself instead:
+
+```bash
 byoky-bridge install   # register native messaging host
 byoky-bridge connect   # approve a session, start the proxy on 127.0.0.1:19280
 
@@ -183,7 +190,7 @@ OpenClaw → HTTP → Bridge (localhost) → Native Messaging → Extension → 
 | **Password strength** | 12-character minimum with a real-time strength meter (entropy, patterns, common passwords) |
 | **Encrypted backup** | Export/import `.byoky` files protected by a separate export password, in every wallet. This is how you move keys between devices; no cloud involved |
 | **Audit log** | Every request logged locally: app origin, provider, status, timestamp |
-| **Spending caps** | Token allowances per app (total and per-provider), enforced at the proxy |
+| **Spending caps** | Dollars per month (estimated from list prices) or tokens, per app, enforced in the wallet |
 
 ## Supported Providers
 

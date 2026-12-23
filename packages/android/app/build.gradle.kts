@@ -85,6 +85,10 @@ android {
         getByName("test") {
             resources.srcDir("../../core/tests/vectors")
         }
+        // The device tests run some of them against the embedded bundle.
+        getByName("androidTest") {
+            resources.srcDir("../../core/tests/vectors")
+        }
     }
 }
 

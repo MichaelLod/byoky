@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		01C40859F08D643E4BBB41AE /* RoutingResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDD23C93C263DCD747B4A451 /* RoutingResolver.swift */; };
 		02F23A186EF306C9FB46AB9E /* NativeBridgeE2ETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC61AA894EEA895C6D0262F6 /* NativeBridgeE2ETests.swift */; };
+		03DE02DFB7874FE25B5D7D80 /* cost.json in Resources */ = {isa = PBXBuildFile; fileRef = E8A378C4710F27F478EA1948 /* cost.json */; };
 		07B7F34AF8C5A4FEB7033A0F /* BackupFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9299172D894F0140FE036CB1 /* BackupFileTests.swift */; };
 		088785A56E4CD6773D8FA8AA /* local-server-urls.json in Resources */ = {isa = PBXBuildFile; fileRef = 97F6B6563E70F6ADFA90536F /* local-server-urls.json */; };
 		0A0B8723BEEA1F628898918C /* ByokySmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FE2FCEEC7F2B498F6F78EDB /* ByokySmokeTests.swift */; };
@@ -41,6 +42,7 @@
 		439BE283B91BBA02F22ABD3C /* WalletStatsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01EAB6145CA4C07024CC3BA /* WalletStatsSheet.swift */; };
 		491996E094E51064FAFA4268 /* WalletView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 873BB1CDCFBE3C232CBB3AEA /* WalletView.swift */; };
 		4942C444E498802690C6DD30 /* ChakraPetch-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 35B79825C9B26EE4F8A75462 /* ChakraPetch-Bold.ttf */; };
+		4E4504FB9BAB2D21F812890D /* dialects.json in Resources */ = {isa = PBXBuildFile; fileRef = 42C428CB04A0227A44DFFACC /* dialects.json */; };
 		5CFF0270ACC087AF340AF4C5 /* InstalledApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0558CF4019B73E39B5E6F2BF /* InstalledApp.swift */; };
 		5E08AFA22321BE94E55C6A71 /* SafariWebExtensionHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7068BDC28BA0A572F25D021 /* SafariWebExtensionHandler.swift */; };
 		67E16732B26AF602998D1E0D /* KeyModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 184313A0B013A8ACAFDA4183 /* KeyModels.swift */; };
@@ -66,6 +68,7 @@
 		8CC52E00CCBC5C57B2E67097 /* IBMPlexMono-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3866E2F79C7887DB4532A475 /* IBMPlexMono-OFL.txt */; };
 		93248CAD3B98495CFAD897EF /* IBMPlexMono-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 3866E2F79C7887DB4532A475 /* IBMPlexMono-OFL.txt */; };
 		93DE733DB3517BF7791580EF /* IBMPlexMono-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 8683E637FCAB1334890BACB7 /* IBMPlexMono-Medium.ttf */; };
+		9B6BBB0082404EAF0767007A /* DialectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EC0BBAE6C822C53B330906 /* DialectTests.swift */; };
 		9E3B0FE45B77E0EF3AF019A6 /* BiometricUnlockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8443149EB32AC8B5D4538B6F /* BiometricUnlockTests.swift */; };
 		9E9512AC28EA06739A48CA1F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F78BFB7A6675DC135793CDF6 /* Assets.xcassets */; };
 		A0516EF4B0EF4339DBFE89DE /* InstalledAppsGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE56FB091E84E9FA60F85B10 /* InstalledAppsGrid.swift */; };
@@ -173,6 +176,7 @@
 		0F29592A554F62806CCC27EB /* Byoky.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Byoky.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1028C10BFBA170FC227D8520 /* AppsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppsTabView.swift; sourceTree = "<group>"; };
 		14DBA97BB88BA3A68D32F2F3 /* ByokyUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ByokyUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		14EC0BBAE6C822C53B330906 /* DialectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DialectTests.swift; sourceTree = "<group>"; };
 		1811DE79EB6C4E121B7AA7B9 /* UTF8ChunkDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UTF8ChunkDecoder.swift; sourceTree = "<group>"; };
 		184313A0B013A8ACAFDA4183 /* KeyModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyModels.swift; sourceTree = "<group>"; };
 		187F2BCC4EEF758C8860C207 /* response-headers.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "response-headers.json"; sourceTree = "<group>"; };
@@ -191,6 +195,7 @@
 		3A81990611712DAE8AE2AA2A /* WalletState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletState.swift; sourceTree = "<group>"; };
 		3F92F1285F0CC62D52543E84 /* TranslationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranslationEngine.swift; sourceTree = "<group>"; };
 		4232A19088B11E8DA808586B /* SharedVectors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedVectors.swift; sourceTree = "<group>"; };
+		42C428CB04A0227A44DFFACC /* dialects.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = dialects.json; sourceTree = "<group>"; };
 		44B0F25CD3576AA6EE926141 /* ClaudeCodeShaping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClaudeCodeShaping.swift; sourceTree = "<group>"; };
 		48DB379BF5F1786DFD9AA81F /* KeyModelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyModelsTests.swift; sourceTree = "<group>"; };
 		4914D3B8620E6FB61BD01F2C /* OnboardingPasswordTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingPasswordTests.swift; sourceTree = "<group>"; };
@@ -254,6 +259,7 @@
 		E6514E79E49F694CAF5CE711 /* Group.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Group.swift; sourceTree = "<group>"; };
 		E67372BB638FC0E494FB9AD4 /* ViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
 		E73BC5475B3B3AAB9A85F440 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		E8A378C4710F27F478EA1948 /* cost.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = cost.json; sourceTree = "<group>"; };
 		F01EAB6145CA4C07024CC3BA /* WalletStatsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletStatsSheet.swift; sourceTree = "<group>"; };
 		F23283E953712EC1E60C89DB /* AppsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppsView.swift; sourceTree = "<group>"; };
 		F6A030A836CCE41CC0B1AE96 /* ByokyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ByokyApp.swift; sourceTree = "<group>"; };
@@ -376,6 +382,8 @@
 			isa = PBXGroup;
 			children = (
 				50244694E4AC59A6FFAC5CB9 /* claude-code-shaping.json */,
+				E8A378C4710F27F478EA1948 /* cost.json */,
+				42C428CB04A0227A44DFFACC /* dialects.json */,
 				CDB97EEA66B1280963D09F01 /* endpoint-policy.json */,
 				97F6B6563E70F6ADFA90536F /* local-server-urls.json */,
 				187F2BCC4EEF758C8860C207 /* response-headers.json */,
@@ -407,6 +415,7 @@
 				8443149EB32AC8B5D4538B6F /* BiometricUnlockTests.swift */,
 				7D6A7A4061250895749E7ADD /* BridgeSecurityTests.swift */,
 				7E75B2D889D92C4DBC7615C8 /* ClaudeCodeShapingTests.swift */,
+				14EC0BBAE6C822C53B330906 /* DialectTests.swift */,
 				A612886E07EF9C6FDB6FED6E /* InstalledAppTests.swift */,
 				48DB379BF5F1786DFD9AA81F /* KeyModelsTests.swift */,
 				DC61AA894EEA895C6D0262F6 /* NativeBridgeE2ETests.swift */,
@@ -751,6 +760,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				EDCFC6FBBCF55E5C76F2D323 /* claude-code-shaping.json in Resources */,
+				03DE02DFB7874FE25B5D7D80 /* cost.json in Resources */,
+				4E4504FB9BAB2D21F812890D /* dialects.json in Resources */,
 				186A8620ED07CBE7644F32EC /* endpoint-policy.json in Resources */,
 				088785A56E4CD6773D8FA8AA /* local-server-urls.json in Resources */,
 				33214282E74B61E8074360A8 /* response-headers.json in Resources */,
@@ -836,6 +847,7 @@
 				9E3B0FE45B77E0EF3AF019A6 /* BiometricUnlockTests.swift in Sources */,
 				FFF648D0F8E1C7F116A9A7CA /* BridgeSecurityTests.swift in Sources */,
 				E1F3C63E291CAFA4AD8DDEA8 /* ClaudeCodeShapingTests.swift in Sources */,
+				9B6BBB0082404EAF0767007A /* DialectTests.swift in Sources */,
 				7DA5A5B14CF0B75A65306E63 /* InstalledAppTests.swift in Sources */,
 				A6FC6EFC40F18DEC8BA29F0B /* KeyModelsTests.swift in Sources */,
 				02F23A186EF306C9FB46AB9E /* NativeBridgeE2ETests.swift in Sources */,

@@ -45,12 +45,21 @@ describe('rewriteRequestModel — what it leaves alone', () => {
   });
 
   it('only sets the model of a request to another endpoint', () => {
-    const responses = rewrite('openai', 'gpt-5.5', { model: 'gpt-4.1', max_output_tokens: 64, temperature: 0.5, input: 'hi' },
-      'https://api.openai.com/v1/responses');
-    expect(responses).toEqual({ model: 'gpt-5.5', max_output_tokens: 64, temperature: 0.5, input: 'hi' });
     const count = rewrite('anthropic', 'claude-sonnet-5-5', { model: 'claude-sonnet-4-6', temperature: 0.5, messages: USER },
       'https://api.anthropic.com/v1/messages/count_tokens');
     expect(count.temperature).toBe(0.5);
+  });
+
+  // Live 2026-12-23: temperature and top_p are a 400 on the GPT-5 and GPT-6
+  // models, reasoning.effort on gpt-4.1-mini, and effort none on 6.3 Astra.
+  it('fits a Responses request to the pinned model', () => {
+    const url = 'https://api.openai.com/v1/responses';
+    const sent = { model: 'gpt-4.1', max_output_tokens: 900_000, temperature: 0.5, top_p: 0.9, input: 'hi', metadata: { a: 'b' } };
+    expect(rewrite('openai', 'gpt-5.5', sent, url)).toEqual({ model: 'gpt-5.5', max_output_tokens: 128_000, input: 'hi', metadata: { a: 'b' } });
+    expect(rewrite('openai', 'gpt-6-luna', { ...sent, reasoning: { effort: 'none' } }, url)).toMatchObject({ temperature: 0.5, reasoning: { effort: 'none' } });
+    expect(rewrite('openai', 'gpt-6.3-astra', { ...sent, reasoning: { effort: 'none', summary: 'auto' } }, url))
+      .toEqual({ model: 'gpt-6.3-astra', max_output_tokens: 128_000, input: 'hi', metadata: { a: 'b' }, reasoning: { summary: 'auto' } });
+    expect(rewrite('openai', 'gpt-4.1-mini', { model: 'gpt-5.5', input: 'hi', reasoning: { effort: 'high' } }, url)).toEqual({ model: 'gpt-4.1-mini', input: 'hi' });
   });
 
   it('leaves a Gemini body as it is: the model is in the URL (rewriteRequestUrl)', () => {

@@ -109,14 +109,15 @@ describe('background: a group\'s pinned model gets that model\'s request rules',
     expect(upstream(h).body).toBe(body);
   });
 
-  it('only renames the model of a request that is not a chat request', async () => {
+  it('fits a request to OpenAI\'s Responses API to gpt-5.5', async () => {
     const { h, sessionKey } = await appInGroup('openai', 'gpt-5.5');
     const r = await h.proxy(APP, {
       sessionKey, providerId: 'openai', url: 'https://api.openai.com/v1/responses',
       body: JSON.stringify({ model: 'gpt-4.1', max_output_tokens: 64, temperature: 0.5, input: 'hi' }),
     }).result;
     expect(r.done).toBe(true);
-    expect(JSON.parse(upstream(h).body)).toEqual({ model: 'gpt-5.5', max_output_tokens: 64, temperature: 0.5, input: 'hi' });
+    expect(upstream(h).url).toBe('https://api.openai.com/v1/responses');
+    expect(JSON.parse(upstream(h).body)).toEqual({ model: 'gpt-5.5', max_output_tokens: 64, input: 'hi' });
   });
 
   // R4-03: Gemini takes the model from the URL and ignores a body `model`
@@ -170,7 +171,7 @@ describe('background: a group\'s pinned model gets that model\'s request rules',
     const { h, sessionKey } = await appInGroup('openai', 'gpt-6-astra');
     const r = await h.proxy(APP, {
       sessionKey, providerId: 'openai', url: OPENAI_URL,
-      body: JSON.stringify({ model: 'gpt-5.5', messages: [], tools: [OPENAI_TOOL] }),
+      body: JSON.stringify({ model: 'gpt-5.5', n: 2, messages: [], tools: [OPENAI_TOOL] }),
     }).result;
     expect(r.error.status).toBe(400);
     expect(r.error.error.code).toBe('UNSUPPORTED_FEATURE');
@@ -266,7 +267,7 @@ describe('background: the bridge path fits a pinned model\'s requests too', () =
     const bridge = await startBridge(h, sessionKey);
     const replies = await bridgeExchange(h, bridge, {
       sessionKey, providerId: 'openai', url: OPENAI_URL,
-      body: JSON.stringify({ model: 'gpt-5.5', messages: [], tools: [OPENAI_TOOL] }),
+      body: JSON.stringify({ model: 'gpt-5.5', n: 2, messages: [], tools: [OPENAI_TOOL] }),
     });
     expect(replies.at(-1)).toMatchObject({ type: 'proxy_http_error', status: 400, code: 'UNSUPPORTED_FEATURE' });
     expect(replies.at(-1).error).toContain('gpt-6.1-sol');

@@ -147,7 +147,7 @@ describe('openaiAdapter.parseRequest', () => {
         response_format: { type: 'json_schema', json_schema: { name: 'r', schema: { type: 'object' } } },
       }),
     );
-    expect(ir.responseFormat).toEqual({ type: 'json_schema', schema: { type: 'object' } });
+    expect(ir.responseFormat).toEqual({ type: 'json_schema', schema: { type: 'object' }, name: 'r' });
   });
 });
 

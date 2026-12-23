@@ -1,6 +1,6 @@
 import type { ModelShapingContext, TranslationContext } from '../types.js';
 import { TranslationError } from '../types.js';
-import { capMaxTokens, fineTuneBase, getModel, modelAt } from '../../models.js';
+import { capMaxTokens } from '../../models.js';
 import type { FamilyAdapter, IRStreamParser, IRStreamSerializer } from '../adapter.js';
 import type {
   IRRequest,
@@ -17,6 +17,7 @@ import type {
 } from '../ir.js';
 import { isIRError } from '../ir.js';
 import { openaiErrorCode, openaiErrorType } from '../errors.js';
+import { alwaysReasons, isOpenAIReasoningModel, openAIAcceptsImages, reasoningOffForTools } from './openai-models.js';
 
 /**
  * OpenAI Chat Completions API adapter.
@@ -76,10 +77,14 @@ interface OpenAIRequest {
   stream_options?: { include_usage?: boolean };
   user?: string;
   n?: number;
-  response_format?: { type: string; json_schema?: { schema?: unknown; name?: string } };
+  response_format?: { type: string; json_schema?: { schema?: unknown; name?: string; strict?: boolean | null } };
   tools?: OpenAITool[];
   tool_choice?: OpenAIToolChoice;
   reasoning_effort?: string;
+  verbosity?: string;
+  service_tier?: string;
+  prompt_cache_key?: string;
+  parallel_tool_calls?: boolean;
 }
 
 type OpenAIMessage =
@@ -106,7 +111,7 @@ interface OpenAIToolCall {
 
 interface OpenAITool {
   type: 'function';
-  function: { name: string; description?: string; parameters?: unknown };
+  function: { name: string; description?: string; parameters?: unknown; strict?: boolean | null };
 }
 
 type OpenAIToolChoice =
@@ -125,6 +130,7 @@ interface OpenAIResponse {
     prompt_tokens?: number;
     completion_tokens?: number;
     total_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number } | null;
   };
   // OpenAI and most compatible hosts send an error object; xAI sends the
   // message as a string with a top-level `code`.
@@ -210,8 +216,13 @@ function parseRequest(body: string): IRRequest {
     if (parsed.response_format.type === 'json_object') {
       ir.responseFormat = { type: 'json' };
     } else if (parsed.response_format.type === 'json_schema') {
-      const schema = parsed.response_format.json_schema?.schema ?? {};
-      ir.responseFormat = { type: 'json_schema', schema };
+      const { schema = {}, name, strict } = parsed.response_format.json_schema ?? {};
+      ir.responseFormat = {
+        type: 'json_schema',
+        schema,
+        ...(typeof name === 'string' && name ? { name } : {}),
+        ...(typeof strict === 'boolean' ? { strict } : {}),
+      };
     }
   }
 
@@ -222,8 +233,19 @@ function parseRequest(body: string): IRRequest {
         name: t.function.name,
         ...(t.function.description ? { description: t.function.description } : {}),
         parameters: t.function.parameters ?? { type: 'object', properties: {} },
+        ...(typeof t.function.strict === 'boolean' ? { strict: t.function.strict } : {}),
       }));
   }
+  if (typeof parsed.parallel_tool_calls === 'boolean') ir.parallelToolCalls = parsed.parallel_tool_calls;
+
+  // For OpenAI's Responses API only (see IROpenAIOptions).
+  const openai = {
+    ...(typeof parsed.reasoning_effort === 'string' ? { reasoningEffort: parsed.reasoning_effort } : {}),
+    ...(typeof parsed.verbosity === 'string' ? { verbosity: parsed.verbosity } : {}),
+    ...(typeof parsed.service_tier === 'string' ? { serviceTier: parsed.service_tier } : {}),
+    ...(typeof parsed.prompt_cache_key === 'string' ? { promptCacheKey: parsed.prompt_cache_key } : {}),
+  };
+  if (Object.keys(openai).length > 0) ir.openai = openai;
 
   if (parsed.tool_choice !== undefined) {
     if (typeof parsed.tool_choice === 'string') {
@@ -345,7 +367,7 @@ function parseOpenAIAudioPart(audio: { data?: unknown; format?: unknown } | unde
  * A file part with inline data. A file_id names a file in OpenAI's own
  * storage, which no other provider can read.
  */
-function parseOpenAIFilePart(
+export function parseOpenAIFilePart(
   file: { filename?: unknown; file_data?: unknown; file_id?: unknown } | undefined,
 ): IRDocumentBlock | null {
   if (file && (typeof file.file_data !== 'string' || !file.file_data) && typeof file.file_id === 'string' && file.file_id) {
@@ -410,7 +432,7 @@ function extractOpenAIImageUrl(image_url: { url: string } | string): string {
   return '';
 }
 
-function parseImageUrl(url: string): IRImageSource | null {
+export function parseImageUrl(url: string): IRImageSource | null {
   if (!url) return null;
   if (url.startsWith('data:')) {
     const match = /^data:([^;,]+);base64,(.+)$/.exec(url);
@@ -583,78 +605,6 @@ function acceptedStopSequences(ctx: TranslationContext, stops: string[]): string
   return isOpenAIReasoningModel(dstModel) ? [] : stops.slice(0, 4);
 }
 
-/** The name OpenAI knows `model` by: without OpenRouter's prefix, and a fine-tuned model by its base. */
-function openAIName(model: string): string {
-  return fineTuneBase(model.replace(/^openai\//i, ''));
-}
-
-/**
- * True for OpenAI reasoning models (the o-series and GPT-5 onward), which
- * reject max_tokens and, unless their reasoning is off, temperature/top_p.
- * A registry entry decides for its own id. Groups accept any model id, so
- * other ids are matched by name (see openAIName): every GPT from 5 on
- * reasons, GPT-6 included.
- */
-function isOpenAIReasoningModel(model: string): boolean {
-  const entry = getModel(model);
-  if (entry?.family === 'openai') return entry.capabilities.reasoning;
-  const id = openAIName(model);
-  if (/^o\d/i.test(id)) return true;
-  const gpt = /^gpt-(\d+)/i.exec(id);
-  return !!gpt && Number(gpt[1]) >= 5;
-}
-
-/**
- * Whether `model` has no reasoning_effort 'none', where that rule holds: on
- * OpenAI's own API, Azure's and unknown hosts. Other hosts serve these
- * models their own way.
- *
- * It goes by line: Astra from GPT-6 on and Sol from GPT-6.1 on ("GPT-6 Astra
- * and GPT-6.1 Sol do not support the none reasoning effort", OpenAI's
- * latest-model guide, 2026-11-01). Live, 'none' is a 400 on 6 Astra, 6.1
- * Sol, 6.2 Astra and Sol (2026-12-08) and 6.3 Astra (2026-12-22), and taken
- * by 6 Sol, 6.1 Terra, 6 Luna and every GPT-5.x. A newer Astra or Sol is
- * taken to follow, since listing versions missed each new one.
- */
-function alwaysReasons(model: string, providerId: string | undefined): boolean {
-  if (providerId != null && providerId !== 'openai' && providerId !== 'azure_openai') return false;
-  const id = openAIName(model);
-  const m = /^gpt-(\d+)(?:\.(\d+))?-(astra|sol)(?![a-z0-9])/i.exec(id);
-  if (!m) return false;
-  const major = Number(m[1]);
-  const minor = Number(m[2] ?? 0);
-  return major > 6 || (major === 6 && (m[3].toLowerCase() === 'astra' || minor >= 1));
-}
-
-/**
- * Whether a request with tools must turn `model`'s reasoning off. From
- * GPT-5.6 on, OpenAI's Chat Completions takes function tools only with
- * reasoning_effort 'none' (gpt-6-luna model page: "Chat Completions
- * supports function calling only with reasoning_effort set to none"; the
- * same 400 from gpt-5.6-luna, gpt-6-sol, gpt-6.1-terra, checked live
- * 2026-11-01); reasoning with tools needs the Responses API, which Byoky
- * doesn't speak. Models that can't turn reasoning off can't take tools there
- * at all: that is a TranslationError rather than the upstream's 400. Only
- * OpenAI's own API (and Azure's, and unknown hosts) are held to this; other
- * hosts serve these models their own way.
- */
-function reasoningOffForTools(model: string, providerId: string | undefined): boolean {
-  if (providerId != null && providerId !== 'openai' && providerId !== 'azure_openai') return false;
-  const id = openAIName(model);
-  const version = /^gpt-(\d+)(?:\.(\d+))?/i.exec(id);
-  if (!version) return false;
-  const major = Number(version[1]);
-  const minor = Number(version[2] ?? 0);
-  if (major < 5 || (major === 5 && minor < 6)) return false;
-  if (alwaysReasons(model, providerId)) {
-    throw new TranslationError(
-      'UNSUPPORTED_FEATURE',
-      `OpenAI's Chat Completions API doesn't take tools for ${model} (only its Responses API does). Pin this app to a model that does, such as gpt-5.5 or gpt-6-luna.`,
-    );
-  }
-  return true;
-}
-
 /**
  * Translate one IR message into one or more OpenAI messages. tool_result
  * blocks escape the enclosing user message as standalone role:'tool'
@@ -663,27 +613,6 @@ function reasoningOffForTools(model: string, providerId: string | undefined): bo
 function serializeMessageToOpenAI(msg: IRMessage, model: string, acceptsImages: boolean): OpenAIMessage[] {
   if (msg.role === 'user') return serializeUserMessageToOpenAI(msg, model, acceptsImages);
   return serializeAssistantMessageToOpenAI(msg);
-}
-
-/**
- * OpenAI-dialect hosts whose models take image input unless the registry
- * says otherwise: OpenAI's current chat models are multimodal, and Azure
- * serves the same models. The other hosts (DeepSeek, Groq, Mistral, the
- * local servers, ...) serve many text-only models and answer an image part
- * with a 400, so an id the registry doesn't know is taken as text-only there.
- */
-const VISION_BY_DEFAULT_PROVIDERS: ReadonlySet<string> = new Set(['openai', 'azure_openai']);
-
-/**
- * Whether the destination model takes image (and so file) input: the
- * registry's answer when it knows the model, otherwise the destination
- * host's default (VISION_BY_DEFAULT_PROVIDERS). Without a dstProviderId the
- * dialect's own host, OpenAI, is assumed.
- */
-function openAIAcceptsImages(model: string, dstProviderId: string | undefined): boolean {
-  const entry = modelAt(model, dstProviderId);
-  if (entry) return entry.capabilities.vision;
-  return VISION_BY_DEFAULT_PROVIDERS.has(dstProviderId ?? 'openai');
 }
 
 function serializeUserMessageToOpenAI(msg: IRMessage, model: string, acceptsImages: boolean): OpenAIMessage[] {
@@ -784,7 +713,7 @@ function serializeAssistantMessageToOpenAI(msg: IRMessage): OpenAIMessage[] {
   return [msgOut];
 }
 
-function irImageSourceToDataUrl(source: IRImageSource): string {
+export function irImageSourceToDataUrl(source: IRImageSource): string {
   if (source.kind === 'base64') {
     return `data:${source.mediaType};base64,${source.data}`;
   }
@@ -907,6 +836,7 @@ function parseResponse(body: string): IRResponseOrError {
     usage: {
       inputTokens: parsed.usage?.prompt_tokens ?? 0,
       outputTokens: parsed.usage?.completion_tokens ?? 0,
+      ...cachedPart(parsed.usage?.prompt_tokens_details?.cached_tokens),
     },
   };
 }
@@ -959,9 +889,15 @@ function serializeResponse(ctx: TranslationContext, ir: IRResponseOrError): stri
       prompt_tokens: ir.usage.inputTokens,
       completion_tokens: ir.usage.outputTokens,
       total_tokens: ir.usage.inputTokens + ir.usage.outputTokens,
+      ...(ir.usage.cacheReadTokens ? { prompt_tokens_details: { cached_tokens: ir.usage.cacheReadTokens } } : {}),
     },
   };
   return JSON.stringify(out);
+}
+
+/** The cached part of the prompt, for the IR's usage. */
+export function cachedPart(tokens: unknown): { cacheReadTokens?: number } {
+  return typeof tokens === 'number' && tokens > 0 ? { cacheReadTokens: tokens } : {};
 }
 
 function mapOpenAIFinishToIR(finish: OpenAIFinishReason | null): IRStopReason {
@@ -1023,6 +959,7 @@ function createStreamParser(): IRStreamParser {
     sawRefusal: false,
     inputTokens: 0,
     outputTokens: 0,
+    cached: {} as { cacheReadTokens?: number },
     messageId: '',
     model: undefined as string | undefined,
   };
@@ -1051,7 +988,7 @@ function createStreamParser(): IRStreamParser {
         events.push({
           type: 'message_delta',
           stopReason: finalStopReason(state),
-          usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens },
+          usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens, ...state.cached },
         });
         events.push({ type: 'message_stop' });
       }
@@ -1073,7 +1010,7 @@ interface OpenAIChunkData {
   id?: string;
   model?: string;
   choices?: OpenAIStreamChoice[];
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  usage?: OpenAIResponse['usage'] | null;
   error?: { message?: string; type?: string; code?: string };
 }
 
@@ -1108,6 +1045,7 @@ type OpenAIParseState = {
   sawRefusal: boolean;
   inputTokens: number;
   outputTokens: number;
+  cached: { cacheReadTokens?: number };
   messageId: string;
   model: string | undefined;
 };
@@ -1127,7 +1065,7 @@ function processOpenAIFrame(
       events.push({
         type: 'message_delta',
         stopReason: finalStopReason(state),
-        usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens },
+        usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens, ...state.cached },
       });
       events.push({ type: 'message_stop' });
     }
@@ -1170,6 +1108,7 @@ function processOpenAIFrame(
   if (data.usage) {
     if (typeof data.usage.prompt_tokens === 'number') state.inputTokens = data.usage.prompt_tokens;
     if (typeof data.usage.completion_tokens === 'number') state.outputTokens = data.usage.completion_tokens;
+    state.cached = cachedPart(data.usage.prompt_tokens_details?.cached_tokens);
   }
 
   const choice = data.choices?.[0];
@@ -1315,6 +1254,7 @@ function createStreamSerializer(ctx: TranslationContext): IRStreamSerializer {
     toolCallIndices: new Map<number, number>(),
     nextToolCallIndex: 0,
     inputTokens: 0,
+    cacheReadTokens: undefined as number | undefined,
     outputTokens: 0,
     done: false,
   };
@@ -1346,6 +1286,7 @@ interface OpenAIStreamSerState {
   toolCallIndices: Map<number, number>;
   nextToolCallIndex: number;
   inputTokens: number;
+  cacheReadTokens?: number;
   outputTokens: number;
   done: boolean;
 }
@@ -1360,6 +1301,7 @@ function handleSerializeEvent(
     case 'message_start': {
       if (event.id) state.messageId = event.id;
       if (typeof event.usage.inputTokens === 'number') state.inputTokens = event.usage.inputTokens;
+      if (typeof event.usage.cacheReadTokens === 'number') state.cacheReadTokens = event.usage.cacheReadTokens;
       if (typeof event.usage.outputTokens === 'number') state.outputTokens = event.usage.outputTokens;
       return emitChunk(state, { role: 'assistant', content: '' }, null);
     }
@@ -1404,6 +1346,7 @@ function handleSerializeEvent(
       );
     }
     case 'thinking_delta':
+    case 'thinking_signature':
       // OpenAI has no surface for thinking content in streaming chunks — drop.
       return '';
     case 'content_block_stop':
@@ -1411,6 +1354,7 @@ function handleSerializeEvent(
       return '';
     case 'message_delta': {
       if (typeof event.usage?.inputTokens === 'number') state.inputTokens = event.usage.inputTokens;
+      if (typeof event.usage?.cacheReadTokens === 'number') state.cacheReadTokens = event.usage.cacheReadTokens;
       if (typeof event.usage?.outputTokens === 'number') state.outputTokens = event.usage.outputTokens;
       const finish = mapIRStopToOpenAIFinish(event.stopReason ?? 'end_turn');
       return emitChunk(state, {}, finish);
@@ -1480,6 +1424,7 @@ function emitUsageChunk(state: OpenAIStreamSerState): string {
       prompt_tokens: state.inputTokens,
       completion_tokens: state.outputTokens,
       total_tokens: state.inputTokens + state.outputTokens,
+      ...(state.cacheReadTokens ? { prompt_tokens_details: { cached_tokens: state.cacheReadTokens } } : {}),
     },
   };
   return `data: ${JSON.stringify(chunk)}\n\n`;

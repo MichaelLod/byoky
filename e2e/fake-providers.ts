@@ -36,6 +36,10 @@ export interface FakeProviders {
    * `seen` resolves when that request arrives.
    */
   holdNext(provider: FakeProviderId): { seen: Promise<SeenRequest>; release: () => void };
+  /** Answers every request of `provider` with this error until called with null. */
+  fail(provider: FakeProviderId, error: { status: number; headers?: Record<string, string> } | null): void;
+  /** The tokens every following reply reports. */
+  setUsage(usage: { input: number; output: number }): void;
 }
 
 const HOSTS = new Map<string, FakeProviderId>([
@@ -48,7 +52,8 @@ const HOSTS = new Map<string, FakeProviderId>([
 export const LISTED_OPENAI_MODELS = ['gpt-9-nova', 'gpt-5.5', 'text-embedding-3-small'];
 
 const REPLY = 'OK';
-const USAGE = { input: 12, output: 2 };
+const DEFAULT_USAGE = { input: 12, output: 2 };
+const USAGE = { ...DEFAULT_USAGE };
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -131,6 +136,7 @@ async function openai(route: Route, req: SeenRequest, keys: FakeKeys): Promise<v
   if (req.method === 'GET' && path === '/v1/models') {
     return json(route, 200, { object: 'list', data: LISTED_OPENAI_MODELS.map((id) => ({ id, object: 'model', created: 0, owned_by: 'openai' })) });
   }
+  if (req.method === 'POST' && path === '/v1/responses') return openaiResponses(route, req);
   if (req.method !== 'POST' || path !== '/v1/chat/completions') {
     return json(route, 404, { error: { message: `fake has no ${req.method} ${path}`, type: 'invalid_request_error' } });
   }
@@ -169,6 +175,34 @@ async function openai(route: Route, req: SeenRequest, keys: FakeKeys): Promise<v
   ]);
 }
 
+/** OpenAI's Responses API: what the wallet sends there, or an app does itself. */
+async function openaiResponses(route: Route, req: SeenRequest): Promise<void> {
+  const body = req.body as { stream_options?: { include_usage?: unknown }; messages?: unknown } | undefined;
+  // What api.openai.com answers (2026-12-23).
+  const unknown = body?.stream_options?.include_usage !== undefined ? 'stream_options.include_usage' : body?.messages !== undefined ? 'messages' : null;
+  if (unknown) {
+    return json(route, 400, { error: { message: `Unknown parameter: '${unknown}'.`, type: 'invalid_request_error', param: unknown, code: 'unknown_parameter' } });
+  }
+  const item = { id: 'msg_e2e_fake', type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: REPLY, annotations: [], logprobs: [] }] };
+  const response = {
+    id: 'resp_e2e_fake', object: 'response', created_at: Math.floor(Date.now() / 1000), model: modelOf(req.body, 'gpt-5.5'), error: null, incomplete_details: null,
+    status: 'completed', output: [item], usage: { input_tokens: USAGE.input, output_tokens: USAGE.output, total_tokens: USAGE.input + USAGE.output },
+  };
+  if (!wantsStream(req.body)) return json(route, 200, response);
+  const where = { item_id: item.id, output_index: 0, content_index: 0 };
+  const events: Array<Record<string, unknown> & { type: string }> = [
+    { type: 'response.created', response: { ...response, status: 'in_progress', output: [], usage: null } },
+    { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } },
+    { type: 'response.content_part.added', ...where, part: { type: 'output_text', text: '', annotations: [] } },
+    { type: 'response.output_text.delta', ...where, delta: REPLY },
+    { type: 'response.output_text.done', ...where, text: REPLY },
+    { type: 'response.content_part.done', ...where, part: item.content[0] },
+    { type: 'response.output_item.done', output_index: 0, item },
+    { type: 'response.completed', response },
+  ];
+  return sse(route, events.map((data, sequence_number) => ({ event: data.type, data: { ...data, sequence_number } })));
+}
+
 async function gemini(route: Route, req: SeenRequest, keys: FakeKeys): Promise<void> {
   if (req.headers['x-goog-api-key'] !== keys.gemini) {
     return json(route, 400, { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } });
@@ -195,8 +229,15 @@ const HANDLERS: Record<FakeProviderId, (route: Route, req: SeenRequest, keys: Fa
 
 export async function installFakeProviders(ctx: BrowserContext, keys: FakeKeys): Promise<FakeProviders> {
   const holds = new Map<FakeProviderId, { arrived: (req: SeenRequest) => void; released: Promise<void> }>();
+  Object.assign(USAGE, DEFAULT_USAGE);
+  const failures = new Map<FakeProviderId, { status: number; headers?: Record<string, string> }>();
   const fakes: FakeProviders = {
     requests: [],
+    setUsage(usage) { Object.assign(USAGE, usage); },
+    fail(provider, error) {
+      if (error) failures.set(provider, error);
+      else failures.delete(provider);
+    },
     holdNext(provider) {
       let arrived!: (req: SeenRequest) => void;
       let release!: () => void;
@@ -217,6 +258,14 @@ export async function installFakeProviders(ctx: BrowserContext, keys: FakeKeys):
         body: parseBody(request),
       };
       fakes.requests.push(seen);
+      const failure = failures.get(provider);
+      if (failure) {
+        return route.fulfill({
+          status: failure.status,
+          headers: { 'content-type': 'application/json', ...failure.headers },
+          body: JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'fake: over the limit' } }),
+        });
+      }
       const hold = holds.get(provider);
       if (hold) {
         holds.delete(provider);

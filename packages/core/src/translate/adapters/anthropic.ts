@@ -12,12 +12,14 @@ import type {
   IRStreamEvent,
   IRStopReason,
   IRToolResultContent,
+  IRUsage,
   IRImageSource,
   IRDocumentSource,
 } from '../ir.js';
 import { isIRError } from '../ir.js';
 import { anthropicErrorType } from '../errors.js';
 import { forcedToolInstruction } from './forced-tool.js';
+import { isForeignReasoning } from './openai-responses.js';
 
 /**
  * Anthropic Messages API adapter.
@@ -76,6 +78,8 @@ interface AnthropicRequest {
   output_config?: { effort?: string; format?: AnthropicOutputFormat };
   /** Deprecated spelling of output_config.format (structured-outputs beta). */
   output_format?: AnthropicOutputFormat;
+  /** Caches the prompt up to its last block. */
+  cache_control?: { type: 'ephemeral' };
 }
 
 interface AnthropicOutputFormat {
@@ -126,10 +130,33 @@ interface AnthropicTool {
 }
 
 type AnthropicToolChoice =
-  | { type: 'auto' }
-  | { type: 'any' }
+  | { type: 'auto'; disable_parallel_tool_use?: boolean }
+  | { type: 'any'; disable_parallel_tool_use?: boolean }
   | { type: 'none' }
-  | { type: 'tool'; name: string };
+  | { type: 'tool'; name: string; disable_parallel_tool_use?: boolean };
+
+/** `input_tokens` is only what came after the last cached block. */
+interface AnthropicUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_creation_input_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+}
+
+/** Claude's prompt tokens as the IR counts them: all of them, and the cached part when there is one. */
+function promptUsage(usage: AnthropicUsage | undefined): Pick<IRUsage, 'inputTokens' | 'cacheReadTokens'> {
+  const read = usage?.cache_read_input_tokens ?? 0;
+  return {
+    inputTokens: (usage?.input_tokens ?? 0) + (usage?.cache_creation_input_tokens ?? 0) + read,
+    ...(read > 0 ? { cacheReadTokens: read } : {}),
+  };
+}
+
+/** ... and back, for a Claude app. */
+function anthropicPromptUsage(usage: { inputTokens: number; cacheReadTokens?: number }): AnthropicUsage {
+  const read = Math.min(usage.cacheReadTokens ?? 0, usage.inputTokens);
+  return { input_tokens: usage.inputTokens - read, ...(read > 0 ? { cache_read_input_tokens: read } : {}) };
+}
 
 interface AnthropicResponse {
   id?: string;
@@ -139,7 +166,7 @@ interface AnthropicResponse {
   content?: AnthropicResponseBlock[];
   stop_reason?: AnthropicStopReason;
   stop_sequence?: string | null;
-  usage?: { input_tokens?: number; output_tokens?: number };
+  usage?: AnthropicUsage;
   error?: { type?: string; message?: string };
 }
 
@@ -433,17 +460,20 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
 
   // Anthropic requires max_tokens. Default to the destination model's max
   // output, capped at 4096 (plus room for thinking), if the source omitted
-  // it; an app's own limit is capped at the destination's max output (before
+  // it. An app that streams, or speaks Responses (agents such as Codex,
+  // which never send a limit), gets more: 4096 cuts a longer edit in half.
+  // Only what is written is billed; an app's own limit is capped at the destination's max output (before
   // the thinking budget is fitted under it).
   const dst = getModel(ctx.dstModel);
   let maxTokens = typeof ir.maxTokens === 'number' ? capMaxTokens(ir.maxTokens, ctx.dstModel, ctx.dstProviderId) : undefined;
   if (typeof maxTokens !== 'number') {
+    const room = ir.stream || ctx.srcDialect === 'openai-responses' ? 32_000 : 4096;
     maxTokens = wantsThinking
       ? Math.min(
           dst?.maxOutput ?? 32_000,
-          Math.max(MIN_THINKING_BUDGET, requestedBudget ?? DEFAULT_THINKING_BUDGET) + 4096,
+          Math.max(MIN_THINKING_BUDGET, requestedBudget ?? DEFAULT_THINKING_BUDGET) + room,
         )
-      : Math.min(dst?.maxOutput ?? 4096, 4096);
+      : Math.min(dst?.maxOutput ?? 4096, room);
   }
   const thinking = wantsThinking
     ? anthropicThinking(rules.thinking, requestedBudget, maxTokens)
@@ -494,6 +524,20 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
         out.tool_choice = { type: 'tool', name: toolChoice.name };
         break;
     }
+  }
+  // The other dialects' parallel_tool_calls: false.
+  if (ir.parallelToolCalls === false && out.tools && out.tool_choice?.type !== 'none') {
+    out.tool_choice = { ...(out.tool_choice ?? { type: 'auto' }), disable_parallel_tool_use: true };
+  }
+
+  // An agent sends its whole conversation again with every tool result.
+  // OpenAI and Gemini cache a repeated prompt by themselves, Claude only when
+  // asked: without this a routed agent pays the full price for all of it on
+  // every turn (12,988 tokens in place of 2, live 2026-12-23). Writing the
+  // cache costs a quarter more, so a request that is likely the only one of
+  // its kind (no tools, or a forced one to get structured data) does without.
+  if (out.tools && ir.toolChoice?.type !== 'any' && ir.toolChoice?.type !== 'tool' && ir.toolChoice?.type !== 'none') {
+    out.cache_control = { type: 'ephemeral' };
   }
 
   if (thinking) out.thinking = thinking;
@@ -1033,7 +1077,7 @@ function serializeContentBlockToAnthropic(
       // Other families' reasoning (Cohere tool_plan and thinking content)
       // has none, so it can't be replayed; drop it like the OpenAI and
       // Gemini serializers do.
-      if (!block.signature) return null;
+      if (!block.signature || isForeignReasoning(block.signature)) return null;
       return { type: 'thinking', thinking: block.text, signature: block.signature };
   }
 }
@@ -1123,7 +1167,7 @@ function parseResponse(body: string): IRResponseOrError {
     stopReason: mapAnthropicStopToIR(parsed.stop_reason),
     stopSequence: parsed.stop_sequence ?? null,
     usage: {
-      inputTokens: parsed.usage?.input_tokens ?? 0,
+      ...promptUsage(parsed.usage),
       outputTokens: parsed.usage?.output_tokens ?? 0,
     },
   };
@@ -1165,7 +1209,7 @@ function serializeResponse(ctx: TranslationContext, ir: IRResponseOrError): stri
     stop_reason: mapIRStopToAnthropic(ir.stopReason),
     stop_sequence: ir.stopSequence ?? null,
     usage: {
-      input_tokens: ir.usage.inputTokens,
+      ...anthropicPromptUsage(ir.usage),
       output_tokens: ir.usage.outputTokens,
     },
   };
@@ -1214,6 +1258,7 @@ function mapIRStopToAnthropic(stop: IRStopReason): AnthropicStopReason {
 function createStreamParser(): IRStreamParser {
   let buffer = '';
   let done = false;
+  let cached = false;
 
   return {
     process(chunk: string): IRStreamEvent[] {
@@ -1227,7 +1272,9 @@ function createStreamParser(): IRStreamParser {
         const frame = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 2);
         if (done) continue;
-        parseAnthropicFrame(frame, events);
+        parseAnthropicFrame(frame, events, cached);
+        const last = events[events.length - 1];
+        if (last?.type === 'message_start') cached = frame.includes('cache_read_input_tokens');
         if (events.length > 0 && events[events.length - 1].type === 'message_stop') {
           done = true;
         }
@@ -1248,7 +1295,7 @@ interface AnthropicFrameData {
   message?: {
     id?: string;
     model?: string;
-    usage?: { input_tokens?: number; output_tokens?: number };
+    usage?: AnthropicUsage;
   };
   content_block?: {
     type?: string;
@@ -1262,15 +1309,16 @@ interface AnthropicFrameData {
     type?: string;
     text?: string;
     thinking?: string;
+    signature?: string;
     partial_json?: string;
     stop_reason?: string;
     stop_sequence?: string | null;
   };
-  usage?: { input_tokens?: number; output_tokens?: number };
+  usage?: AnthropicUsage;
   error?: { type?: string; message?: string };
 }
 
-function parseAnthropicFrame(frame: string, out: IRStreamEvent[]): void {
+function parseAnthropicFrame(frame: string, out: IRStreamEvent[], cached: boolean): void {
   const data = parseDataLine(frame);
   if (!data) return;
 
@@ -1282,7 +1330,7 @@ function parseAnthropicFrame(frame: string, out: IRStreamEvent[]): void {
         id,
         model: data.message?.model,
         usage: {
-          inputTokens: data.message?.usage?.input_tokens ?? 0,
+          ...promptUsage(data.message?.usage),
           outputTokens: data.message?.usage?.output_tokens ?? 0,
         },
       });
@@ -1315,6 +1363,8 @@ function parseAnthropicFrame(frame: string, out: IRStreamEvent[]): void {
         out.push({ type: 'tool_input_delta', index, partialJson: data.delta.partial_json });
       } else if (deltaType === 'thinking_delta' && typeof data.delta?.thinking === 'string') {
         out.push({ type: 'thinking_delta', index, text: data.delta.thinking });
+      } else if (deltaType === 'signature_delta' && typeof data.delta?.signature === 'string') {
+        out.push({ type: 'thinking_signature', index, signature: data.delta.signature });
       }
       return;
     }
@@ -1329,7 +1379,10 @@ function parseAnthropicFrame(frame: string, out: IRStreamEvent[]): void {
         ? mapAnthropicStopToIR(data.delta.stop_reason as AnthropicStopReason)
         : undefined;
       const usage: Partial<IRResponse['usage']> = {};
-      if (typeof data.usage?.input_tokens === 'number') usage.inputTokens = data.usage.input_tokens;
+      // A total that says nothing of the cache would leave out what message_start counted.
+      if (typeof data.usage?.input_tokens === 'number' && (data.usage.cache_read_input_tokens != null || !cached)) {
+        Object.assign(usage, promptUsage(data.usage));
+      }
       if (typeof data.usage?.output_tokens === 'number') usage.outputTokens = data.usage.output_tokens;
       out.push({
         type: 'message_delta',
@@ -1386,6 +1439,7 @@ function createStreamSerializer(ctx: TranslationContext): IRStreamSerializer {
     // upstream model only fills in when the app's is unknown.
     modelPinned: ctx.srcModel != null,
     inputTokens: 0,
+    cacheReadTokens: undefined as number | undefined,
     outputTokens: 0,
     started: false,
     done: false,
@@ -1412,7 +1466,7 @@ function createStreamSerializer(ctx: TranslationContext): IRStreamSerializer {
         out += emitFrame('message_delta', {
           type: 'message_delta',
           delta: { stop_reason: 'end_turn', stop_sequence: null },
-          usage: { input_tokens: state.inputTokens, output_tokens: state.outputTokens },
+          usage: { ...anthropicPromptUsage(state), output_tokens: state.outputTokens },
         });
         out += emitFrame('message_stop', { type: 'message_stop' });
       }
@@ -1429,6 +1483,7 @@ function handleEvent(
     model: string;
     modelPinned: boolean;
     inputTokens: number;
+    cacheReadTokens?: number;
     outputTokens: number;
     started: boolean;
     done: boolean;
@@ -1442,6 +1497,7 @@ function handleEvent(
       if (event.id) state.messageId = event.id;
       if (event.model && !state.modelPinned) state.model = event.model;
       if (typeof event.usage.inputTokens === 'number') state.inputTokens = event.usage.inputTokens;
+      if (typeof event.usage.cacheReadTokens === 'number') state.cacheReadTokens = event.usage.cacheReadTokens;
       if (typeof event.usage.outputTokens === 'number') state.outputTokens = event.usage.outputTokens;
       return emitFrame('message_start', {
         type: 'message_start',
@@ -1453,7 +1509,7 @@ function handleEvent(
           model: state.model,
           stop_reason: null,
           stop_sequence: null,
-          usage: { input_tokens: state.inputTokens, output_tokens: 0 },
+          usage: { ...anthropicPromptUsage(state), output_tokens: 0 },
         },
       });
     }
@@ -1502,6 +1558,12 @@ function handleEvent(
         index: event.index,
         delta: { type: 'thinking_delta', thinking: event.text },
       });
+    case 'thinking_signature':
+      return emitFrame('content_block_delta', {
+        type: 'content_block_delta',
+        index: event.index,
+        delta: { type: 'signature_delta', signature: event.signature },
+      });
     case 'content_block_stop':
       state.openBlocks.delete(event.index);
       return emitFrame('content_block_stop', {
@@ -1510,12 +1572,13 @@ function handleEvent(
       });
     case 'message_delta': {
       if (typeof event.usage?.inputTokens === 'number') state.inputTokens = event.usage.inputTokens;
+      if (typeof event.usage?.cacheReadTokens === 'number') state.cacheReadTokens = event.usage.cacheReadTokens;
       if (typeof event.usage?.outputTokens === 'number') state.outputTokens = event.usage.outputTokens;
       const stopReason = mapIRStopToAnthropic(event.stopReason ?? 'end_turn');
       return emitFrame('message_delta', {
         type: 'message_delta',
         delta: { stop_reason: stopReason, stop_sequence: event.stopSequence ?? null },
-        usage: { input_tokens: state.inputTokens, output_tokens: state.outputTokens },
+        usage: { ...anthropicPromptUsage(state), output_tokens: state.outputTokens },
       });
     }
     case 'message_stop':

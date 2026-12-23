@@ -190,6 +190,44 @@ class ProxyServiceLocalFlowTest {
         assertFalse(sent.has("temperature"))
     }
 
+    /** An app on OpenAI's Responses API, moved to a server that has only Chat Completions. */
+    @Test
+    fun aResponsesAppIsRoutedToAChatCompletionsServer() {
+        val group = wallet.createGroup("Local", "ollama", model = "llama3.1")
+        wallet.setAppGroup("https://app.example", group.id)
+        server.reply = FakeServer.Reply("application/json",
+            """{"id":"c","choices":[{"index":0,"message":{"role":"assistant","content":"Hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7,"completion_tokens":5}}""".toByteArray())
+        val sink = CollectingSink()
+        proxy.forward("https://app.example", "openai", "https://api.openai.com/v1/responses", "POST",
+            mapOf("content-type" to "application/json"), """{"model":"gpt-5.5","instructions":"Be brief.","input":"Hello"}""".toByteArray(), sink)
+
+        val sent = server.requests.single()
+        assertTrue(sent.line, sent.line.startsWith("POST /v1/chat/completions "))
+        assertEquals("llama3.1", JSONObject(String(sent.body)).getString("model"))
+        val response = JSONObject(sink.text.toString())
+        assertEquals("response", response.getString("object"))
+        assertEquals("Hi", response.getJSONArray("output").getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text"))
+        assertEquals(12, wallet.tokenUsage("https://app.example"))
+    }
+
+    /** What exists only at OpenAI is refused by name, before the destination is asked. */
+    @Test
+    fun aStoredConversationCantBeRouted() {
+        val group = wallet.createGroup("Local", "ollama", model = "llama3.1")
+        wallet.setAppGroup("https://app.example", group.id)
+        try {
+            proxy.forward("https://app.example", "openai", "https://api.openai.com/v1/responses", "POST",
+                mapOf("content-type" to "application/json"),
+                """{"model":"gpt-5.5","input":"Hello","previous_response_id":"resp_1"}""".toByteArray(), CollectingSink())
+            fail("expected an error")
+        } catch (e: ProxyService.ProxyError) {
+            assertEquals("UNSUPPORTED_FEATURE", e.code)
+            assertEquals(400, e.status)
+            assertTrue(e.message.orEmpty().contains("previous_response_id"))
+        }
+        assertTrue(server.requests.isEmpty())
+    }
+
     /**
      * An embeddings request keeps the app's model under a pinned chat model,
      * which the provider would refuse there, and the log names no pin (F003).

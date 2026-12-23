@@ -156,6 +156,29 @@
       }
     }
 
+    // OpenAI's Responses API, streamed: the reply's last event, whole.
+    async function sendResponses() {
+      if (!session) return;
+      resetState();
+      try {
+        const response = await session.createFetch('openai')('https://api.openai.com/v1/responses', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ model: CHEAP_MODELS.openai, stream: true, store: false, input: PROMPT }),
+        });
+        const raw = await response.text();
+        if (!response.ok) {
+          const { error = {} } = JSON.parse(raw);
+          window._testState.proxyError = { status: response.status, code: error.code, message: error.message ?? raw };
+          return;
+        }
+        const events = raw.split('\n').filter((line) => line.startsWith('data:')).map((line) => JSON.parse(line.slice(5)));
+        window._testState.response = events.at(-1);
+      } catch (e) {
+        window._testState.proxyError = { message: e.message };
+      }
+    }
+
     async function sendAnthropicStream() {
       if (!session) return;
       resetState();
@@ -281,6 +304,7 @@
       sendAnthropic,
       sendAnthropicStream,
       sendOpenAI,
+      sendResponses,
       sendGemini,
       checkUsage,
       checkConnected,

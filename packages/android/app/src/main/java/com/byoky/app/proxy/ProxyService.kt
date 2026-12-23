@@ -126,6 +126,7 @@ class ProxyService(
         try {
             val credentials = wallet.credentials.value
             val decision = resolveRouting(providerId, parsedUrl, body, group, credentials)
+                ?.let { if (binaryBody) it else withDialectTranslation(it, providerId, parsedUrl, url, body) }
                 ?: throw ProxyError("PROVIDER_UNAVAILABLE", noCredentialMessage(providerId, credentials, group))
             routing = decision
             val upstreamProviderId = decision.translation?.dstProviderId ?: decision.swapToProviderId ?: providerId
@@ -327,6 +328,30 @@ class ProxyService(
     }
 
     /**
+     * [decision] with the translation a request needs within the OpenAI
+     * family: a Responses app swapped to a host that has only Chat
+     * Completions, or a Chat Completions app whose group pins a model OpenAI
+     * serves only on its Responses API. Otherwise as it is, and always for a
+     * request that nothing routes or pins.
+     */
+    private fun withDialectTranslation(
+        decision: RoutingDecision,
+        providerId: String,
+        parsedUrl: HttpUrl,
+        url: String,
+        body: ByteArray?,
+    ): RoutingDecision {
+        if (decision.translation != null || body == null) return decision
+        val engine = translationEngine?.takeIf { it.isSupported } ?: return decision
+        val srcModel = RoutingResolver.requestModel(providerId, parsedUrl, body)
+        val destination = decision.swapToProviderId ?: providerId
+        val pinned = if (decision.swapToProviderId != null) decision.swapDstModel ?: srcModel else decision.modelOverride
+        if (pinned.isNullOrEmpty()) return decision
+        if (!engine.needsTranslation(providerId, destination, pinned, url, body.toString(Charsets.UTF_8))) return decision
+        return decision.copy(translation = RoutingTranslation(providerId, destination, srcModel ?: "", pinned))
+    }
+
+    /**
      * Whether a request for [providerId] from [appOrigin] can be served, and
      * with which key (see [RoutingResolver.canServe]). For the connect
      * response; without the translation engine only direct keys count, as
@@ -500,11 +525,17 @@ class ProxyService(
             isStreaming = isStreaming,
             requestId = UUID.randomUUID().toString(),
             body = requestBody,
+            url = url.toString(),
         )
-        val translatedBody = engine.translateRequest(ctxJson, requestBody)
+        val translatedBody = when (val translated = engine.tryTranslateRequest(ctxJson, requestBody)) {
+            is ModelRewrite.Body -> translated.body
+            // What the destination can't serve, named for the app.
+            is ModelRewrite.Refused -> throw ProxyError(translated.code, translated.message, 400)
+            null -> throw ProxyError("TRANSLATION_FAILED", "The request couldn't be translated")
+        }
         val upstreamUrl = checkedRewrite(
             translation.dstProviderId,
-            engine.rewriteProxyUrl(translation.dstProviderId, translation.dstModel, isStreaming, rewriteBase(translation.dstProviderId, credential)),
+            engine.rewriteTranslatedUrl(ctxJson, rewriteBase(translation.dstProviderId, credential)),
             credential,
             method,
             "TRANSLATION_FAILED",
@@ -607,7 +638,9 @@ class ProxyService(
         val modelForUrl = swapDstModel ?: RoutingResolver.parseModel(body) ?: ""
         val upstreamUrl = checkedRewrite(
             swapToProviderId,
-            engine.rewriteProxyUrl(swapToProviderId, modelForUrl, isStreaming, rewriteBase(swapToProviderId, credential)),
+            engine.rewriteSwappedUrl(
+                originalProviderId, url.toString(), swapToProviderId, modelForUrl, isStreaming, rewriteBase(swapToProviderId, credential),
+            ),
             credential,
             method,
             "SWAP_FAILED",
@@ -772,7 +805,10 @@ class ProxyService(
         if (body == null || providerId !in STREAM_USAGE_PROVIDERS) return body
         return try {
             val parsed = JSONObject(String(body, Charsets.UTF_8))
-            if (parsed.optBoolean("stream", false)) {
+            // OpenAI's Responses API always reports usage, and refuses the
+            // field (a 400): told by its `input`, or a stored prompt's object.
+            val responses = parsed.has("input") || parsed.optJSONObject("prompt") != null
+            if (!responses && parsed.optBoolean("stream", false)) {
                 val streamOptions = parsed.optJSONObject("stream_options") ?: JSONObject()
                 if (!streamOptions.optBoolean("include_usage", false)) {
                     streamOptions.put("include_usage", true)

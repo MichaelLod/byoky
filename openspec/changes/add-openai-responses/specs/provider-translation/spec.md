@@ -67,8 +67,27 @@ When a routed Responses request depends on a feature that exists only at OpenAI,
 - **THEN** the app gets the error naming that field and advice to send the full conversation instead
 
 #### Scenario: Built-in tool
-- **WHEN** a routed request asks for OpenAI's web search, file search, code interpreter or a remote MCP server
+- **WHEN** a routed request asks for OpenAI's file search, code interpreter, computer use or a remote MCP server
 - **THEN** the app gets the error naming that tool
+
+#### Scenario: Optional web search
+- **WHEN** a routed request offers OpenAI's web search or image generation without forcing it, as Codex always does
+- **THEN** the request is served without that tool
+- **AND** the model is told that it isn't available
+
+### Requirement: Every kind of tool an app declares can be routed
+The wallet SHALL offer tools in namespaces, free-form tools and a tool search the app runs itself to the destination as functions, and return the model's calls as the kind, name and namespace the app declared.
+
+#### Scenario: Codex moved to Anthropic
+- **WHEN** Codex, whose tools come inside the conversation and in namespaces, is routed to a Claude model
+- **THEN** the model edits a file through Codex's free-form patch tool, runs a command and finishes
+
+### Requirement: An agent's prompt is cached
+When a routed request to Anthropic offers tools and doesn't force one, the wallet SHALL ask Anthropic to cache its prompt, and report the cached tokens to the app in the app's own format.
+
+#### Scenario: Second turn of an agent
+- **WHEN** an agent sends its conversation again with a tool's result
+- **THEN** the part sent before is read from the cache
 
 ### Requirement: Unrouted requests stay untouched
 The wallet MUST send a Responses request that no group routes or pins to OpenAI with the body the app wrote.

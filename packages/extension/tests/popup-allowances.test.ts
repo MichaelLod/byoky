@@ -18,8 +18,9 @@ const LIMITED = 'https://limited.example';
 const USED = 'https://used.example';
 
 interface Allowances {
-  allowances: Array<{ origin: string; totalLimit?: number; providerLimits?: Record<string, number> }>;
+  allowances: Array<{ origin: string; totalLimit?: number; monthlyLimit?: number; providerLimits?: Record<string, number> }>;
   usage: Record<string, Record<string, number>>;
+  spend?: Record<string, number>;
   limitsHold: 'settings' | 'usage' | null;
 }
 let stored: Allowances;
@@ -56,6 +57,10 @@ function card(container: HTMLElement, origin: string): HTMLElement | undefined {
     .find((c) => c.querySelector('.connected-meta')?.textContent === origin);
 }
 
+/** The form's fields but the first, the monthly cap in dollars. */
+const TOKEN_FIELDS = '.allowance-form input[inputmode="numeric"]';
+const DOLLAR_FIELD = '.allowance-form input[inputmode="decimal"]';
+
 const errors = (container: HTMLElement) => [...container.querySelectorAll('.error')].map((e) => e.textContent);
 
 // R3-02: the background refuses limit and usage edits while the wallet is
@@ -73,7 +78,7 @@ describe('a refused limit or usage edit says why', () => {
       const container = await openConnectedApps();
       const app = card(container, CONNECTED)!;
       await run(() => buttonByText(app, 'Edit limit')!.click());
-      typeInto(app.querySelector<HTMLInputElement>('.allowance-form input')!, '100');
+      typeInto(app.querySelector<HTMLInputElement>(TOKEN_FIELDS)!, '100');
       const refreshes = bg.actions().filter((a) => a === 'getAllowances').length;
 
       await run(() => buttonByText(app, button)!.click());
@@ -99,7 +104,7 @@ describe('a refused limit or usage edit says why', () => {
     const container = await openConnectedApps();
     const app = card(container, CONNECTED)!;
     await run(() => buttonByText(app, 'Set limit')!.click());
-    typeInto(app.querySelector<HTMLInputElement>('.allowance-form input')!, '2000');
+    typeInto(app.querySelector<HTMLInputElement>(TOKEN_FIELDS)!, '2000');
     await run(() => buttonByText(app, 'Save')!.click());
 
     expect(bg.payloads('setAllowance')).toEqual([{ allowance: { origin: CONNECTED, totalLimit: 2000 } }]);
@@ -115,7 +120,7 @@ describe('a refused limit or usage edit says why', () => {
     };
     const container = await openConnectedApps();
     await run(() => buttonByText(card(container, CONNECTED)!, 'Set limit')!.click());
-    typeInto(card(container, CONNECTED)!.querySelector<HTMLInputElement>('.allowance-form input')!, '100');
+    typeInto(card(container, CONNECTED)!.querySelector<HTMLInputElement>(TOKEN_FIELDS)!, '100');
     await run(() => buttonByText(card(container, CONNECTED)!, 'Save')!.click());
     expect(card(container, CONNECTED)).toBeUndefined();
     expect(errors(container)).toEqual(['Wallet is locked']);
@@ -154,7 +159,7 @@ describe('while apps are paused, every app with a limit or usage can be checked'
     const limited = card(container, LIMITED)!;
     await run(() => buttonByText(limited, 'Edit limit')!.click());
     expect([...limited.querySelectorAll('.allowance-provider-name')].map((n) => n.textContent)).toEqual(['Anthropic']);
-    const [total, anthropic] = limited.querySelectorAll<HTMLInputElement>('.allowance-form input');
+    const [total, anthropic] = limited.querySelectorAll<HTMLInputElement>(TOKEN_FIELDS);
     expect([total.value, anthropic.value]).toEqual(['10000', '4000']);
     typeInto(total, '3000');
     await run(() => buttonByText(limited, 'Save')!.click());
@@ -202,7 +207,7 @@ describe('a limit is saved as typed, or not at all', () => {
     const container = await openConnectedApps();
     const app = card(container, CONNECTED)!;
     await run(() => buttonByText(app, app.querySelector('.allowance-edit-btn')!.textContent!)!.click());
-    const inputs = app.querySelectorAll<HTMLInputElement>('.allowance-form input');
+    const inputs = app.querySelectorAll<HTMLInputElement>(TOKEN_FIELDS);
     values.forEach((v, i) => typeInto(inputs[i], v));
     await run(() => {});
     await run(() => buttonByText(app, 'Save')!.click());
@@ -229,7 +234,7 @@ describe('a limit is saved as typed, or not at all', () => {
     expect(bg.payloads('setAllowance')).toEqual([]);
     expect(app.querySelector('.allowance-form')).not.toBeNull();
     expect(errors(container)).toEqual(['Enter a whole number of tokens, or leave it empty for no limit.']);
-    const [total, openai, anthropic] = app.querySelectorAll<HTMLInputElement>('.allowance-form input');
+    const [total, openai, anthropic] = app.querySelectorAll<HTMLInputElement>(TOKEN_FIELDS);
     expect([total, openai, anthropic].map((i) => i.getAttribute('aria-invalid'))).toEqual(['true', 'true', 'false']);
     expect(document.getElementById(total.getAttribute('aria-describedby')!)?.getAttribute('role')).toBe('alert');
 
@@ -257,5 +262,43 @@ describe('a limit is saved as typed, or not at all', () => {
     expect(bg.payloads('setAllowance')).toEqual([]);
     expect(bg.payloads('removeAllowance')).toEqual([]);
     expect(app.querySelector('.allowance-form')).toBeNull();
+  });
+});
+
+describe('a monthly cap in dollars', () => {
+  async function form() {
+    bg.handlers.setAllowance = () => ({ success: true });
+    const app = card(await openConnectedApps(), CONNECTED)!;
+    await run(() => buttonByText(app, stored.allowances.length ? 'Edit limit' : 'Set limit')!.click());
+    return app;
+  }
+  const field = (app: HTMLElement) => app.querySelector<HTMLInputElement>(DOLLAR_FIELD)!;
+
+  it('is saved in millionths of a dollar, with a comma or a point', async () => {
+    for (const [typed, monthlyLimit] of [['5', 5_000_000], ['$2.50', 2_500_000], ['0,5', 500_000], ['0', 0]] as const) {
+      const app = await form();
+      typeInto(field(app), typed);
+      await run(() => buttonByText(app, 'Save')!.click());
+      expect(bg.payloads('setAllowance').at(-1), typed).toEqual({ allowance: { origin: CONNECTED, monthlyLimit } });
+      view!.unmount();
+    }
+  });
+
+  it('refuses what could be read in two ways, and saves nothing', async () => {
+    const app = await form();
+    for (const typed of ['1,000', '1.000', '1 000', '-5', 'five', '$', '1e3']) {
+      typeInto(field(app), typed);
+      await run(() => buttonByText(app, 'Save')!.click());
+      expect(field(app).getAttribute('aria-invalid'), typed).toBe('true');
+      expect(errors(app)).toEqual(['Enter dollars like 5 or 2.50, without a thousands separator, or leave it empty for no cap.']);
+    }
+    expect(bg.payloads('setAllowance')).toEqual([]);
+  });
+
+  it('shows the month\'s spending against it, as an estimate', async () => {
+    stored = { allowances: [{ origin: CONNECTED, monthlyLimit: 2_500_000 }], usage: {}, spend: { [CONNECTED]: 1_240_000 }, limitsHold: null };
+    const app = await form();
+    expect(app.querySelector('.allowance-section')!.textContent).toContain('≈ $1.24 this month/ $2.50');
+    expect(field(app).value).toBe('2.50');
   });
 });

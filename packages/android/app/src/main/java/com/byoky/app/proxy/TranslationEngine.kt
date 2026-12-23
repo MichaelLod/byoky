@@ -299,7 +299,9 @@ class TranslationEngine private constructor(private val appContext: Context) {
      * Build a JSON-encoded TranslationContext for use with translateRequest /
      * translateResponse / createStreamTranslator. Throws if either provider
      * is outside a known family — caller is expected to gate on
-     * shouldTranslate first.
+     * shouldTranslate or needsTranslation first. `body` is the app's request
+     * and `url` the one it called: core reads from them which of OpenAI's two
+     * APIs each side speaks, and what the reply has to know of the request.
      */
     fun buildTranslationContext(
         srcProviderId: String,
@@ -309,6 +311,7 @@ class TranslationEngine private constructor(private val appContext: Context) {
         isStreaming: Boolean,
         requestId: String,
         body: String = "",
+        url: String = "",
     ): String {
         val args = listOf(
             jsLiteral(srcProviderId),
@@ -318,9 +321,43 @@ class TranslationEngine private constructor(private val appContext: Context) {
             if (isStreaming) "true" else "false",
             jsLiteral(requestId),
             jsLiteral(body),
+            jsLiteral(url),
         ).joinToString(", ")
         return evalSync("BYOKY_TRANSLATE.buildTranslationContext($args)")
     }
+
+    /**
+     * Whether a request that stays in its provider family has to be
+     * translated all the same, because one side speaks OpenAI's Responses API
+     * and the other Chat Completions (core `needsTranslation`). `url` and
+     * `body` are the app's. False on errors.
+     */
+    fun needsTranslation(srcProviderId: String, dstProviderId: String, dstModel: String, url: String, body: String): Boolean {
+        return try {
+            val args = listOf(srcProviderId, dstProviderId, dstModel, url, body).joinToString(", ") { jsLiteral(it) }
+            evalSync("BYOKY_TRANSLATE.needsTranslation($args) ? '1' : '0'") == "1"
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * [translateRequest], with a request the destination can't serve told
+     * apart from a failure: [ModelRewrite.Refused] has a message for the app.
+     */
+    fun tryTranslateRequest(contextJson: String, body: String): ModelRewrite? =
+        ModelRewrite.parse(callStringMethod("tryTranslateRequest", listOf(contextJson, body)))
+
+    /** The URL a translated request goes to, on the API its context says. */
+    fun rewriteTranslatedUrl(contextJson: String, overrideBaseUrl: String? = null): String? =
+        optionalString("rewriteTranslatedUrl(${jsLiteral(contextJson)}, ${jsLiteral(overrideBaseUrl ?: "")})")
+
+    /** The URL for a same-family swap, on the API the app called at `url`. */
+    fun rewriteSwappedUrl(
+        srcProviderId: String, url: String, dstProviderId: String, model: String, stream: Boolean, overrideBaseUrl: String? = null,
+    ): String? = optionalString(
+        "rewriteSwappedUrl(${jsLiteral(srcProviderId)}, ${jsLiteral(url)}, ${jsLiteral(dstProviderId)}, ${jsLiteral(model)}, $stream, ${jsLiteral(overrideBaseUrl ?: "")})",
+    )
 
     /**
      * Return JSON-encoded list of model entries for a provider, or "[]"

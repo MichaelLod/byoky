@@ -8,6 +8,7 @@ import {
   type TrustedSite,
   type TokenAllowance,
   type Group,
+  type GroupBackup,
   type AppGroups,
   hashPassword,
 } from '@byoky/core';
@@ -36,6 +37,8 @@ interface WalletState {
   tokenAllowances: TokenAllowance[];
   /** Lifetime tokens per app origin and provider, which allowances are checked against. */
   tokenUsage: Record<string, Record<string, number>>;
+  /** Estimated spending per app this month, in millionths of a dollar. */
+  appSpend: Record<string, number>;
   groups: Group[];
   appGroups: AppGroups;
   showRetiredFeaturesNotice: boolean;
@@ -99,8 +102,8 @@ interface WalletState {
   resumeApps: () => Promise<void>;
   /** The chat models a key can use, asked from its provider; null when there is no list. */
   listKeyModels: (providerId: string, credentialId: string | null) => Promise<Array<{ id: string; displayName: string }> | null>;
-  createGroup: (input: { name: string; providerId: string; credentialId?: string; model?: string }) => Promise<string | null>;
-  updateGroup: (id: string, patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null }) => Promise<boolean>;
+  createGroup: (input: { name: string; providerId: string; credentialId?: string; model?: string; backup?: GroupBackup }) => Promise<string | null>;
+  updateGroup: (id: string, patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null; backup?: GroupBackup | null }) => Promise<boolean>;
   deleteGroup: (id: string) => Promise<boolean>;
   setAppGroup: (origin: string, groupId: string) => Promise<boolean>;
   resetWallet: () => Promise<void>;
@@ -141,6 +144,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   trustedSites: [],
   tokenAllowances: [],
   tokenUsage: {},
+  appSpend: {},
   groups: [],
   appGroups: {},
   showRetiredFeaturesNotice: false,
@@ -513,6 +517,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
       trustedSites: [],
       tokenAllowances: [],
   tokenUsage: {},
+  appSpend: {},
       groups: [],
       appGroups: {},
       showRetiredFeaturesNotice: false,
@@ -568,6 +573,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
       showTrustResetNotice: get().showTrustResetNotice || trustedResult.trustReset === true,
       tokenAllowances: (allowanceResult.allowances ?? []) as TokenAllowance[],
       tokenUsage: (allowanceResult.usage ?? {}) as Record<string, Record<string, number>>,
+      appSpend: (allowanceResult.spend ?? {}) as Record<string, number>,
       limitsHold: allowanceResult.limitsHold === 'settings' || allowanceResult.limitsHold === 'usage'
         ? allowanceResult.limitsHold
         : null,

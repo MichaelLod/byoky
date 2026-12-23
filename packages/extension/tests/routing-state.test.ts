@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
-import { hashPassword, deriveWalletMacKey, type Group } from '@byoky/core';
+import { hashPassword, deriveWalletMacKey, signMac, type Group } from '@byoky/core';
 import {
   ALLOWANCES_KEY,
   APP_GROUPS_KEY,
@@ -7,6 +7,7 @@ import {
   LIMITS_HOLD_KEY,
   ROUTING_EPOCH_KEY,
   ROUTING_MAC_KEY,
+  SPEND_KEY,
   USAGE_EPOCH_KEY,
   USAGE_KEY,
   USAGE_MAC_KEY,
@@ -64,6 +65,82 @@ async function tamperedUsage(edit: (stored: Record<string, any>) => void): Promi
   edit(stored);
   return stored;
 }
+
+describe('a group\'s backup', () => {
+  const WITH_BACKUP: RoutingState = {
+    ...STATE,
+    groups: [GROUPS[0], { ...GROUPS[1], backup: { providerId: 'anthropic', credentialId: 'work', model: 'claude-haiku-5-5' } }],
+  };
+  const signed = async () => structuredClone(await signRoutingState(WITH_BACKUP, key, 3)) as Record<string, any>;
+
+  it('reads back as it was signed', async () => {
+    expect(await readRoutingState(await signed(), key)).toEqual({ state: WITH_BACKUP, intact: true, epoch: 3 });
+  });
+
+  it('can\'t be changed, removed or added without the wallet key', async () => {
+    const edits: Array<(backed: Record<string, any>, plain: Record<string, any>) => void> = [
+      (g) => { g.backup.providerId = 'openai'; },
+      (g) => { g.backup.credentialId = 'personal'; },
+      (g) => { delete g.backup.model; },
+      (g) => { g.backup = null; },
+      (g) => { delete g.backup; },
+      (g) => { g.backup = 'anthropic'; },
+      (_g, plain) => { plain.backup = { providerId: 'anthropic' }; },
+    ];
+    for (const edit of edits) {
+      const stored = await signed();
+      edit(stored[GROUPS_KEY][1], stored[GROUPS_KEY][0]);
+      const { intact, state } = await readRoutingState(stored, key);
+      expect(intact, edit.toString()).toBe(false);
+      expect(state.hold).toBe('settings');
+    }
+  });
+
+  // What versions before 1.3.0 signed: six fields per group.
+  it('leaves the signature of a wallet without one as it was', async () => {
+    const mac = await signMac(key, JSON.stringify([
+      'byoky:routing:1', 3,
+      GROUPS.map((g) => [g.id, g.name, g.providerId, g.credentialId ?? null, g.model ?? null, g.createdAt]),
+      [[APP, 'g-cheap'], [OTHER, 'default']],
+      [[APP, 1000, [['openai', 500]]]],
+      null,
+    ]));
+    const stored = structuredClone(await signRoutingState(STATE, key, 3));
+    expect(stored[ROUTING_MAC_KEY]).toBe(mac);
+  });
+});
+
+describe('dollar caps and spending', () => {
+  const SPEND = { '2026-12': { [APP]: 1_240_000 } };
+
+  it('a cap can\'t be raised or removed without the wallet key', async () => {
+    const capped: RoutingState = { ...STATE, allowances: [{ ...STATE.allowances[0], monthlyLimit: 5_000_000 }] };
+    const read = async (edit?: (allowance: Record<string, unknown>) => void) => {
+      const stored = structuredClone(await signRoutingState(capped, key, 3)) as Record<string, any>;
+      edit?.(stored[ALLOWANCES_KEY][0]);
+      return readRoutingState(stored, key);
+    };
+    expect(await read()).toEqual({ state: capped, intact: true, epoch: 3 });
+    expect((await read((a) => { a.monthlyLimit = 50_000_000; })).intact).toBe(false);
+    expect((await read((a) => { delete a.monthlyLimit; })).intact).toBe(false);
+    expect((await read((a) => { a.monthlyLimit = -1; })).intact).toBe(false);
+  });
+
+  it('spending can\'t be lowered, and keeps what parses when it was', async () => {
+    const stored = structuredClone(await signUsageState(TOTALS, key, 3, SPEND));
+    expect(await readUsageState(stored, key)).toEqual({ totals: TOTALS, spend: SPEND, intact: true, epoch: 3 });
+    expect((await readUsageState({ ...stored, [SPEND_KEY]: {} }, key)).intact).toBe(false);
+    expect((await readUsageState({ ...stored, [SPEND_KEY]: undefined }, key)).intact).toBe(false);
+    expect(await readUsageState({ ...stored, [SPEND_KEY]: { '2026-12': { [APP]: 1 } } }, key)).toEqual({ totals: TOTALS, spend: { '2026-12': { [APP]: 1 } }, intact: false, epoch: 0 });
+  });
+
+  // What versions before 1.3.0 signed.
+  it('leaves the signature of a wallet without spending as it was', async () => {
+    const mac = await signMac(key, JSON.stringify(['byoky:usage:1', 3, [[APP, [['anthropic', 10], ['openai', 400]]], [OTHER, [['groq', 5]]]]]));
+    expect((await signUsageState(TOTALS, key, 3))[USAGE_MAC_KEY]).toBe(mac);
+    expect((await readUsageState({ [USAGE_KEY]: TOTALS, [USAGE_EPOCH_KEY]: 3, [USAGE_MAC_KEY]: mac }, key)).intact).toBe(true);
+  });
+});
 
 describe('routing state integrity', () => {
   it('reads back a state it signed', async () => {

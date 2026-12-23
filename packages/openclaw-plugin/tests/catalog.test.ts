@@ -20,8 +20,8 @@ describe('catalog', () => {
     expect(cost('openai', 'gpt-5.5')).toEqual({ input: 5, output: 30, cacheRead: 0.5, cacheWrite: 0 });
   });
 
-  it('leaves out models that refuse a turn with tools and no reasoning_effort', () => {
-    expect(catalog('openai').map((m) => m.id).filter((id) => id.startsWith('gpt-6'))).toEqual([]);
+  it('has the GPT-6 models, which take tools on the API the plugin configures', () => {
+    expect(catalog('openai').map((m) => m.id)).toEqual(expect.arrayContaining(['gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6-luna']));
     expect(catalog('openai')[0].id).toBe('gpt-5.5');
   });
 });

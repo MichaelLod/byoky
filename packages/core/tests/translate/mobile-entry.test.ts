@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import '../../src/translate/mobile-entry.js';
+import costVectors from '../vectors/cost.json';
 
 /**
  * The mobile bundle's string-in / string-out bridge, loaded from source.
@@ -143,5 +144,16 @@ describe('mobile bridge streams: an error in the middle of a Gemini stream', () 
       'event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n',
     ]);
     expect(out).toBe('{"error":{"code":529,"message":"Overloaded","status":"UNAVAILABLE"}}');
+  });
+});
+
+describe('mobile bridge costOf', () => {
+  const costOf = (bridge as unknown as { costOf(usage: string, providerId: string, model: string | null, authMethod: string, atMs: number): string | null }).costOf;
+
+  it('gives the phones the same amounts as core', () => {
+    for (const c of costVectors.costs) {
+      const cost = costOf(JSON.stringify(c.usage), c.providerId, c.model, c.authMethod, Date.parse(c.at));
+      expect(cost && JSON.parse(cost), c.name).toEqual(c.expect);
+    }
   });
 });

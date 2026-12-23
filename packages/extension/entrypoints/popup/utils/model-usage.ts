@@ -1,4 +1,5 @@
 import type { RequestLogEntry } from '@byoky/core';
+import { sumCosts, type CostSum } from './cost';
 
 /**
  * One line of a key's "By Model" statistics: a model that answered, and the
@@ -10,6 +11,7 @@ export interface ModelUsage {
   model: string;
   requests: number;
   tokens: number;
+  cost: CostSum;
   askedFor: string[];
 }
 
@@ -18,19 +20,22 @@ export interface ModelUsage {
  * request counts for the model it went to, not the one the app asked for.
  */
 export function modelUsage(
-  entries: Pick<RequestLogEntry, 'model' | 'actualModel' | 'inputTokens' | 'outputTokens'>[],
+  entries: Pick<RequestLogEntry, 'model' | 'actualModel' | 'inputTokens' | 'outputTokens' | 'cost' | 'covered' | 'status'>[],
 ): ModelUsage[] {
-  const byModel = new Map<string, ModelUsage>();
+  const byModel = new Map<string, Omit<ModelUsage, 'cost'> & { entries: Parameters<typeof sumCosts>[0] }>();
   for (const e of entries) {
     const served = e.actualModel ?? e.model;
     if (!served) continue;
-    const usage = byModel.get(served) ?? { model: served, requests: 0, tokens: 0, askedFor: [] };
+    const usage = byModel.get(served) ?? { model: served, requests: 0, tokens: 0, askedFor: [], entries: [] };
+    usage.entries.push(e);
     usage.requests++;
     usage.tokens += (e.inputTokens ?? 0) + (e.outputTokens ?? 0);
     if (e.model && e.model !== served && !usage.askedFor.includes(e.model)) usage.askedFor.push(e.model);
     byModel.set(served, usage);
   }
-  return [...byModel.values()].sort((a, b) => b.tokens - a.tokens || (a.model < b.model ? -1 : 1));
+  return [...byModel.values()]
+    .map(({ entries: served, ...usage }) => ({ ...usage, cost: sumCosts(served) }))
+    .sort((a, b) => b.tokens - a.tokens || (a.model < b.model ? -1 : 1));
 }
 
 /** "asked for a", "asked for a, b", "asked for a, b and 2 more". */

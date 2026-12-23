@@ -262,3 +262,89 @@ describe('the group editor offers the key\'s own models', () => {
     expect(options(container)).toContain('claude-sonnet-5-6');
   });
 });
+
+describe('a group\'s backup', () => {
+  const field = (c: HTMLElement, label: string) => {
+    const found = [...c.querySelectorAll('label')].find((l) => l.textContent?.startsWith(label));
+    return found ? document.getElementById(found.htmlFor) as (HTMLInputElement & HTMLSelectElement) | null : null;
+  };
+  const save = (c: HTMLElement) => buttonByText(c, 'Save')!;
+
+  async function editGroup(group: Record<string, unknown>) {
+    bg.state.credentials = [
+      { id: 'a1', providerId: 'anthropic', label: 'Work', authMethod: 'api_key', createdAt: 1 },
+      { id: 'o1', providerId: 'openai', label: 'GPT', authMethod: 'api_key', createdAt: 1 },
+      { id: 'd1', providerId: 'deepseek', label: 'Deep', authMethod: 'api_key', createdAt: 1 },
+      { id: 'a2', providerId: 'anthropic', label: 'Private', authMethod: 'api_key', createdAt: 2 },
+      { id: 'oat', providerId: 'anthropic', label: 'Plan', authMethod: 'oauth', createdAt: 3 },
+      { id: 'l1', providerId: 'ollama', label: 'Local', authMethod: 'api_key', createdAt: 4 },
+    ];
+    bg.state.groups = [{ id: 'default', name: 'Default', providerId: '', createdAt: 1 }, { id: 'g1', name: 'Main', createdAt: 2, ...group }];
+    bg.handlers.updateGroup = () => ({ group: bg.state.groups[1] });
+    const container = await openConnectedApps();
+    await run(() => buttonByText(container, 'Edit')!.click());
+    return container;
+  }
+  const saved = () => (bg.payloads('updateGroup').at(-1) as { patch: { backup?: unknown } }).patch;
+
+  it('offers the other API keys, the same provider\'s first', async () => {
+    const c = await editGroup({ providerId: 'anthropic', credentialId: 'a1' });
+    expect([...field(c, 'Backup key')!.options].map((o) => o.textContent))
+      .toEqual(['No backup', 'Private · Anthropic', 'GPT · OpenAI', 'Deep · DeepSeek', 'Local · Ollama (local)']);
+    expect(field(c, 'Backup model')).toBeNull();
+    typeInto(field(c, 'Backup key')!, 'a2');
+    await run(() => {});
+    await run(() => save(c).click());
+    expect(saved().backup).toEqual({ providerId: 'anthropic', credentialId: 'a2' });
+  });
+
+  it('wants a model where nothing else can choose one', async () => {
+    const c = await editGroup({ providerId: 'anthropic', credentialId: 'a1' });
+    typeInto(field(c, 'Backup key')!, 'd1');
+    await run(() => {});
+    expect(save(c).disabled).toBe(true);
+    typeInto(field(c, 'Backup model')!, 'deepseek-chat');
+    await run(() => {});
+    await run(() => save(c).click());
+    expect(saved().backup).toEqual({ providerId: 'deepseek', credentialId: 'd1', model: 'deepseek-chat' });
+  });
+
+  it('asks before a local group\'s prompts may leave the device', async () => {
+    const c = await editGroup({ providerId: 'ollama', model: 'llama3.3' });
+    typeInto(field(c, 'Backup key')!, 'o1');
+    await run(() => {});
+    expect(c.textContent).toContain('prompts leave this device and go to OpenAI');
+    expect(save(c).disabled).toBe(true);
+    await run(() => c.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    await run(() => save(c).click());
+    expect(saved().backup).toEqual({ providerId: 'openai', credentialId: 'o1' });
+  });
+
+  it('is left alone by other edits, and removed on request', async () => {
+    const backup = { providerId: 'openai', credentialId: 'o1', model: 'gpt-5.5' };
+    const c = await editGroup({ providerId: 'anthropic', credentialId: 'a1', backup });
+    expect(c.textContent).toContain('Backup: GPT (gpt-5.5)');
+    expect(field(c, 'Backup model')!.value).toBe('gpt-5.5');
+    await run(() => save(c).click());
+    expect(saved()).not.toHaveProperty('backup');
+    await run(() => buttonByText(c, 'Edit')!.click());
+    typeInto(field(c, 'Backup key')!, '');
+    await run(() => {});
+    await run(() => save(c).click());
+    expect(saved().backup).toBeNull();
+  });
+
+  it('says when its key is gone', async () => {
+    const c = await editGroup({ providerId: 'anthropic', credentialId: 'a1', backup: { providerId: 'openai', credentialId: 'deleted' } });
+    expect(c.textContent).toContain('Backup: its key is no longer in your wallet');
+    expect(c.textContent).toContain('Pick another one.');
+    await run(() => save(c).click());
+    expect(saved()).not.toHaveProperty('backup');
+  });
+
+  it('isn\'t offered to a group on a setup token', async () => {
+    const c = await editGroup({ providerId: 'anthropic', credentialId: 'oat' });
+    expect(field(c, 'Backup key')).toBeNull();
+    expect(c.textContent).toContain('Backups work between API keys.');
+  });
+});

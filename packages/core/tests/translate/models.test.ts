@@ -21,6 +21,7 @@ import type { RequestLogEntry } from '../../src/types.js';
 import type { IRRequest } from '../../src/translate/ir.js';
 import { anthropicAdapter } from '../../src/translate/adapters/anthropic.js';
 import { autoRouteModelFor } from '../../src/routing.js';
+import { needsResponsesApi } from '../../src/translate/adapters/openai-models.js';
 import { openaiAdapter } from '../../src/translate/adapters/openai.js';
 
 describe('MODELS', () => {
@@ -78,26 +79,27 @@ describe('MODELS', () => {
       expect(m, id).toMatchObject({ providerId: 'openai', family: 'openai', contextWindow: 1_050_000, maxOutput: 128_000 });
       expect(m?.capabilities, id).toMatchObject({ reasoning: true, vision: true, streaming: true, structuredOutput: true });
     }
-    // Chat Completions takes Luna's tools with reasoning off; Astra's only
-    // through the Responses API, which Byoky doesn't speak.
-    expect(getModel('gpt-6-luna')?.capabilities.tools).toBe(true);
-    expect(getModel('gpt-6-astra')?.capabilities).toMatchObject({ tools: false, toolChoice: false, parallelToolCalls: false });
-    expect(capabilityGaps({ ...EMPTY_CAPABILITY_SET, tools: true }, getModel('gpt-6-astra')!)).toEqual(['tools']);
+    // Chat Completions takes Luna's tools with reasoning off, and never
+    // Astra's; the wallet sends both to the Responses API.
+    expect(getModel('gpt-6-luna')).toMatchObject({ capabilities: { tools: true }, chatTools: 'reasoning-off' });
+    expect(getModel('gpt-6-astra')).toMatchObject({ capabilities: { tools: true, toolChoice: true, parallelToolCalls: true }, chatTools: 'never' });
+    expect(capabilityGaps({ ...EMPTY_CAPABILITY_SET, tools: true }, getModel('gpt-6-astra')!)).toEqual([]);
   });
 
   it('has GPT-6.2 Astra and Sol as OpenAI documents them', () => {
     // Model pages checked 2026-12-08: 1,050,000 context, 128,000 output,
     // text and image in. Live the same day: both answered a Chat Completions
     // call and a json_schema one, refused max_completion_tokens 128001, and
-    // took no tools there (no reasoning_effort 'none').
+    // took no tools there (no reasoning_effort 'none'). On the Responses API
+    // 6.2 Sol called one with its reasoning on (2026-12-23).
     for (const id of ['gpt-6.2-astra', 'gpt-6.2-sol']) {
       const m = getModel(id);
       expect(m, id).toMatchObject({ providerId: 'openai', family: 'openai', contextWindow: 1_050_000, maxOutput: 128_000 });
       expect(m?.capabilities, id).toMatchObject({
         reasoning: true, vision: true, streaming: true, structuredOutput: true,
-        tools: false, toolChoice: false, parallelToolCalls: false,
+        tools: true, toolChoice: true, parallelToolCalls: true,
       });
-      expect(capabilityGaps({ ...EMPTY_CAPABILITY_SET, tools: true }, m!), id).toEqual(['tools']);
+      expect(m?.chatTools, id).toBe('never');
     }
   });
 
@@ -108,20 +110,25 @@ describe('MODELS', () => {
     for (const id of ['gpt-6.3-astra', 'gpt-6.1-terra']) {
       expect(getModel(id), id).toMatchObject({ providerId: 'openai', family: 'openai', contextWindow: 1_050_000, maxOutput: 128_000 });
     }
-    expect(getModel('gpt-6.3-astra')?.capabilities).toMatchObject({ reasoning: true, vision: true, structuredOutput: true, tools: false, toolChoice: false });
-    expect(getModel('gpt-6.1-terra')?.capabilities.tools).toBe(true);
+    expect(getModel('gpt-6.3-astra')?.capabilities).toMatchObject({ reasoning: true, vision: true, structuredOutput: true, tools: true, toolChoice: true });
+    expect(getModel('gpt-6.3-astra')?.chatTools).toBe('never');
+    expect(getModel('gpt-6.1-terra')).toMatchObject({ capabilities: { tools: true }, chatTools: 'reasoning-off' });
   });
 
-  it('marks the models that take tools only with reasoning off, as the OpenAI serializer does', () => {
+  it('marks how Chat Completions takes each model\'s tools, as the OpenAI serializer does', () => {
     const ir: IRRequest = {
       system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }] }], maxTokens: 100,
       tools: [{ name: 'f', parameters: { type: 'object', properties: {} } }],
     };
     for (const m of modelsForFamily('openai').filter((m) => m.capabilities.tools)) {
-      const out = JSON.parse(openaiAdapter.serializeRequest(
+      const send = () => JSON.parse(openaiAdapter.serializeRequest(
         { srcFamily: 'anthropic', dstFamily: 'openai', dstModel: m.id, dstProviderId: 'openai', isStreaming: false, requestId: 'r' }, ir,
       )) as { reasoning_effort?: string };
-      expect(out.reasoning_effort === 'none', m.id).toBe(m.toolsNeedReasoningOff === true);
+      if (m.chatTools === 'never') expect(send, m.id).toThrow('Responses API');
+      else expect(send().reasoning_effort === 'none', m.id).toBe(m.chatTools === 'reasoning-off');
+      // The wallets go around both.
+      expect(needsResponsesApi(m.id, 'openai', { tools: true }), m.id).toBe(m.chatTools !== undefined);
+      expect(needsResponsesApi(m.id, 'openai', { tools: false }), m.id).toBe(false);
     }
   });
 
@@ -273,8 +280,8 @@ describe('findModel', () => {
     expect(findModel('mistralai/mistral-large')).toBeUndefined();
     expect(findModel('openai/gpt-9-nova')).toBeUndefined();
     expect(findModel('openai/gpt-5.5:batch')).toBeUndefined();
-    // No tools on OpenAI's Chat Completions; OpenRouter calls it another way.
-    expect(findModel('gpt-6.3-astra')?.capabilities.tools).toBe(false);
+    // Never takes tools on OpenAI's Chat Completions; how OpenRouter serves it isn't known.
+    expect(findModel('gpt-6.3-astra')?.capabilities.tools).toBe(true);
     expect(findModel('openai/gpt-6.3-astra')).toBeUndefined();
   });
 });

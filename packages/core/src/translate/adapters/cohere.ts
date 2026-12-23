@@ -1247,6 +1247,9 @@ function serializeCohereStreamEvent(
         delta: { message: { tool_calls: { function: { arguments: event.partialJson } } } },
       });
     }
+    case 'thinking_signature':
+      // Cohere's reasoning carries none — drop.
+      return '';
     case 'thinking_delta': {
       const entry = state.blocks.get(event.index);
       if (!entry || entry.kind !== 'thinking') return '';

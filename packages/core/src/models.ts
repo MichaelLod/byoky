@@ -100,12 +100,13 @@ export interface ModelEntry {
   maxOutput: number;
   capabilities: ModelCapabilities;
   /**
-   * Takes tools on Chat Completions only with `reasoning_effort: 'none'`:
-   * OpenAI's models from GPT-5.6 on (see reasoningOffForTools in the OpenAI
-   * adapter, which sets it). A client that can't send that can't use tools
-   * with this model.
+   * How OpenAI's Chat Completions takes this model's tools, when not as
+   * usual: only with `reasoning_effort: 'none'`, or never. Its Responses API
+   * takes them like any other's, and the wallet sends routed requests there
+   * (needsResponsesApi in translate/adapters/openai-models.ts). Only a
+   * client that calls Chat Completions itself has to look at this.
    */
-  toolsNeedReasoningOff?: boolean;
+  chatTools?: 'reasoning-off' | 'never';
   /**
    * What the provider charges, from its pricing page (see PRICES_CHECKED);
    * absent when it publishes no price. Look one up with `priceFor`.
@@ -256,11 +257,9 @@ export const MODELS: ModelEntry[] = [
       { input: 10, output: 45, cacheRead: 1, abovePromptTokens: 272_000 },
     ],
   },
-  // GPT-6 (model pages and live calls 2026-11-01, 2026-12-08, 2026-12-22):
-  // the Astras and 6.2 Sol can't turn reasoning off; Terra and Luna can. On
-  // Chat Completions, the only OpenAI API Byoky translates to, Terra and
-  // Luna call tools with reasoning off, the others not at all (see the
-  // OpenAI adapter's alwaysReasons), so those are marked without tools.
+  // GPT-6 (model pages and live calls 2026-11-01, 2026-12-08, 2026-12-22 and
+  // 2026-12-23): the Astras and 6.2 Sol can't turn reasoning off; Terra and
+  // Luna can. All take tools with reasoning on through the Responses API.
   {
     id: 'gpt-6.3-astra',
     providerId: 'openai',
@@ -268,7 +267,8 @@ export const MODELS: ModelEntry[] = [
     displayName: 'GPT-6.3 Astra',
     contextWindow: 1_050_000,
     maxOutput: 128_000,
-    capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+    capabilities: FRONTIER,
+    chatTools: 'never',
     prices: [
       { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
       { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272_000 },
@@ -282,7 +282,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
-    toolsNeedReasoningOff: true,
+    chatTools: 'reasoning-off',
     prices: [
       { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25, cacheWriteLong: 2.5 },
       { input: 2, output: 7.5, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5, abovePromptTokens: 272_000 },
@@ -295,7 +295,8 @@ export const MODELS: ModelEntry[] = [
     displayName: 'GPT-6.2 Astra',
     contextWindow: 1_050_000,
     maxOutput: 128_000,
-    capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+    capabilities: FRONTIER,
+    chatTools: 'never',
     prices: [
       { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
       { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272_000 },
@@ -308,7 +309,8 @@ export const MODELS: ModelEntry[] = [
     displayName: 'GPT-6.2 Sol',
     contextWindow: 1_050_000,
     maxOutput: 128_000,
-    capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+    capabilities: FRONTIER,
+    chatTools: 'never',
     prices: [
       { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5 },
       { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 10, abovePromptTokens: 272_000 },
@@ -321,7 +323,8 @@ export const MODELS: ModelEntry[] = [
     displayName: 'GPT-6 Astra',
     contextWindow: 1_050_000,
     maxOutput: 128_000,
-    capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
+    capabilities: FRONTIER,
+    chatTools: 'never',
     prices: [
       { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, cacheWriteLong: 25 },
       { input: 20, output: 75, cacheRead: 2, cacheWrite: 25, cacheWriteLong: 50, abovePromptTokens: 272_000 },
@@ -335,7 +338,7 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_050_000,
     maxOutput: 128_000,
     capabilities: FRONTIER,
-    toolsNeedReasoningOff: true,
+    chatTools: 'reasoning-off',
     prices: [
       { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.25 },
       { input: 0.2, output: 0.75, cacheRead: 0.02, cacheWrite: 0.25, cacheWriteLong: 0.5, abovePromptTokens: 272_000 },
@@ -575,15 +578,15 @@ export function modelAt(model: string, providerId: string | undefined): ModelEnt
  * or a model they fine-tuned from it. For showing what a model can do;
  * undefined means Byoky doesn't know.
  *
- * A model listed without tools is not looked up under OpenRouter's name:
- * that is a limit of OpenAI's Chat Completions, and OpenRouter calls the
- * same models its own way.
+ * A model that never takes tools on Chat Completions is not looked up under
+ * OpenRouter's name: Byoky speaks only that API to OpenRouter, and hasn't
+ * seen how it serves those models' tools.
  */
 export function findModel(id: string): ModelEntry | undefined {
   const own = getModel(fineTuneBase(id));
   if (own) return own;
   const entry = openRouterModel(id);
-  return entry?.capabilities.tools ? entry : undefined;
+  return entry?.chatTools === 'never' ? undefined : entry;
 }
 
 /**

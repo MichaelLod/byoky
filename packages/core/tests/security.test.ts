@@ -130,9 +130,14 @@ describe('security invariants', () => {
 
     it('does not follow redirects on proxied provider requests', () => {
       // Injected API key headers would otherwise follow a redirect off-host.
-      const proxyFetches = bg.match(/await fetch\(translatedUrl, \{[\s\S]*?\}\);/g) || [];
-      expect(proxyFetches.length).toBeGreaterThan(0);
-      for (const call of proxyFetches) expect(call).toContain("redirect: 'error'");
+      // Every call that carries a key: apps' and tools' in lib/upstream.ts,
+      // the wallet's own (model lists) in the background.
+      const calls = (src: string) => src.match(/(?<![\w.])fetch\([\s\S]*?\}\);/g) || [];
+      const upstream = calls(readFile('packages/extension/lib/upstream.ts'));
+      expect(upstream).toHaveLength(1);
+      const own = calls(bg);
+      expect(own).toHaveLength(1);
+      for (const call of [...upstream, ...own]) expect(call).toContain("redirect: 'error'");
     });
 
     it('re-verifies the wallet password before exporting keys', () => {
@@ -228,7 +233,11 @@ describe('security invariants', () => {
     it('aborts the upstream request when the app or tab goes away', () => {
       const proxySection = bg.slice(bg.indexOf("if (port.name !== 'byoky-proxy') return;"), bg.indexOf('// --- Helpers ---'));
       expect(proxySection).toContain('upstreamAbort.abort()');
-      expect(proxySection).toContain('signal: upstreamAbort.signal');
+      // Handed to the call and to the backup's, which pass it to fetch.
+      expect(proxySection).toMatch(/fetchWithBackup\([^;]*upstreamAbort\.signal\);/);
+      const upstream = readFile('packages/extension/lib/upstream.ts');
+      expect(upstream).toMatch(/return fetch\(upstream\.url, \{[^}]*\bsignal \}\);/);
+      expect(upstream.match(/fetchUpstream\(\w+, signal\)/g)).toHaveLength(2);
     });
 
     it('keeps the idle lock across service worker restarts', () => {

@@ -531,12 +531,12 @@ describe('parseUsage', () => {
     const body = JSON.stringify({
       usage: { input_tokens: 10, cache_creation_input_tokens: 200, cache_read_input_tokens: 3000, output_tokens: 7 },
     });
-    expect(parseUsage('anthropic', body)).toEqual({ inputTokens: 3210, outputTokens: 7 });
+    expect(parseUsage('anthropic', body)).toMatchObject({ inputTokens: 3210, outputTokens: 7 });
     const sse = [
       'data: {"type":"message_start","message":{"usage":{"input_tokens":4,"cache_read_input_tokens":96,"output_tokens":1}}}',
       'data: {"type":"message_delta","usage":{"output_tokens":20}}',
     ].join('\n');
-    expect(parseUsage('anthropic', sse)).toEqual({ inputTokens: 100, outputTokens: 20 });
+    expect(parseUsage('anthropic', sse)).toMatchObject({ inputTokens: 100, outputTokens: 20 });
   });
 
   it('reads a JSON reply whose text contains "data: " as JSON, not SSE', () => {
@@ -656,6 +656,14 @@ describe('parseUsage', () => {
 // ── injectStreamUsageOptions ──────────────────────────
 
 describe('injectStreamUsageOptions', () => {
+  it('leaves a Responses API request byte for byte', () => {
+    for (const body of ['{ "stream": true, "input": "hi" }', '{ "stream": true, "input": [] }', '{ "stream": true, "prompt": {"id":"pmpt_1"} }']) {
+      expect(injectStreamUsageOptions('openai', body)).toBe(body);
+    }
+    // The older completions API takes the field.
+    expect(injectStreamUsageOptions('openai', '{"stream":true,"prompt":"hi"}')).toContain('include_usage');
+  });
+
   it('injects stream_options for OpenAI streaming request', () => {
     const body = JSON.stringify({ model: 'gpt-4o', stream: true, messages: [] });
     const result = JSON.parse(injectStreamUsageOptions('openai', body)!);

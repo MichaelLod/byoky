@@ -1,6 +1,21 @@
 import type { ModelFamily } from '../models.js';
 
 /**
+ * An API a request can be written for. A family's own name is its usual
+ * one; OpenAI has a second, the Responses API, next to Chat Completions.
+ * Families still describe models and providers.
+ */
+export type Dialect = ModelFamily | 'openai-responses';
+
+/** What a Responses app calls a tool that went out under another name (see openai-responses.ts). */
+export interface ResponsesToolName {
+  name: string;
+  namespace?: string;
+  /** Absent for a plain function. */
+  kind?: 'custom' | 'tool_search';
+}
+
+/**
  * Per-request translation context.
  *
  * Constructed once at the proxy entry when `shouldTranslate(src, dst)` returns
@@ -14,6 +29,10 @@ export interface TranslationContext {
   srcFamily: ModelFamily;
   /** Family of the provider we're actually forwarding to. */
   dstFamily: ModelFamily;
+  /** The API the app called and the one the request goes to, where that
+   *  isn't the family's usual one (see createTranslationContext). */
+  srcDialect?: Dialect;
+  dstDialect?: Dialect;
   /** Model the SDK requested (echoed back to the app in responses). */
   srcModel?: string;
   /** Model we substitute into the outbound request. */
@@ -33,6 +52,8 @@ export interface TranslationContext {
    * the reply is cut at them (see stopSequencesToCut).
    */
   stopSequences?: string[];
+  /** A Responses app's own names and kinds of its tools, by the name they went out under. */
+  responsesTools?: Record<string, ResponsesToolName>;
 }
 
 /**

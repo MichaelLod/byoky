@@ -3,7 +3,7 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
   // src/translate/adapter.ts
   var ADAPTERS = /* @__PURE__ */ new Map();
   function registerAdapter(adapter) {
-    ADAPTERS.set(adapter.family, adapter);
+    ADAPTERS.set(adapter.dialect ?? adapter.family, adapter);
   }
   function getAdapter(family) {
     const adapter = ADAPTERS.get(family);
@@ -129,8 +129,473 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
     }
   };
 
+  // src/models.ts
+  var FRONTIER = {
+    tools: true,
+    toolChoice: true,
+    parallelToolCalls: true,
+    vision: true,
+    structuredOutput: true,
+    systemPrompt: true,
+    streaming: true,
+    reasoning: true
+  };
+  var MODELS = [
+    // ─── Anthropic ───────────────────────────────────────────────────────────
+    // Opus and Sonnet 5.5 and 5.6 and Fable 5.1 and 5.2 reject a forced
+    // tool_choice (`any` / `tool`) with a 400; Haiku 5.5 accepts one.
+    {
+      id: "claude-opus-5-6",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Opus 5.6",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 8 }]
+    },
+    {
+      id: "claude-sonnet-5-6",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Sonnet 5.6",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 4 }]
+    },
+    {
+      id: "claude-opus-5-5",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Opus 5.5",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 8 }]
+    },
+    {
+      id: "claude-sonnet-5-5",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Sonnet 5.5",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 4 }]
+    },
+    {
+      id: "claude-haiku-5-5",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Haiku 5.5",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.2 },
+        { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625, cacheWriteLong: 1, abovePromptTokens: 1e5 }
+      ]
+    },
+    {
+      id: "claude-fable-5-2",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Fable 5.2",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10, cacheWriteLong: 16 }]
+    },
+    {
+      id: "claude-fable-5-1",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Fable 5.1",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: { ...FRONTIER, toolChoice: false },
+      prices: [{ input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5, cacheWriteLong: 20 }]
+    },
+    {
+      id: "claude-opus-4-7",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Opus 4.7",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      prices: [{ input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWriteLong: 10 }]
+    },
+    {
+      id: "claude-sonnet-4-6",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Sonnet 4.6",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      prices: [{ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWriteLong: 6 }]
+    },
+    {
+      id: "claude-haiku-4-5-20251001",
+      providerId: "anthropic",
+      family: "anthropic",
+      displayName: "Claude Haiku 4.5",
+      contextWindow: 2e5,
+      maxOutput: 64e3,
+      capabilities: FRONTIER,
+      prices: [{ input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheWriteLong: 2 }]
+    },
+    // ─── OpenAI ──────────────────────────────────────────────────────────────
+    {
+      id: "gpt-5.5",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-5.5",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 5, output: 30, cacheRead: 0.5 },
+        { input: 10, output: 45, cacheRead: 1, abovePromptTokens: 272e3 }
+      ]
+    },
+    // GPT-6 (model pages and live calls 2026-11-01, 2026-12-08, 2026-12-22 and
+    // 2026-12-23): the Astras and 6.2 Sol can't turn reasoning off; Terra and
+    // Luna can. All take tools with reasoning on through the Responses API.
+    {
+      id: "gpt-6.3-astra",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6.3 Astra",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      chatTools: "never",
+      prices: [
+        { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
+        { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272e3 }
+      ]
+    },
+    {
+      id: "gpt-6.1-terra",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6.1 Terra",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      chatTools: "reasoning-off",
+      prices: [
+        { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25, cacheWriteLong: 2.5 },
+        { input: 2, output: 7.5, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5, abovePromptTokens: 272e3 }
+      ]
+    },
+    {
+      id: "gpt-6.2-astra",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6.2 Astra",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      chatTools: "never",
+      prices: [
+        { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
+        { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272e3 }
+      ]
+    },
+    {
+      id: "gpt-6.2-sol",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6.2 Sol",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      chatTools: "never",
+      prices: [
+        { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5 },
+        { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 10, abovePromptTokens: 272e3 }
+      ]
+    },
+    {
+      id: "gpt-6-astra",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6 Astra",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      chatTools: "never",
+      prices: [
+        { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, cacheWriteLong: 25 },
+        { input: 20, output: 75, cacheRead: 2, cacheWrite: 25, cacheWriteLong: 50, abovePromptTokens: 272e3 }
+      ]
+    },
+    {
+      id: "gpt-6-luna",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-6 Luna",
+      contextWindow: 105e4,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      chatTools: "reasoning-off",
+      prices: [
+        { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.25 },
+        { input: 0.2, output: 0.75, cacheRead: 0.02, cacheWrite: 0.25, cacheWriteLong: 0.5, abovePromptTokens: 272e3 }
+      ]
+    },
+    {
+      id: "gpt-5.4",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-5.4",
+      contextWindow: 1e6,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 2.5, output: 15, cacheRead: 0.25 },
+        { input: 5, output: 22.5, cacheRead: 0.5, abovePromptTokens: 272e3 }
+      ]
+    },
+    {
+      id: "gpt-5.4-mini",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-5.4 mini",
+      contextWindow: 4e5,
+      maxOutput: 128e3,
+      capabilities: FRONTIER,
+      prices: [{ input: 0.75, output: 4.5, cacheRead: 0.075 }]
+    },
+    {
+      id: "gpt-5.4-nano",
+      providerId: "openai",
+      family: "openai",
+      displayName: "GPT-5.4 nano",
+      contextWindow: 4e5,
+      maxOutput: 128e3,
+      // Takes image input on Chat Completions too (OpenAI's model page lists
+      // text and image input; checked live 2026-11-01).
+      capabilities: FRONTIER,
+      deprecated: { shutdown: "2027-04-01", replacement: "gpt-6-luna" },
+      prices: [{ input: 0.2, output: 1.25, cacheRead: 0.02 }]
+    },
+    // ─── Google Gemini ───────────────────────────────────────────────────────
+    // 3.6 Flash is the default (see DEFAULT_MODELS): 3.8 Flash, the newer
+    // one, failed every call on 2 Nov 2026.
+    {
+      id: "gemini-3.6-flash",
+      providerId: "gemini",
+      family: "gemini",
+      displayName: "Gemini 3.6 Flash",
+      contextWindow: 1048576,
+      maxOutput: 65536,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 0.75, output: 3.75, cacheRead: 0.075 },
+        { input: 1.5, output: 7.5, cacheRead: 0.15, from: "2027-01-01" }
+      ]
+    },
+    {
+      id: "gemini-3.8-flash",
+      providerId: "gemini",
+      family: "gemini",
+      displayName: "Gemini 3.8 Flash",
+      contextWindow: 1048576,
+      maxOutput: 65536,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 0.75, output: 3.75, cacheRead: 0.075 },
+        { input: 1.5, output: 7.5, cacheRead: 0.15, from: "2027-01-01" }
+      ]
+    },
+    // Google serves the 2.5 models only to projects that used them before;
+    // they are not deprecated, but new projects get an error and should use
+    // a 3.x Flash. Their prices are from 2026-11-01: the pricing page has
+    // stopped listing them (2026-12-22).
+    {
+      id: "gemini-2.5-pro",
+      providerId: "gemini",
+      family: "gemini",
+      displayName: "Gemini 2.5 Pro",
+      contextWindow: 1048576,
+      maxOutput: 65536,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 1.25, output: 10, cacheRead: 0.125 },
+        { input: 2.5, output: 15, cacheRead: 0.25, abovePromptTokens: 2e5 }
+      ]
+    },
+    {
+      id: "gemini-2.5-flash",
+      providerId: "gemini",
+      family: "gemini",
+      displayName: "Gemini 2.5 Flash",
+      contextWindow: 1048576,
+      maxOutput: 65536,
+      capabilities: FRONTIER,
+      prices: [{ input: 0.3, output: 2.5, cacheRead: 0.03 }]
+    },
+    // ─── Cohere ──────────────────────────────────────────────────────────────
+    {
+      id: "command-a-03-2025",
+      providerId: "cohere",
+      family: "cohere",
+      displayName: "Command A",
+      contextWindow: 256e3,
+      maxOutput: 8e3,
+      capabilities: {
+        ...FRONTIER,
+        // Command A does not accept image inputs at the chat API surface, and
+        // refuses the `thinking` parameter (400, live 2026-12-22).
+        vision: false,
+        reasoning: false
+      }
+    },
+    // The two that reason (docs.cohere.com/docs/models and live calls
+    // 2026-12-22). Both refuse tool_choice; the Cohere adapter's cohereReasons
+    // has the rest. Not the default: with a small max_tokens they can end
+    // before the answer, as Claude Sonnet 5.6 does.
+    {
+      id: "command-a-plus-05-2026",
+      providerId: "cohere",
+      family: "cohere",
+      displayName: "Command A Plus",
+      contextWindow: 128e3,
+      maxOutput: 64e3,
+      capabilities: { ...FRONTIER, toolChoice: false }
+    },
+    {
+      id: "command-a-reasoning-08-2025",
+      providerId: "cohere",
+      family: "cohere",
+      displayName: "Command A Reasoning",
+      contextWindow: 256e3,
+      maxOutput: 32768,
+      capabilities: { ...FRONTIER, toolChoice: false, vision: false }
+    }
+  ];
+  var DEFAULT_MODELS = {
+    anthropic: "claude-sonnet-5-5",
+    openai: "gpt-5.5",
+    gemini: "gemini-3.6-flash",
+    cohere: "command-a-03-2025"
+  };
+  function priceFor(model, at, promptTokens = 0) {
+    const day = at.toISOString().slice(0, 10);
+    const rows = (getModel(model)?.prices ?? []).filter(
+      (p) => (p.from ?? "") <= day && promptTokens > (p.abovePromptTokens ?? -1)
+    );
+    const newest = rows.reduce((d, p) => (p.from ?? "") > d ? p.from : d, "");
+    return rows.filter((p) => (p.from ?? "") === newest).sort((a, b) => (b.abovePromptTokens ?? -1) - (a.abovePromptTokens ?? -1))[0];
+  }
+  function getModel(id) {
+    return MODELS.find((m) => m.id === id);
+  }
+  function fineTuneBase(id) {
+    const m = /^ft:([^:]+)/i.exec(id);
+    return m ? m[1].replace(/-\d{4}-\d{2}-\d{2}$/, "") : id;
+  }
+  function openRouterModel(id) {
+    const m = /^(?:anthropic|openai|google|cohere)\/([^/:]+)$/.exec(id);
+    if (!m) return void 0;
+    const name = m[1].startsWith("claude-") ? m[1].replace(/(\d)\.(\d)/, "$1-$2") : m[1];
+    return getModel(name) ?? MODELS.find((e) => e.id.replace(/-\d{8}$/, "") === name);
+  }
+  function modelAt(model, providerId) {
+    return getModel(fineTuneBase(model)) ?? (providerId === "openrouter" ? openRouterModel(model) : void 0);
+  }
+  function findModel(id) {
+    const own2 = getModel(fineTuneBase(id));
+    if (own2) return own2;
+    const entry = openRouterModel(id);
+    return entry?.chatTools === "never" ? void 0 : entry;
+  }
+  function maxOutputFor(model, providerId) {
+    return modelAt(model, providerId)?.maxOutput;
+  }
+  function capMaxTokens(maxTokens, model, providerId) {
+    const cap = maxOutputFor(model, providerId);
+    return cap !== void 0 && maxTokens > cap ? cap : maxTokens;
+  }
+  function modelsForProvider(providerId) {
+    return MODELS.filter((m) => m.providerId === providerId);
+  }
+
+  // src/translate/types.ts
+  var TranslationError = class extends Error {
+    code;
+    constructor(code, message) {
+      super(message);
+      this.name = "TranslationError";
+      this.code = code;
+    }
+  };
+
+  // src/translate/adapters/openai-models.ts
+  function openAIName(model) {
+    return fineTuneBase(model.replace(/^openai\//i, ""));
+  }
+  function isOpenAIReasoningModel(model) {
+    const entry = getModel(model);
+    if (entry?.family === "openai") return entry.capabilities.reasoning;
+    const id = openAIName(model);
+    if (/^o\d/i.test(id)) return true;
+    const gpt = /^gpt-(\d+)/i.exec(id);
+    return !!gpt && Number(gpt[1]) >= 5;
+  }
+  function alwaysReasons(model, providerId) {
+    if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
+    const id = openAIName(model);
+    const m = /^gpt-(\d+)(?:\.(\d+))?-(astra|sol)(?![a-z0-9])/i.exec(id);
+    if (!m) return false;
+    const major = Number(m[1]);
+    const minor = Number(m[2] ?? 0);
+    return major > 6 || major === 6 && (m[3].toLowerCase() === "astra" || minor >= 1);
+  }
+  function reasoningOffForTools(model, providerId) {
+    if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
+    if (!chatToolsNeedReasoningOff(model)) return false;
+    if (alwaysReasons(model, providerId)) {
+      throw new TranslationError(
+        "UNSUPPORTED_FEATURE",
+        `OpenAI's Chat Completions API doesn't take tools for ${model} (only its Responses API does). Pin this app to a model that does, such as gpt-5.5 or gpt-6-luna.`
+      );
+    }
+    return true;
+  }
+  function chatToolsNeedReasoningOff(model) {
+    const version = /^gpt-(\d+)(?:\.(\d+))?/i.exec(openAIName(model));
+    if (!version) return false;
+    const major = Number(version[1]);
+    return major > 5 || major === 5 && Number(version[2] ?? 0) >= 6;
+  }
+  var RESPONSES_PROVIDERS = /* @__PURE__ */ new Set(["openai", "azure_openai"]);
+  function servesResponses(providerId) {
+    return providerId != null && RESPONSES_PROVIDERS.has(providerId);
+  }
+  function needsResponsesApi(model, providerId, request) {
+    if (!servesResponses(providerId)) return false;
+    if (/^(?:gpt-|o\d).*-(?:pro|codex)(?![a-z])/i.test(openAIName(model))) return true;
+    if (!request.tools || !chatToolsNeedReasoningOff(model)) return false;
+    return alwaysReasons(model, providerId) || !request.reasoningOff;
+  }
+  var VISION_BY_DEFAULT_PROVIDERS = /* @__PURE__ */ new Set(["openai", "azure_openai"]);
+  function openAIAcceptsImages(model, dstProviderId) {
+    const entry = modelAt(model, dstProviderId);
+    if (entry) return entry.capabilities.vision;
+    return VISION_BY_DEFAULT_PROVIDERS.has(dstProviderId ?? "openai");
+  }
+
   // src/proxy-utils.ts
   var LOCAL_HTTP_PROVIDERS = /* @__PURE__ */ new Set(["ollama", "lm_studio"]);
+  function isLocalServerProvider(providerId) {
+    return LOCAL_HTTP_PROVIDERS.has(providerId);
+  }
   function isLoopbackHost(hostname) {
     return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
   }
@@ -221,7 +686,8 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
       return empty;
     }
     const out = { ...empty };
-    if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
+    const input = Array.isArray(parsed.input) ? parsed.input : [];
+    if (Array.isArray(parsed.tools) && parsed.tools.length > 0 || input.some((item) => item?.type === "additional_tools")) {
       out.tools = true;
     }
     const rf = parsed.response_format;
@@ -229,21 +695,22 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
       out.structuredOutput = true;
     }
     const gc = parsed.generationConfig ?? parsed.generation_config;
-    const format = parsed.output_config?.format;
+    const format = (parsed.output_config ?? parsed.text)?.format;
     if (rf && typeof rf === "object" && rf.type === "json_object" && rf.json_schema != null || gc && typeof gc === "object" && (gc.responseSchema ?? gc.response_schema ?? gc.responseJsonSchema ?? gc.response_json_schema) != null || format && typeof format === "object" && format.type === "json_schema") {
       out.structuredOutput = true;
     }
     if (parsed.thinking != null) {
       out.reasoning = true;
     }
-    if (Array.isArray(parsed.messages)) {
-      outer: for (const msg of parsed.messages) {
+    const messages = Array.isArray(parsed.messages) ? parsed.messages : input;
+    if (messages.length > 0) {
+      outer: for (const msg of messages) {
         const content = msg?.content;
         if (!Array.isArray(content)) continue;
         for (const block of content) {
           if (!block || typeof block !== "object") continue;
           const type = block.type;
-          if (type === "image" || type === "image_url") {
+          if (type === "image" || type === "image_url" || type === "input_image") {
             out.vision = true;
             break outer;
           }
@@ -489,11 +956,40 @@ ${systemText}
     if (!src) return false;
     return src === familyOf(dstProviderId);
   }
+  function dialectOfRequest(providerId, url) {
+    const family = familyOf(providerId);
+    if (family !== "openai" || !url || !hasAdapter("openai-responses")) return family;
+    return getAdapter("openai-responses").matchesChatEndpoint(url) ? "openai-responses" : family;
+  }
+  function dialectForDestination(request) {
+    const { srcProviderId, dstProviderId, dstModel, url, body } = request;
+    const family = familyOf(dstProviderId);
+    if (family !== "openai") return family;
+    if (dialectOfRequest(srcProviderId, url) === "openai-responses" && (servesResponses(dstProviderId) || srcProviderId === dstProviderId)) {
+      return "openai-responses";
+    }
+    return needsResponsesApi(dstModel, dstProviderId, requestTraits(body)) ? "openai-responses" : family;
+  }
+  function requestTraits(body) {
+    try {
+      const parsed = JSON.parse(body ?? "");
+      return { tools: Array.isArray(parsed?.tools) && parsed.tools.length > 0, reasoningOff: parsed?.reasoning_effort === "none" };
+    } catch {
+      return { tools: false, reasoningOff: false };
+    }
+  }
+  function needsTranslation(request) {
+    const src = dialectOfRequest(request.srcProviderId, request.url);
+    const dst = dialectForDestination(request);
+    if (!src || !dst || !hasAdapter(src) || !hasAdapter(dst) || src === dst) return false;
+    return !request.url || getAdapter(src).matchesChatEndpoint(request.url);
+  }
   function isChatCompletionsEndpoint(family, url) {
     if (!hasAdapter(family)) return false;
+    if (family === "openai" && hasAdapter("openai-responses") && getAdapter("openai-responses").matchesChatEndpoint(url)) return true;
     return getAdapter(family).matchesChatEndpoint(url);
   }
-  function rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl) {
+  function rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl, dialect) {
     const provider = PROVIDERS[dstProviderId];
     if (!provider) return null;
     const family = familyOf(dstProviderId);
@@ -501,412 +997,16 @@ ${systemText}
     const rawBase = resolveProviderBaseUrl(dstProviderId, overrideBaseUrl);
     if (!rawBase) return null;
     const base = rawBase.replace(/\/$/, "");
+    const responses = dialect === "openai-responses" && family === "openai";
     if (provider.chatPath) {
-      return `${base}${provider.chatPath}`;
+      return `${base}${responses ? provider.chatPath.replace(/chat\/completions$/, "responses") : provider.chatPath}`;
     }
-    return getAdapter(family).buildChatUrl(base, model, stream);
+    return getAdapter(responses ? dialect : family).buildChatUrl(base, model, stream);
   }
 
   // src/translate/ir.ts
   function isIRError(x) {
     return x.error != null;
-  }
-
-  // src/translate/types.ts
-  var TranslationError = class extends Error {
-    code;
-    constructor(code, message) {
-      super(message);
-      this.name = "TranslationError";
-      this.code = code;
-    }
-  };
-
-  // src/models.ts
-  var FRONTIER = {
-    tools: true,
-    toolChoice: true,
-    parallelToolCalls: true,
-    vision: true,
-    structuredOutput: true,
-    systemPrompt: true,
-    streaming: true,
-    reasoning: true
-  };
-  var MODELS = [
-    // ─── Anthropic ───────────────────────────────────────────────────────────
-    // Opus and Sonnet 5.5 and 5.6 and Fable 5.1 and 5.2 reject a forced
-    // tool_choice (`any` / `tool`) with a 400; Haiku 5.5 accepts one.
-    {
-      id: "claude-opus-5-6",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Opus 5.6",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false },
-      prices: [{ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 8 }]
-    },
-    {
-      id: "claude-sonnet-5-6",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Sonnet 5.6",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false },
-      prices: [{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 4 }]
-    },
-    {
-      id: "claude-opus-5-5",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Opus 5.5",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false },
-      prices: [{ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 8 }]
-    },
-    {
-      id: "claude-sonnet-5-5",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Sonnet 5.5",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false },
-      prices: [{ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 4 }]
-    },
-    {
-      id: "claude-haiku-5-5",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Haiku 5.5",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: FRONTIER,
-      prices: [
-        { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.2 },
-        { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625, cacheWriteLong: 1, abovePromptTokens: 1e5 }
-      ]
-    },
-    {
-      id: "claude-fable-5-2",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Fable 5.2",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false },
-      prices: [{ input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10, cacheWriteLong: 16 }]
-    },
-    {
-      id: "claude-fable-5-1",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Fable 5.1",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, toolChoice: false },
-      prices: [{ input: 10, output: 50, cacheRead: 0.25, cacheWrite: 12.5, cacheWriteLong: 20 }]
-    },
-    {
-      id: "claude-opus-4-7",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Opus 4.7",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: FRONTIER,
-      prices: [{ input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWriteLong: 10 }]
-    },
-    {
-      id: "claude-sonnet-4-6",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Sonnet 4.6",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: FRONTIER,
-      prices: [{ input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWriteLong: 6 }]
-    },
-    {
-      id: "claude-haiku-4-5-20251001",
-      providerId: "anthropic",
-      family: "anthropic",
-      displayName: "Claude Haiku 4.5",
-      contextWindow: 2e5,
-      maxOutput: 64e3,
-      capabilities: FRONTIER,
-      prices: [{ input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheWriteLong: 2 }]
-    },
-    // ─── OpenAI ──────────────────────────────────────────────────────────────
-    {
-      id: "gpt-5.5",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-5.5",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: FRONTIER,
-      prices: [
-        { input: 5, output: 30, cacheRead: 0.5 },
-        { input: 10, output: 45, cacheRead: 1, abovePromptTokens: 272e3 }
-      ]
-    },
-    // GPT-6 (model pages and live calls 2026-11-01, 2026-12-08, 2026-12-22):
-    // the Astras and 6.2 Sol can't turn reasoning off; Terra and Luna can. On
-    // Chat Completions, the only OpenAI API Byoky translates to, Terra and
-    // Luna call tools with reasoning off, the others not at all (see the
-    // OpenAI adapter's alwaysReasons), so those are marked without tools.
-    {
-      id: "gpt-6.3-astra",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-6.3 Astra",
-      contextWindow: 105e4,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
-      prices: [
-        { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
-        { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272e3 }
-      ]
-    },
-    {
-      id: "gpt-6.1-terra",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-6.1 Terra",
-      contextWindow: 105e4,
-      maxOutput: 128e3,
-      capabilities: FRONTIER,
-      toolsNeedReasoningOff: true,
-      prices: [
-        { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25, cacheWriteLong: 2.5 },
-        { input: 2, output: 7.5, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5, abovePromptTokens: 272e3 }
-      ]
-    },
-    {
-      id: "gpt-6.2-astra",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-6.2 Astra",
-      contextWindow: 105e4,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
-      prices: [
-        { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, cacheWriteLong: 20 },
-        { input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20, cacheWriteLong: 40, abovePromptTokens: 272e3 }
-      ]
-    },
-    {
-      id: "gpt-6.2-sol",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-6.2 Sol",
-      contextWindow: 105e4,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
-      prices: [
-        { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5, cacheWriteLong: 5 },
-        { input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5, cacheWriteLong: 10, abovePromptTokens: 272e3 }
-      ]
-    },
-    {
-      id: "gpt-6-astra",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-6 Astra",
-      contextWindow: 105e4,
-      maxOutput: 128e3,
-      capabilities: { ...FRONTIER, tools: false, toolChoice: false, parallelToolCalls: false },
-      prices: [
-        { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5, cacheWriteLong: 25 },
-        { input: 20, output: 75, cacheRead: 2, cacheWrite: 25, cacheWriteLong: 50, abovePromptTokens: 272e3 }
-      ]
-    },
-    {
-      id: "gpt-6-luna",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-6 Luna",
-      contextWindow: 105e4,
-      maxOutput: 128e3,
-      capabilities: FRONTIER,
-      toolsNeedReasoningOff: true,
-      prices: [
-        { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, cacheWriteLong: 0.25 },
-        { input: 0.2, output: 0.75, cacheRead: 0.02, cacheWrite: 0.25, cacheWriteLong: 0.5, abovePromptTokens: 272e3 }
-      ]
-    },
-    {
-      id: "gpt-5.4",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-5.4",
-      contextWindow: 1e6,
-      maxOutput: 128e3,
-      capabilities: FRONTIER,
-      prices: [
-        { input: 2.5, output: 15, cacheRead: 0.25 },
-        { input: 5, output: 22.5, cacheRead: 0.5, abovePromptTokens: 272e3 }
-      ]
-    },
-    {
-      id: "gpt-5.4-mini",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-5.4 mini",
-      contextWindow: 4e5,
-      maxOutput: 128e3,
-      capabilities: FRONTIER,
-      prices: [{ input: 0.75, output: 4.5, cacheRead: 0.075 }]
-    },
-    {
-      id: "gpt-5.4-nano",
-      providerId: "openai",
-      family: "openai",
-      displayName: "GPT-5.4 nano",
-      contextWindow: 4e5,
-      maxOutput: 128e3,
-      // Takes image input on Chat Completions too (OpenAI's model page lists
-      // text and image input; checked live 2026-11-01).
-      capabilities: FRONTIER,
-      deprecated: { shutdown: "2027-04-01", replacement: "gpt-6-luna" },
-      prices: [{ input: 0.2, output: 1.25, cacheRead: 0.02 }]
-    },
-    // ─── Google Gemini ───────────────────────────────────────────────────────
-    // 3.6 Flash is the default (see DEFAULT_MODELS): 3.8 Flash, the newer
-    // one, failed every call on 2 Nov 2026.
-    {
-      id: "gemini-3.6-flash",
-      providerId: "gemini",
-      family: "gemini",
-      displayName: "Gemini 3.6 Flash",
-      contextWindow: 1048576,
-      maxOutput: 65536,
-      capabilities: FRONTIER,
-      prices: [
-        { input: 0.75, output: 3.75, cacheRead: 0.075 },
-        { input: 1.5, output: 7.5, cacheRead: 0.15, from: "2027-01-01" }
-      ]
-    },
-    {
-      id: "gemini-3.8-flash",
-      providerId: "gemini",
-      family: "gemini",
-      displayName: "Gemini 3.8 Flash",
-      contextWindow: 1048576,
-      maxOutput: 65536,
-      capabilities: FRONTIER,
-      prices: [
-        { input: 0.75, output: 3.75, cacheRead: 0.075 },
-        { input: 1.5, output: 7.5, cacheRead: 0.15, from: "2027-01-01" }
-      ]
-    },
-    // Google serves the 2.5 models only to projects that used them before;
-    // they are not deprecated, but new projects get an error and should use
-    // a 3.x Flash. Their prices are from 2026-11-01: the pricing page has
-    // stopped listing them (2026-12-22).
-    {
-      id: "gemini-2.5-pro",
-      providerId: "gemini",
-      family: "gemini",
-      displayName: "Gemini 2.5 Pro",
-      contextWindow: 1048576,
-      maxOutput: 65536,
-      capabilities: FRONTIER,
-      prices: [
-        { input: 1.25, output: 10, cacheRead: 0.125 },
-        { input: 2.5, output: 15, cacheRead: 0.25, abovePromptTokens: 2e5 }
-      ]
-    },
-    {
-      id: "gemini-2.5-flash",
-      providerId: "gemini",
-      family: "gemini",
-      displayName: "Gemini 2.5 Flash",
-      contextWindow: 1048576,
-      maxOutput: 65536,
-      capabilities: FRONTIER,
-      prices: [{ input: 0.3, output: 2.5, cacheRead: 0.03 }]
-    },
-    // ─── Cohere ──────────────────────────────────────────────────────────────
-    {
-      id: "command-a-03-2025",
-      providerId: "cohere",
-      family: "cohere",
-      displayName: "Command A",
-      contextWindow: 256e3,
-      maxOutput: 8e3,
-      capabilities: {
-        ...FRONTIER,
-        // Command A does not accept image inputs at the chat API surface, and
-        // refuses the `thinking` parameter (400, live 2026-12-22).
-        vision: false,
-        reasoning: false
-      }
-    },
-    // The two that reason (docs.cohere.com/docs/models and live calls
-    // 2026-12-22). Both refuse tool_choice; the Cohere adapter's cohereReasons
-    // has the rest. Not the default: with a small max_tokens they can end
-    // before the answer, as Claude Sonnet 5.6 does.
-    {
-      id: "command-a-plus-05-2026",
-      providerId: "cohere",
-      family: "cohere",
-      displayName: "Command A Plus",
-      contextWindow: 128e3,
-      maxOutput: 64e3,
-      capabilities: { ...FRONTIER, toolChoice: false }
-    },
-    {
-      id: "command-a-reasoning-08-2025",
-      providerId: "cohere",
-      family: "cohere",
-      displayName: "Command A Reasoning",
-      contextWindow: 256e3,
-      maxOutput: 32768,
-      capabilities: { ...FRONTIER, toolChoice: false, vision: false }
-    }
-  ];
-  var DEFAULT_MODELS = {
-    anthropic: "claude-sonnet-5-5",
-    openai: "gpt-5.5",
-    gemini: "gemini-3.6-flash",
-    cohere: "command-a-03-2025"
-  };
-  function getModel(id) {
-    return MODELS.find((m) => m.id === id);
-  }
-  function fineTuneBase(id) {
-    const m = /^ft:([^:]+)/i.exec(id);
-    return m ? m[1].replace(/-\d{4}-\d{2}-\d{2}$/, "") : id;
-  }
-  function openRouterModel(id) {
-    const m = /^(?:anthropic|openai|google|cohere)\/([^/:]+)$/.exec(id);
-    if (!m) return void 0;
-    const name = m[1].startsWith("claude-") ? m[1].replace(/(\d)\.(\d)/, "$1-$2") : m[1];
-    return getModel(name) ?? MODELS.find((e) => e.id.replace(/-\d{8}$/, "") === name);
-  }
-  function modelAt(model, providerId) {
-    return getModel(fineTuneBase(model)) ?? (providerId === "openrouter" ? openRouterModel(model) : void 0);
-  }
-  function findModel(id) {
-    const own2 = getModel(fineTuneBase(id));
-    if (own2) return own2;
-    const entry = openRouterModel(id);
-    return entry?.capabilities.tools ? entry : void 0;
-  }
-  function maxOutputFor(model, providerId) {
-    return modelAt(model, providerId)?.maxOutput;
-  }
-  function capMaxTokens(maxTokens, model, providerId) {
-    const cap = maxOutputFor(model, providerId);
-    return cap !== void 0 && maxTokens > cap ? cap : maxTokens;
-  }
-  function modelsForProvider(providerId) {
-    return MODELS.filter((m) => m.providerId === providerId);
   }
 
   // src/translate/errors.ts
@@ -1031,15 +1131,15 @@ ${systemText}
     return choice.type === "tool" ? `You must call the ${choice.name} tool in this response. Start your response with that tool call.` : "You must call one of the provided tools in this response. Start your response with a tool call.";
   }
 
-  // src/translate/adapters/anthropic.ts
-  var CHAT_ENDPOINT = "/v1/messages";
-  var anthropicAdapter = {
-    family: "anthropic",
+  // src/translate/adapters/openai.ts
+  var CHAT_ENDPOINT = "/v1/chat/completions";
+  var openaiAdapter = {
+    family: "openai",
     chatEndpoint: CHAT_ENDPOINT,
     matchesChatEndpoint(url) {
       try {
         const u = new URL(url);
-        return u.pathname === CHAT_ENDPOINT || u.pathname.endsWith(CHAT_ENDPOINT);
+        return u.pathname.endsWith("/chat/completions");
       } catch {
         return false;
       }
@@ -1051,1069 +1151,12 @@ ${systemText}
     serializeRequest,
     acceptedStopSequences,
     shapeRequestForModel,
-    recognizesModel,
     parseResponse,
     serializeResponse,
     createStreamParser,
     createStreamSerializer
   };
   function parseRequest(body) {
-    let parsed;
-    try {
-      parsed = JSON.parse(body);
-    } catch (err) {
-      throw new TranslationError(
-        "INVALID_JSON",
-        `Anthropic request body is not valid JSON: ${err.message}`
-      );
-    }
-    const ir = {
-      model: parsed.model,
-      system: parseSystem(parsed.system),
-      messages: Array.isArray(parsed.messages) ? parsed.messages.map(parseAnthropicMessage).filter((m) => m != null) : []
-    };
-    if (typeof parsed.max_tokens === "number") ir.maxTokens = parsed.max_tokens;
-    if (typeof parsed.temperature === "number") ir.temperature = parsed.temperature;
-    if (typeof parsed.top_p === "number") ir.topP = parsed.top_p;
-    if (typeof parsed.top_k === "number") ir.topK = parsed.top_k;
-    if (Array.isArray(parsed.stop_sequences) && parsed.stop_sequences.length > 0) {
-      ir.stopSequences = parsed.stop_sequences.slice();
-    }
-    if (typeof parsed.stream === "boolean") ir.stream = parsed.stream;
-    if (parsed.metadata && typeof parsed.metadata.user_id === "string") {
-      ir.userId = parsed.metadata.user_id;
-    }
-    if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
-      ir.tools = parsed.tools.map((t) => ({
-        name: t.name,
-        ...t.description ? { description: t.description } : {},
-        parameters: t.input_schema ?? { type: "object", properties: {} }
-      }));
-    }
-    if (parsed.tool_choice) {
-      switch (parsed.tool_choice.type) {
-        case "auto":
-          ir.toolChoice = { type: "auto" };
-          break;
-        case "any":
-          ir.toolChoice = { type: "any" };
-          break;
-        case "none":
-          ir.toolChoice = { type: "none" };
-          break;
-        case "tool":
-          ir.toolChoice = { type: "tool", name: parsed.tool_choice.name };
-          break;
-      }
-    }
-    if (parsed.thinking && parsed.thinking.type === "enabled") {
-      ir.thinking = {
-        enabled: true,
-        ...typeof parsed.thinking.budget_tokens === "number" ? { budgetTokens: parsed.thinking.budget_tokens } : {}
-      };
-    }
-    const format = parsed.output_config?.format ?? parsed.output_format;
-    if (isRecord(format) && format.type === "json_schema" && isRecord(format.schema)) {
-      ir.responseFormat = { type: "json_schema", schema: format.schema };
-    }
-    return ir;
-  }
-  function parseSystem(system) {
-    if (!system) return [];
-    if (typeof system === "string") {
-      return system.length > 0 ? [{ text: system }] : [];
-    }
-    if (Array.isArray(system)) {
-      return system.filter((b) => b && b.type === "text" && typeof b.text === "string" && b.text.length > 0).map((b) => ({ text: b.text }));
-    }
-    return [];
-  }
-  function parseAnthropicMessage(msg) {
-    if (!msg || msg.role !== "user" && msg.role !== "assistant") return null;
-    const content = [];
-    if (typeof msg.content === "string") {
-      if (msg.content.length > 0) content.push({ type: "text", text: msg.content });
-    } else if (Array.isArray(msg.content)) {
-      for (const block of msg.content) {
-        const parsed = parseAnthropicContentBlock(block);
-        if (parsed) content.push(parsed);
-      }
-    }
-    return { role: msg.role, content };
-  }
-  function parseAnthropicContentBlock(block) {
-    if (!block || typeof block !== "object") return null;
-    switch (block.type) {
-      case "text":
-        if (typeof block.text === "string") {
-          return { type: "text", text: block.text };
-        }
-        return null;
-      case "image": {
-        const src = block.source;
-        return { type: "image", source: parseAnthropicImageSource(src) };
-      }
-      case "document": {
-        const doc = block;
-        const irSrc = parseAnthropicDocumentSource(doc.source);
-        return {
-          type: "document",
-          source: irSrc,
-          ...typeof doc.title === "string" && doc.title ? { title: doc.title } : {}
-        };
-      }
-      case "tool_use": {
-        const tu = block;
-        return { type: "tool_use", id: tu.id, name: tu.name, input: tu.input ?? {} };
-      }
-      case "tool_result": {
-        const tr = block;
-        return {
-          type: "tool_result",
-          toolUseId: tr.tool_use_id,
-          content: parseAnthropicToolResultContent(tr.content),
-          ...tr.is_error ? { isError: true } : {}
-        };
-      }
-      case "thinking": {
-        const th = block;
-        const text = typeof th.thinking === "string" ? th.thinking : th.text ?? "";
-        return {
-          type: "thinking",
-          text,
-          ...th.signature ? { signature: th.signature } : {}
-        };
-      }
-      default:
-        return null;
-    }
-  }
-  function untranslatableSource(kind, src) {
-    const type = isRecord(src) && typeof src.type === "string" ? src.type : void 0;
-    const what = type === void 0 ? "no valid source" : ["base64", "url", "text", "content"].includes(type) ? `a malformed ${type} source` : `source type ${type}`;
-    return new TranslationError(
-      "UNSUPPORTED_FEATURE",
-      type === "file" ? `An ${kind} from Anthropic's Files API (source type file) can't be routed to another provider; send it inline.` : `An ${kind} with ${what} can't be routed to another provider.`
-    );
-  }
-  function parseAnthropicImageSource(src) {
-    if (isRecord(src)) {
-      if (src.type === "base64" && typeof src.media_type === "string" && typeof src.data === "string") {
-        return { kind: "base64", mediaType: src.media_type, data: src.data };
-      }
-      if (src.type === "url" && typeof src.url === "string") {
-        return { kind: "url", url: src.url };
-      }
-    }
-    throw untranslatableSource("image", src);
-  }
-  function parseAnthropicDocumentSource(src) {
-    if (isRecord(src)) {
-      if (src.type === "base64" && typeof src.media_type === "string" && typeof src.data === "string") {
-        return { kind: "base64", mediaType: src.media_type, data: src.data };
-      }
-      if (src.type === "url" && typeof src.url === "string") {
-        return { kind: "url", url: src.url, mediaType: "application/pdf" };
-      }
-      if (src.type === "text" && typeof src.data === "string") {
-        return { kind: "text", text: src.data };
-      }
-      if (src.type === "content") {
-        const content = src.content;
-        if (typeof content === "string") return { kind: "text", text: content };
-        if (Array.isArray(content) && content.every((b) => isRecord(b) && b.type === "text" && typeof b.text === "string")) {
-          return { kind: "text", text: content.map((b) => b.text).join("\n") };
-        }
-      }
-    }
-    throw untranslatableSource("document", src);
-  }
-  function parseAnthropicToolResultContent(content) {
-    if (content == null) return { kind: "text", text: "" };
-    if (typeof content === "string") return { kind: "text", text: content };
-    if (!Array.isArray(content)) return { kind: "text", text: "" };
-    const blocks = [];
-    for (const b of content) {
-      const parsed = parseAnthropicContentBlock(b);
-      if (parsed) blocks.push(parsed);
-    }
-    return { kind: "blocks", blocks };
-  }
-  function serializeRequest(ctx, ir) {
-    if (typeof ir.n === "number" && ir.n > 1) {
-      throw new TranslationError(
-        "UNSUPPORTED_FEATURE",
-        "Anthropic does not support generating multiple completions per request (n > 1)."
-      );
-    }
-    const rules = claudeRequestRules(ctx.dstModel);
-    let systemParts = ir.system.slice();
-    let outputFormat;
-    if (ir.responseFormat?.type === "json_schema" && constrainsOutput(ir.responseFormat.schema)) {
-      if (!rules.structuredOutputs) {
-        throw new TranslationError(
-          "UNSUPPORTED_FEATURE",
-          `This app asks for JSON that follows a schema, which ${ctx.dstModel} can't produce (no structured outputs). Pin the app to a model that supports them.`
-        );
-      }
-      outputFormat = { type: "json_schema", schema: toClaudeOutputSchema(ir.responseFormat.schema) };
-    } else if (ir.responseFormat) {
-      systemParts.push({
-        text: "Respond with valid JSON only. Do not include any prose outside the JSON object."
-      });
-    }
-    let toolChoice = ir.toolChoice;
-    if (!rules.forcedToolChoice && (toolChoice?.type === "any" || toolChoice?.type === "tool")) {
-      if (ir.tools && ir.tools.length > 0) systemParts.push({ text: forcedToolInstruction(toolChoice) });
-      toolChoice = { type: "auto" };
-    }
-    const forcedTool = toolChoice?.type === "any" || toolChoice?.type === "tool";
-    const wantsThinking = ir.thinking?.enabled === true && !forcedTool;
-    const requestedBudget = ir.thinking?.budgetTokens;
-    const dst = getModel(ctx.dstModel);
-    let maxTokens = typeof ir.maxTokens === "number" ? capMaxTokens(ir.maxTokens, ctx.dstModel, ctx.dstProviderId) : void 0;
-    if (typeof maxTokens !== "number") {
-      maxTokens = wantsThinking ? Math.min(
-        dst?.maxOutput ?? 32e3,
-        Math.max(MIN_THINKING_BUDGET, requestedBudget ?? DEFAULT_THINKING_BUDGET) + 4096
-      ) : Math.min(dst?.maxOutput ?? 4096, 4096);
-    }
-    const thinking = wantsThinking ? anthropicThinking(rules.thinking, requestedBudget, maxTokens) : void 0;
-    const out = {
-      model: ctx.dstModel,
-      max_tokens: maxTokens,
-      messages: serializeMessagesToAnthropic(ir.messages)
-    };
-    if (systemParts.length > 0) {
-      out.system = systemParts.map((p) => p.text).join("\n\n");
-    }
-    const { temperature, topP, topK } = claudeSampling(rules, !!thinking, ir);
-    if (typeof temperature === "number") {
-      out.temperature = Math.max(0, Math.min(1, temperature));
-    }
-    if (typeof topP === "number") out.top_p = topP;
-    if (typeof topK === "number") out.top_k = topK;
-    const stops = acceptedStopSequences(ctx, ir.stopSequences ?? []);
-    if (stops.length > 0) out.stop_sequences = stops;
-    if (typeof ir.stream === "boolean") out.stream = ir.stream;
-    if (ir.userId) out.metadata = { user_id: ir.userId };
-    if (ir.tools && ir.tools.length > 0) {
-      out.tools = ir.tools.map((t) => ({
-        name: t.name,
-        ...t.description ? { description: t.description } : {},
-        input_schema: t.parameters ?? { type: "object", properties: {} }
-      }));
-    }
-    if (toolChoice) {
-      switch (toolChoice.type) {
-        case "auto":
-          out.tool_choice = { type: "auto" };
-          break;
-        case "any":
-          out.tool_choice = { type: "any" };
-          break;
-        case "none":
-          out.tool_choice = { type: "none" };
-          break;
-        case "tool":
-          out.tool_choice = { type: "tool", name: toolChoice.name };
-          break;
-      }
-    }
-    if (thinking) out.thinking = thinking;
-    if (outputFormat) out.output_config = { format: outputFormat };
-    return JSON.stringify(out);
-  }
-  function constrainsOutput(schema) {
-    if (!isRecord(schema)) return false;
-    return Object.entries(schema).some(([key, value]) => {
-      if (SCHEMA_METADATA.has(key) || key === "title" || key === "description") return false;
-      if (key === "type") return value !== "object";
-      if (key === "additionalProperties") return value !== true && !(isRecord(value) && Object.keys(value).length === 0);
-      return true;
-    });
-  }
-  var SCHEMA_METADATA = /* @__PURE__ */ new Set(["$schema", "$id", "$comment"]);
-  var CLAUDE_STRING_FORMATS = /* @__PURE__ */ new Set([
-    "date-time",
-    "time",
-    "date",
-    "duration",
-    "email",
-    "hostname",
-    "uri",
-    "ipv4",
-    "ipv6",
-    "uuid"
-  ]);
-  function unsupportedSchema(why) {
-    return new TranslationError(
-      "UNSUPPORTED_FEATURE",
-      `This app's JSON schema can't be sent to Claude as a structured output: ${why}.`
-    );
-  }
-  function toClaudeOutputSchema(schema) {
-    assertNoRecursiveRef(schema);
-    return fitClaudeSchema(schema);
-  }
-  function fitClaudeSchema(node) {
-    if (!isRecord(node)) throw unsupportedSchema("a part of it is not a schema object");
-    const rest = { ...node };
-    const take = (key) => {
-      const value = rest[key];
-      delete rest[key];
-      return value;
-    };
-    for (const key of SCHEMA_METADATA) delete rest[key];
-    const out = {};
-    for (const kind of ["$defs", "definitions"]) {
-      const defs = take(kind);
-      if (isRecord(defs)) {
-        out[kind] = Object.fromEntries(Object.entries(defs).map(([name, def]) => [name, fitClaudeSchema(def)]));
-      }
-    }
-    const ref = take("$ref");
-    if (typeof ref === "string") return { ...out, $ref: ref };
-    const type = take("type");
-    const anyOf = take("anyOf");
-    const allOf = take("allOf");
-    if (Array.isArray(anyOf)) out.anyOf = anyOf.map(fitClaudeSchema);
-    else if (Array.isArray(rest.oneOf)) out.anyOf = take("oneOf").map(fitClaudeSchema);
-    if (Array.isArray(allOf)) out.allOf = allOf.map(fitClaudeSchema);
-    const isType = (t) => type === t || Array.isArray(type) && type.includes(t);
-    const isObject = isType("object") || type === void 0 && isRecord(rest.properties);
-    if (type !== void 0) out.type = type;
-    else if (isObject) out.type = "object";
-    for (const key of ["title", "description", "enum", "const", "default"]) {
-      if (key in rest) out[key] = take(key);
-    }
-    if (isObject) {
-      const properties = take("properties");
-      const additional = take("additionalProperties");
-      if (!isRecord(properties) && isRecord(additional) && Object.keys(additional).length > 0) {
-        throw unsupportedSchema("an object takes any property names, with values given by a schema");
-      }
-      out.properties = isRecord(properties) ? Object.fromEntries(Object.entries(properties).map(([name, prop]) => [name, fitClaudeSchema(prop)])) : {};
-      out.additionalProperties = false;
-      const required = take("required");
-      if (Array.isArray(required)) out.required = required;
-    }
-    if (isType("string") && typeof rest.format === "string" && CLAUDE_STRING_FORMATS.has(rest.format)) {
-      out.format = take("format");
-    }
-    if (isType("array")) {
-      if (isRecord(rest.items)) out.items = fitClaudeSchema(take("items"));
-      if (rest.minItems === 0 || rest.minItems === 1) out.minItems = take("minItems");
-    }
-    if (!("type" in out) && !out.anyOf && !out.allOf && !("enum" in out) && !("const" in out)) {
-      throw unsupportedSchema("a part of it has no type");
-    }
-    const leftover = Object.entries(rest);
-    if (leftover.length > 0) {
-      const note = `{${leftover.map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join(", ")}}`;
-      out.description = typeof out.description === "string" && out.description ? `${out.description}
-
-${note}` : note;
-    }
-    return out;
-  }
-  function assertNoRecursiveRef(root) {
-    const defs = /* @__PURE__ */ new Map();
-    for (const kind of ["$defs", "definitions"]) {
-      const group = root[kind];
-      if (!isRecord(group)) continue;
-      for (const [name, def] of Object.entries(group)) {
-        defs.set(`#/${kind}/${name.replace(/~/g, "~0").replace(/\//g, "~1")}`, def);
-      }
-    }
-    const refsIn = (node, out = []) => {
-      if (Array.isArray(node)) {
-        for (const item of node) refsIn(item, out);
-      } else if (isRecord(node)) {
-        for (const [key, value] of Object.entries(node)) {
-          if (key === "$ref" && typeof value === "string") out.push(value);
-          else if (node !== root || key !== "$defs" && key !== "definitions") refsIn(value, out);
-        }
-      }
-      return out;
-    };
-    const acyclic = /* @__PURE__ */ new Set();
-    const visit = (ref, path) => {
-      if (acyclic.has(ref)) return;
-      if (ref === "#" || path.includes(ref)) throw unsupportedSchema("it is recursive");
-      if (!ref.startsWith("#")) throw unsupportedSchema(`it refers to another document (${ref})`);
-      if (!defs.has(ref)) throw unsupportedSchema(`it refers to ${ref}, which is not one of its $defs`);
-      for (const next of refsIn(defs.get(ref))) visit(next, [...path, ref]);
-      acyclic.add(ref);
-    };
-    for (const ref of refsIn(root)) visit(ref, []);
-    for (const ref of defs.keys()) visit(ref, []);
-  }
-  var MIN_THINKING_BUDGET = 1024;
-  var DEFAULT_THINKING_BUDGET = 8192;
-  var CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-  function parseClaudeId(model) {
-    const id = model.toLowerCase();
-    const named = /claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(id);
-    if (named) return { line: named[1], major: Number(named[2]), minor: Number(named[3] ?? 0), named: true };
-    const legacy = /claude-(\d+)(?:[-.](\d)(?!\d))?-(opus|sonnet|haiku)/.exec(id);
-    if (legacy) return { line: legacy[3], major: Number(legacy[1]), minor: Number(legacy[2] ?? 0), named: false };
-    return null;
-  }
-  function claudeRequestRules(model) {
-    const claude = parseClaudeId(model);
-    if (!claude) {
-      return {
-        sampling: "single",
-        thinking: "adaptive",
-        forcedToolChoice: true,
-        thinkingOff: null,
-        thinkingOffUpToHigh: false,
-        efforts: null,
-        structuredOutputs: true
-      };
-    }
-    const { line, major, minor, named } = claude;
-    const atLeast = (maj, min) => major > maj || major === maj && minor >= min;
-    const efforts = atLeast(4, 7) ? CLAUDE_EFFORTS : major === 4 && minor === 6 ? ["low", "medium", "high", "max"] : named && line === "opus" && major === 4 && minor === 5 ? ["low", "medium", "high"] : [];
-    const structuredOutputs = named && (atLeast(4, 5) || line === "opus" && major === 4 && minor === 1);
-    if (named && (line === "fable" || line === "mythos")) {
-      return {
-        sampling: "none",
-        thinking: "adaptive",
-        forcedToolChoice: !atLeast(5, 1),
-        thinkingOff: atLeast(5, 0) ? "never" : "disabled",
-        thinkingOffUpToHigh: false,
-        efforts,
-        structuredOutputs: true
-      };
-    }
-    const forcedToolChoice = !(named && (line === "opus" || line === "sonnet") && atLeast(5, 5));
-    let thinkingOff = "disabled";
-    let thinkingOffUpToHigh = false;
-    if (named && atLeast(5, 0)) {
-      if (line === "opus") {
-        thinkingOff = atLeast(5, 5) ? "never" : "disabled";
-        thinkingOffUpToHigh = true;
-      } else if (line === "sonnet" && atLeast(5, 5)) {
-        thinkingOff = atLeast(5, 6) ? "never" : "between_tools";
-        thinkingOffUpToHigh = true;
-      } else if (line === "haiku" && atLeast(5, 5)) {
-        thinkingOffUpToHigh = true;
-      }
-    }
-    const off = { forcedToolChoice, thinkingOff, thinkingOffUpToHigh, efforts, structuredOutputs };
-    if (atLeast(4, 7)) return { sampling: "none", thinking: "adaptive", ...off };
-    if (major === 4 && minor === 6) return { sampling: "single", thinking: "either", ...off };
-    return { sampling: "single", thinking: "budget", ...off };
-  }
-  function claudeSampling(rules, thinking, requested) {
-    if (rules.sampling === "none") return {};
-    let { temperature, topP, topK } = requested;
-    if (thinking) {
-      temperature = topK = void 0;
-      if (typeof topP === "number" && (topP < 0.95 || topP > 1)) topP = void 0;
-    }
-    if (typeof temperature === "number") topP = void 0;
-    return { temperature, topP, topK };
-  }
-  function shapeRequestForModel(body, ctx) {
-    const rules = claudeRequestRules(ctx.dstModel);
-    if (typeof body.max_tokens === "number") {
-      const capped = capMaxTokens(body.max_tokens, ctx.dstModel, ctx.dstProviderId);
-      if (capped !== body.max_tokens) {
-        body.max_tokens = capped;
-        const thinking2 = body.thinking;
-        if (isRecord(thinking2) && typeof thinking2.budget_tokens === "number" && thinking2.budget_tokens >= capped) {
-          if (capped - 1 >= MIN_THINKING_BUDGET) body.thinking = { ...thinking2, budget_tokens: capped - 1 };
-          else delete body.thinking;
-        }
-      }
-    }
-    const isForced = (choice) => isRecord(choice) && (choice.type === "any" || choice.type === "tool");
-    if (!rules.forcedToolChoice && isForced(body.tool_choice)) {
-      const choice = body.tool_choice;
-      if (Array.isArray(body.tools) && body.tools.length > 0) {
-        appendSystemText(
-          body,
-          forcedToolInstruction(choice.type === "tool" ? { type: "tool", name: String(choice.name) } : { type: "any" })
-        );
-      }
-      const auto = { ...choice, type: "auto" };
-      delete auto.name;
-      body.tool_choice = auto;
-    }
-    const thinking = body.thinking;
-    if (isRecord(thinking) && (thinking.type === "enabled" || thinking.type === "adaptive")) {
-      if (isForced(body.tool_choice)) {
-        delete body.thinking;
-      } else if (thinking.type === "enabled" && rules.thinking === "adaptive") {
-        const adaptive = { ...thinking, type: "adaptive" };
-        delete adaptive.budget_tokens;
-        body.thinking = adaptive;
-      } else if (thinking.type === "adaptive" && rules.thinking === "budget") {
-        delete body.thinking;
-      }
-    } else if (isRecord(thinking) && (thinking.type === "disabled" || thinking.type === "between_tools")) {
-      if (rules.thinkingOff === "never") delete body.thinking;
-      else if (rules.thinkingOff && thinking.type !== rules.thinkingOff) body.thinking = { type: rules.thinkingOff };
-    }
-    const outputConfig = body.output_config;
-    if (isRecord(outputConfig) && typeof outputConfig.effort === "string") {
-      const effort = claudeEffort(outputConfig.effort, rules, body.thinking);
-      if (effort === null) {
-        const rest = { ...outputConfig };
-        delete rest.effort;
-        if (Object.keys(rest).length > 0) body.output_config = rest;
-        else delete body.output_config;
-      } else if (effort !== outputConfig.effort) {
-        body.output_config = { ...outputConfig, effort };
-      }
-    }
-    const thinkingOn = isRecord(body.thinking) && (body.thinking.type === "enabled" || body.thinking.type === "adaptive");
-    const requested = {
-      temperature: typeof body.temperature === "number" ? body.temperature : void 0,
-      topP: typeof body.top_p === "number" ? body.top_p : void 0,
-      topK: typeof body.top_k === "number" ? body.top_k : void 0
-    };
-    const kept = claudeSampling(rules, thinkingOn, requested);
-    if (requested.temperature !== void 0 && kept.temperature === void 0) delete body.temperature;
-    if (requested.topP !== void 0 && kept.topP === void 0) delete body.top_p;
-    if (requested.topK !== void 0 && kept.topK === void 0) delete body.top_k;
-  }
-  function claudeEffort(requested, rules, thinking) {
-    let level = CLAUDE_EFFORTS.indexOf(requested);
-    if (level < 0) return requested;
-    const off = isRecord(thinking) && (thinking.type === "disabled" || thinking.type === "between_tools");
-    if (off && rules.thinkingOffUpToHigh) level = Math.min(level, CLAUDE_EFFORTS.indexOf("high"));
-    if (rules.efforts === null) return CLAUDE_EFFORTS[level];
-    if (rules.efforts.length === 0) return null;
-    for (let i = level; i >= 0; i--) {
-      if (rules.efforts.includes(CLAUDE_EFFORTS[i])) return CLAUDE_EFFORTS[i];
-    }
-    return rules.efforts[0];
-  }
-  function recognizesModel(model) {
-    return parseClaudeId(model) !== null;
-  }
-  function isRecord(value) {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
-  }
-  function appendSystemText(body, text) {
-    const system = body.system;
-    if (typeof system === "string" && system.length > 0) body.system = `${system}
-
-${text}`;
-    else if (Array.isArray(system) && system.length > 0) body.system = [...system, { type: "text", text }];
-    else body.system = text;
-  }
-  function anthropicThinking(rule, requestedBudget, maxTokens) {
-    const useBudget = rule === "budget" || rule === "either" && typeof requestedBudget === "number";
-    if (!useBudget) return { type: "adaptive" };
-    const budget = Math.min(
-      Math.max(MIN_THINKING_BUDGET, requestedBudget ?? DEFAULT_THINKING_BUDGET),
-      maxTokens - 1
-    );
-    if (budget < MIN_THINKING_BUDGET) return void 0;
-    return { type: "enabled", budget_tokens: budget };
-  }
-  function serializeMessagesToAnthropic(messages) {
-    const out = [];
-    for (const msg of messages) {
-      const wire = serializeMessageToAnthropic(msg);
-      if (wire) out.push(wire);
-    }
-    return out;
-  }
-  function serializeMessageToAnthropic(msg) {
-    const blocks = [];
-    for (const b of msg.content) {
-      if (b.type === "text" && b.text.trim().length === 0) continue;
-      const wire = serializeContentBlockToAnthropic(b);
-      if (wire) blocks.push(wire);
-    }
-    if (blocks.length === 0) return null;
-    if (blocks.length === 1 && blocks[0].type === "text") {
-      return { role: msg.role, content: blocks[0].text };
-    }
-    return { role: msg.role, content: blocks };
-  }
-  function serializeContentBlockToAnthropic(block) {
-    switch (block.type) {
-      case "text":
-        return { type: "text", text: block.text };
-      case "image":
-        return { type: "image", source: irImageSourceToAnthropic(block.source) };
-      case "document":
-        return {
-          type: "document",
-          source: irDocumentSourceToAnthropic(block.source),
-          ...block.title ? { title: block.title } : {}
-        };
-      case "tool_use":
-        return { type: "tool_use", id: block.id, name: block.name, input: block.input };
-      case "tool_result": {
-        let content;
-        if (block.content.kind === "text") {
-          content = block.content.text;
-        } else {
-          const nested = [];
-          for (const inner of block.content.blocks) {
-            const wire = serializeContentBlockToAnthropic(inner);
-            if (wire) nested.push(wire);
-          }
-          content = nested;
-        }
-        return {
-          type: "tool_result",
-          tool_use_id: block.toolUseId,
-          content,
-          ...block.isError ? { is_error: true } : {}
-        };
-      }
-      case "thinking":
-        if (!block.signature) return null;
-        return { type: "thinking", thinking: block.text, signature: block.signature };
-    }
-  }
-  function irDocumentSourceToAnthropic(source) {
-    if (source.kind === "text") return { type: "text", media_type: "text/plain", data: source.text };
-    const mediaType = source.kind === "base64" ? source.mediaType : source.mediaType ?? "application/pdf";
-    if (mediaType !== "application/pdf") {
-      throw new TranslationError(
-        "UNSUPPORTED_FEATURE",
-        `Anthropic accepts PDF and plain-text documents only, not ${mediaType}.`
-      );
-    }
-    if (source.kind === "base64") return { type: "base64", media_type: mediaType, data: source.data };
-    return { type: "url", url: source.url };
-  }
-  function irImageSourceToAnthropic(source) {
-    if (source.kind === "base64") {
-      return { type: "base64", media_type: source.mediaType, data: source.data };
-    }
-    return { type: "url", url: source.url };
-  }
-  function acceptedStopSequences(_ctx, stops) {
-    return stops.filter((s) => s.trim().length > 0);
-  }
-  function parseResponse(body) {
-    let parsed;
-    try {
-      parsed = JSON.parse(body);
-    } catch (err) {
-      throw new TranslationError(
-        "INVALID_JSON",
-        `Anthropic response body is not valid JSON: ${err.message}`
-      );
-    }
-    if (parsed.type === "error") {
-      return {
-        error: {
-          type: parsed.error?.type ?? "api_error",
-          message: parsed.error?.message ?? "Anthropic API error"
-        }
-      };
-    }
-    const content = [];
-    if (Array.isArray(parsed.content)) {
-      for (const block of parsed.content) {
-        if (!block || typeof block !== "object") continue;
-        if (block.type === "text" && typeof block.text === "string") {
-          content.push({ type: "text", text: block.text });
-        } else if (block.type === "tool_use") {
-          const tu = block;
-          content.push({
-            type: "tool_use",
-            id: tu.id,
-            name: tu.name,
-            input: tu.input ?? {}
-          });
-        } else if (block.type === "thinking") {
-          const th = block;
-          const text = typeof th.thinking === "string" ? th.thinking : th.text ?? "";
-          content.push({
-            type: "thinking",
-            text,
-            ...th.signature ? { signature: th.signature } : {}
-          });
-        }
-      }
-    }
-    return {
-      id: parsed.id,
-      model: parsed.model,
-      content,
-      stopReason: mapAnthropicStopToIR(parsed.stop_reason),
-      stopSequence: parsed.stop_sequence ?? null,
-      usage: {
-        inputTokens: parsed.usage?.input_tokens ?? 0,
-        outputTokens: parsed.usage?.output_tokens ?? 0
-      }
-    };
-  }
-  function serializeResponse(ctx, ir) {
-    if (isIRError(ir)) {
-      return JSON.stringify({
-        type: "error",
-        error: { type: anthropicErrorType(ir.error), message: ir.error.message }
-      });
-    }
-    const content = [];
-    for (const block of ir.content) {
-      if (block.type === "text") {
-        content.push({ type: "text", text: block.text });
-      } else if (block.type === "tool_use") {
-        content.push({ type: "tool_use", id: block.id, name: block.name, input: block.input });
-      } else if (block.type === "thinking") {
-        content.push({
-          type: "thinking",
-          thinking: block.text,
-          ...block.signature ? { signature: block.signature } : {}
-        });
-      }
-    }
-    if (content.length === 0) content.push({ type: "text", text: "" });
-    const out = {
-      id: ir.id ?? `msg_${ctx.requestId}`,
-      type: "message",
-      role: "assistant",
-      model: ctx.srcModel ?? ir.model ?? ctx.dstModel,
-      content,
-      stop_reason: mapIRStopToAnthropic(ir.stopReason),
-      stop_sequence: ir.stopSequence ?? null,
-      usage: {
-        input_tokens: ir.usage.inputTokens,
-        output_tokens: ir.usage.outputTokens
-      }
-    };
-    return JSON.stringify(out);
-  }
-  function mapAnthropicStopToIR(stop) {
-    switch (stop) {
-      case "end_turn":
-        return "end_turn";
-      case "max_tokens":
-        return "max_tokens";
-      case "stop_sequence":
-        return "stop_sequence";
-      case "tool_use":
-        return "tool_use";
-      case "refusal":
-        return "refusal";
-      case "pause_turn":
-        return "other";
-      default:
-        return "end_turn";
-    }
-  }
-  function mapIRStopToAnthropic(stop) {
-    switch (stop) {
-      case "end_turn":
-        return "end_turn";
-      case "max_tokens":
-        return "max_tokens";
-      case "stop_sequence":
-        return "stop_sequence";
-      case "tool_use":
-        return "tool_use";
-      case "refusal":
-        return "refusal";
-      case "error":
-      case "other":
-        return "end_turn";
-    }
-  }
-  function createStreamParser() {
-    let buffer = "";
-    let done = false;
-    return {
-      process(chunk) {
-        buffer += chunk.replace(/\r/g, "");
-        const events = [];
-        let idx;
-        while ((idx = buffer.indexOf("\n\n")) !== -1) {
-          const frame = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          if (done) continue;
-          parseAnthropicFrame(frame, events);
-          if (events.length > 0 && events[events.length - 1].type === "message_stop") {
-            done = true;
-          }
-        }
-        return events;
-      },
-      flush() {
-        return [];
-      }
-    };
-  }
-  function parseAnthropicFrame(frame, out) {
-    const data = parseDataLine(frame);
-    if (!data) return;
-    switch (data.type) {
-      case "message_start": {
-        const id = data.message?.id ?? "";
-        out.push({
-          type: "message_start",
-          id,
-          model: data.message?.model,
-          usage: {
-            inputTokens: data.message?.usage?.input_tokens ?? 0,
-            outputTokens: data.message?.usage?.output_tokens ?? 0
-          }
-        });
-        return;
-      }
-      case "content_block_start": {
-        const index = data.index;
-        const cb = data.content_block;
-        if (typeof index !== "number" || !cb) return;
-        if (cb.type === "text") {
-          out.push({ type: "content_block_start", index, block: { type: "text" } });
-        } else if (cb.type === "tool_use") {
-          out.push({
-            type: "content_block_start",
-            index,
-            block: { type: "tool_use", id: cb.id ?? "", name: cb.name ?? "" }
-          });
-        } else if (cb.type === "thinking") {
-          out.push({ type: "content_block_start", index, block: { type: "thinking" } });
-        }
-        return;
-      }
-      case "content_block_delta": {
-        const index = data.index;
-        if (typeof index !== "number") return;
-        const deltaType = data.delta?.type;
-        if (deltaType === "text_delta" && typeof data.delta?.text === "string") {
-          out.push({ type: "text_delta", index, text: data.delta.text });
-        } else if (deltaType === "input_json_delta" && typeof data.delta?.partial_json === "string") {
-          out.push({ type: "tool_input_delta", index, partialJson: data.delta.partial_json });
-        } else if (deltaType === "thinking_delta" && typeof data.delta?.thinking === "string") {
-          out.push({ type: "thinking_delta", index, text: data.delta.thinking });
-        }
-        return;
-      }
-      case "content_block_stop": {
-        const index = data.index;
-        if (typeof index !== "number") return;
-        out.push({ type: "content_block_stop", index });
-        return;
-      }
-      case "message_delta": {
-        const stopReason = data.delta?.stop_reason ? mapAnthropicStopToIR(data.delta.stop_reason) : void 0;
-        const usage = {};
-        if (typeof data.usage?.input_tokens === "number") usage.inputTokens = data.usage.input_tokens;
-        if (typeof data.usage?.output_tokens === "number") usage.outputTokens = data.usage.output_tokens;
-        out.push({
-          type: "message_delta",
-          ...stopReason ? { stopReason } : {},
-          ...Object.keys(usage).length > 0 ? { usage } : {}
-        });
-        return;
-      }
-      case "message_stop":
-        out.push({ type: "message_stop" });
-        return;
-      case "ping":
-        return;
-      case "error":
-        out.push({
-          type: "error",
-          error: {
-            type: data.error?.type ?? "api_error",
-            message: data.error?.message ?? "Anthropic stream error"
-          }
-        });
-        return;
-      default:
-        return;
-    }
-  }
-  function parseDataLine(frame) {
-    const lines = frame.split("\n");
-    for (const line of lines) {
-      if (line.startsWith("data: ")) {
-        const json = line.slice(6);
-        try {
-          return JSON.parse(json);
-        } catch {
-          return void 0;
-        }
-      }
-    }
-    return void 0;
-  }
-  function createStreamSerializer(ctx) {
-    const state = {
-      messageId: `msg_${ctx.requestId}`,
-      model: ctx.srcModel ?? ctx.dstModel,
-      // The app's own model is echoed back, as serializeResponse does; the
-      // upstream model only fills in when the app's is unknown.
-      modelPinned: ctx.srcModel != null,
-      inputTokens: 0,
-      outputTokens: 0,
-      started: false,
-      done: false,
-      openBlocks: /* @__PURE__ */ new Set()
-    };
-    return {
-      process(events) {
-        let out = "";
-        for (const event of events) {
-          out += handleEvent(event, state);
-        }
-        return out;
-      },
-      flush() {
-        if (state.done) return "";
-        let out = "";
-        for (const idx of state.openBlocks) {
-          out += emitFrame("content_block_stop", { type: "content_block_stop", index: idx });
-        }
-        state.openBlocks.clear();
-        if (state.started) {
-          out += emitFrame("message_delta", {
-            type: "message_delta",
-            delta: { stop_reason: "end_turn", stop_sequence: null },
-            usage: { input_tokens: state.inputTokens, output_tokens: state.outputTokens }
-          });
-          out += emitFrame("message_stop", { type: "message_stop" });
-        }
-        state.done = true;
-        return out;
-      }
-    };
-  }
-  function handleEvent(event, state) {
-    if (state.done) return "";
-    switch (event.type) {
-      case "message_start": {
-        state.started = true;
-        if (event.id) state.messageId = event.id;
-        if (event.model && !state.modelPinned) state.model = event.model;
-        if (typeof event.usage.inputTokens === "number") state.inputTokens = event.usage.inputTokens;
-        if (typeof event.usage.outputTokens === "number") state.outputTokens = event.usage.outputTokens;
-        return emitFrame("message_start", {
-          type: "message_start",
-          message: {
-            id: state.messageId,
-            type: "message",
-            role: "assistant",
-            content: [],
-            model: state.model,
-            stop_reason: null,
-            stop_sequence: null,
-            usage: { input_tokens: state.inputTokens, output_tokens: 0 }
-          }
-        });
-      }
-      case "content_block_start": {
-        state.openBlocks.add(event.index);
-        if (event.block.type === "text") {
-          return emitFrame("content_block_start", {
-            type: "content_block_start",
-            index: event.index,
-            content_block: { type: "text", text: "" }
-          });
-        }
-        if (event.block.type === "tool_use") {
-          return emitFrame("content_block_start", {
-            type: "content_block_start",
-            index: event.index,
-            content_block: {
-              type: "tool_use",
-              id: event.block.id,
-              name: event.block.name,
-              input: {}
-            }
-          });
-        }
-        return emitFrame("content_block_start", {
-          type: "content_block_start",
-          index: event.index,
-          content_block: { type: "thinking", thinking: "" }
-        });
-      }
-      case "text_delta":
-        return emitFrame("content_block_delta", {
-          type: "content_block_delta",
-          index: event.index,
-          delta: { type: "text_delta", text: event.text }
-        });
-      case "tool_input_delta":
-        return emitFrame("content_block_delta", {
-          type: "content_block_delta",
-          index: event.index,
-          delta: { type: "input_json_delta", partial_json: event.partialJson }
-        });
-      case "thinking_delta":
-        return emitFrame("content_block_delta", {
-          type: "content_block_delta",
-          index: event.index,
-          delta: { type: "thinking_delta", thinking: event.text }
-        });
-      case "content_block_stop":
-        state.openBlocks.delete(event.index);
-        return emitFrame("content_block_stop", {
-          type: "content_block_stop",
-          index: event.index
-        });
-      case "message_delta": {
-        if (typeof event.usage?.inputTokens === "number") state.inputTokens = event.usage.inputTokens;
-        if (typeof event.usage?.outputTokens === "number") state.outputTokens = event.usage.outputTokens;
-        const stopReason = mapIRStopToAnthropic(event.stopReason ?? "end_turn");
-        return emitFrame("message_delta", {
-          type: "message_delta",
-          delta: { stop_reason: stopReason, stop_sequence: event.stopSequence ?? null },
-          usage: { input_tokens: state.inputTokens, output_tokens: state.outputTokens }
-        });
-      }
-      case "message_stop":
-        state.done = true;
-        return emitFrame("message_stop", { type: "message_stop" });
-      case "error":
-        state.done = true;
-        return emitFrame("error", {
-          type: "error",
-          error: { type: anthropicErrorType(event.error), message: event.error.message }
-        });
-    }
-  }
-  function emitFrame(eventType, data) {
-    return `event: ${eventType}
-data: ${JSON.stringify(data)}
-
-`;
-  }
-
-  // src/translate/adapters/openai.ts
-  var CHAT_ENDPOINT2 = "/v1/chat/completions";
-  var openaiAdapter = {
-    family: "openai",
-    chatEndpoint: CHAT_ENDPOINT2,
-    matchesChatEndpoint(url) {
-      try {
-        const u = new URL(url);
-        return u.pathname.endsWith("/chat/completions");
-      } catch {
-        return false;
-      }
-    },
-    buildChatUrl(base) {
-      return `${base.replace(/\/$/, "")}${CHAT_ENDPOINT2}`;
-    },
-    parseRequest: parseRequest2,
-    serializeRequest: serializeRequest2,
-    acceptedStopSequences: acceptedStopSequences2,
-    shapeRequestForModel: shapeRequestForModel2,
-    parseResponse: parseResponse2,
-    serializeResponse: serializeResponse2,
-    createStreamParser: createStreamParser2,
-    createStreamSerializer: createStreamSerializer2
-  };
-  function parseRequest2(body) {
     let parsed;
     try {
       parsed = JSON.parse(body);
@@ -2159,17 +1202,31 @@ data: ${JSON.stringify(data)}
       if (parsed.response_format.type === "json_object") {
         ir.responseFormat = { type: "json" };
       } else if (parsed.response_format.type === "json_schema") {
-        const schema = parsed.response_format.json_schema?.schema ?? {};
-        ir.responseFormat = { type: "json_schema", schema };
+        const { schema = {}, name, strict } = parsed.response_format.json_schema ?? {};
+        ir.responseFormat = {
+          type: "json_schema",
+          schema,
+          ...typeof name === "string" && name ? { name } : {},
+          ...typeof strict === "boolean" ? { strict } : {}
+        };
       }
     }
     if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
       ir.tools = parsed.tools.filter((t) => !!t && t.type === "function" && !!t.function).map((t) => ({
         name: t.function.name,
         ...t.function.description ? { description: t.function.description } : {},
-        parameters: t.function.parameters ?? { type: "object", properties: {} }
+        parameters: t.function.parameters ?? { type: "object", properties: {} },
+        ...typeof t.function.strict === "boolean" ? { strict: t.function.strict } : {}
       }));
     }
+    if (typeof parsed.parallel_tool_calls === "boolean") ir.parallelToolCalls = parsed.parallel_tool_calls;
+    const openai = {
+      ...typeof parsed.reasoning_effort === "string" ? { reasoningEffort: parsed.reasoning_effort } : {},
+      ...typeof parsed.verbosity === "string" ? { verbosity: parsed.verbosity } : {},
+      ...typeof parsed.service_tier === "string" ? { serviceTier: parsed.service_tier } : {},
+      ...typeof parsed.prompt_cache_key === "string" ? { promptCacheKey: parsed.prompt_cache_key } : {}
+    };
+    if (Object.keys(openai).length > 0) ir.openai = openai;
     if (parsed.tool_choice !== void 0) {
       if (typeof parsed.tool_choice === "string") {
         switch (parsed.tool_choice) {
@@ -2328,7 +1385,7 @@ data: ${JSON.stringify(data)}
     }
     return null;
   }
-  function serializeRequest2(ctx, ir) {
+  function serializeRequest(ctx, ir) {
     const out = {
       model: ctx.dstModel,
       messages: []
@@ -2355,7 +1412,7 @@ data: ${JSON.stringify(data)}
       out.temperature = ir.temperature;
     }
     if (typeof ir.topP === "number" && (!isReasoningDst || reasoningOff)) out.top_p = ir.topP;
-    const stops = acceptedStopSequences2(ctx, ir.stopSequences ?? []);
+    const stops = acceptedStopSequences(ctx, ir.stopSequences ?? []);
     if (stops.length > 0) out.stop = stops;
     if (typeof ir.stream === "boolean") {
       out.stream = ir.stream;
@@ -2401,7 +1458,7 @@ data: ${JSON.stringify(data)}
     }
     return JSON.stringify(out);
   }
-  function shapeRequestForModel2(body, ctx) {
+  function shapeRequestForModel(body, ctx) {
     for (const key of ["max_tokens", "max_completion_tokens"]) {
       const limit = body[key];
       if (typeof limit === "number") body[key] = capMaxTokens(limit, ctx.dstModel, ctx.dstProviderId);
@@ -2427,56 +1484,14 @@ data: ${JSON.stringify(data)}
   function usesMaxCompletionTokens(isReasoning, providerId) {
     return providerId === "openai" || isReasoning && (providerId == null || providerId === "azure_openai");
   }
-  function acceptedStopSequences2(ctx, stops) {
+  function acceptedStopSequences(ctx, stops) {
     const { dstModel, dstProviderId } = ctx;
     if (dstProviderId != null && dstProviderId !== "openai" && dstProviderId !== "azure_openai") return stops.slice();
     return isOpenAIReasoningModel(dstModel) ? [] : stops.slice(0, 4);
   }
-  function openAIName(model) {
-    return fineTuneBase(model.replace(/^openai\//i, ""));
-  }
-  function isOpenAIReasoningModel(model) {
-    const entry = getModel(model);
-    if (entry?.family === "openai") return entry.capabilities.reasoning;
-    const id = openAIName(model);
-    if (/^o\d/i.test(id)) return true;
-    const gpt = /^gpt-(\d+)/i.exec(id);
-    return !!gpt && Number(gpt[1]) >= 5;
-  }
-  function alwaysReasons(model, providerId) {
-    if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
-    const id = openAIName(model);
-    const m = /^gpt-(\d+)(?:\.(\d+))?-(astra|sol)(?![a-z0-9])/i.exec(id);
-    if (!m) return false;
-    const major = Number(m[1]);
-    const minor = Number(m[2] ?? 0);
-    return major > 6 || major === 6 && (m[3].toLowerCase() === "astra" || minor >= 1);
-  }
-  function reasoningOffForTools(model, providerId) {
-    if (providerId != null && providerId !== "openai" && providerId !== "azure_openai") return false;
-    const id = openAIName(model);
-    const version = /^gpt-(\d+)(?:\.(\d+))?/i.exec(id);
-    if (!version) return false;
-    const major = Number(version[1]);
-    const minor = Number(version[2] ?? 0);
-    if (major < 5 || major === 5 && minor < 6) return false;
-    if (alwaysReasons(model, providerId)) {
-      throw new TranslationError(
-        "UNSUPPORTED_FEATURE",
-        `OpenAI's Chat Completions API doesn't take tools for ${model} (only its Responses API does). Pin this app to a model that does, such as gpt-5.5 or gpt-6-luna.`
-      );
-    }
-    return true;
-  }
   function serializeMessageToOpenAI(msg, model, acceptsImages) {
     if (msg.role === "user") return serializeUserMessageToOpenAI(msg, model, acceptsImages);
     return serializeAssistantMessageToOpenAI(msg);
-  }
-  var VISION_BY_DEFAULT_PROVIDERS = /* @__PURE__ */ new Set(["openai", "azure_openai"]);
-  function openAIAcceptsImages(model, dstProviderId) {
-    const entry = modelAt(model, dstProviderId);
-    if (entry) return entry.capabilities.vision;
-    return VISION_BY_DEFAULT_PROVIDERS.has(dstProviderId ?? "openai");
   }
   function serializeUserMessageToOpenAI(msg, model, acceptsImages) {
     const out = [];
@@ -2596,7 +1611,7 @@ data: ${JSON.stringify(data)}
     if (content.kind === "text") return content.text;
     return content.blocks.map((b) => b.type === "text" ? b.text : b.type === "document" && b.source.kind === "text" ? b.source.text : "").filter((s) => s.length > 0).join("\n");
   }
-  function parseResponse2(body) {
+  function parseResponse(body) {
     let parsed;
     try {
       parsed = JSON.parse(body);
@@ -2663,11 +1678,12 @@ data: ${JSON.stringify(data)}
       stopSequence: null,
       usage: {
         inputTokens: parsed.usage?.prompt_tokens ?? 0,
-        outputTokens: parsed.usage?.completion_tokens ?? 0
+        outputTokens: parsed.usage?.completion_tokens ?? 0,
+        ...cachedPart(parsed.usage?.prompt_tokens_details?.cached_tokens)
       }
     };
   }
-  function serializeResponse2(ctx, ir) {
+  function serializeResponse(ctx, ir) {
     if (isIRError(ir)) {
       return JSON.stringify({
         error: {
@@ -2709,10 +1725,14 @@ data: ${JSON.stringify(data)}
       usage: {
         prompt_tokens: ir.usage.inputTokens,
         completion_tokens: ir.usage.outputTokens,
-        total_tokens: ir.usage.inputTokens + ir.usage.outputTokens
+        total_tokens: ir.usage.inputTokens + ir.usage.outputTokens,
+        ...ir.usage.cacheReadTokens ? { prompt_tokens_details: { cached_tokens: ir.usage.cacheReadTokens } } : {}
       }
     };
     return JSON.stringify(out);
+  }
+  function cachedPart(tokens) {
+    return typeof tokens === "number" && tokens > 0 ? { cacheReadTokens: tokens } : {};
   }
   function mapOpenAIFinishToIR(finish) {
     switch (finish) {
@@ -2745,7 +1765,7 @@ data: ${JSON.stringify(data)}
         return "stop";
     }
   }
-  function createStreamParser2() {
+  function createStreamParser() {
     const state = {
       buffer: "",
       started: false,
@@ -2758,6 +1778,7 @@ data: ${JSON.stringify(data)}
       sawRefusal: false,
       inputTokens: 0,
       outputTokens: 0,
+      cached: {},
       messageId: "",
       model: void 0
     };
@@ -2782,7 +1803,7 @@ data: ${JSON.stringify(data)}
           events.push({
             type: "message_delta",
             stopReason: finalStopReason(state),
-            usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens }
+            usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens, ...state.cached }
           });
           events.push({ type: "message_stop" });
         }
@@ -2801,7 +1822,7 @@ data: ${JSON.stringify(data)}
         events.push({
           type: "message_delta",
           stopReason: finalStopReason(state),
-          usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens }
+          usage: { inputTokens: state.inputTokens, outputTokens: state.outputTokens, ...state.cached }
         });
         events.push({ type: "message_stop" });
       }
@@ -2840,6 +1861,7 @@ data: ${JSON.stringify(data)}
     if (data.usage) {
       if (typeof data.usage.prompt_tokens === "number") state.inputTokens = data.usage.prompt_tokens;
       if (typeof data.usage.completion_tokens === "number") state.outputTokens = data.usage.completion_tokens;
+      state.cached = cachedPart(data.usage.prompt_tokens_details?.cached_tokens);
     }
     const choice = data.choices?.[0];
     if (!choice) return;
@@ -2943,7 +1965,7 @@ data: ${JSON.stringify(data)}
       }
     }
   }
-  function createStreamSerializer2(ctx) {
+  function createStreamSerializer(ctx) {
     const state = {
       messageId: `chatcmpl-${ctx.requestId}`,
       model: ctx.srcModel ?? ctx.dstModel,
@@ -2951,6 +1973,7 @@ data: ${JSON.stringify(data)}
       toolCallIndices: /* @__PURE__ */ new Map(),
       nextToolCallIndex: 0,
       inputTokens: 0,
+      cacheReadTokens: void 0,
       outputTokens: 0,
       done: false
     };
@@ -2979,6 +2002,7 @@ data: ${JSON.stringify(data)}
       case "message_start": {
         if (event.id) state.messageId = event.id;
         if (typeof event.usage.inputTokens === "number") state.inputTokens = event.usage.inputTokens;
+        if (typeof event.usage.cacheReadTokens === "number") state.cacheReadTokens = event.usage.cacheReadTokens;
         if (typeof event.usage.outputTokens === "number") state.outputTokens = event.usage.outputTokens;
         return emitChunk(state, { role: "assistant", content: "" }, null);
       }
@@ -3022,11 +2046,13 @@ data: ${JSON.stringify(data)}
         );
       }
       case "thinking_delta":
+      case "thinking_signature":
         return "";
       case "content_block_stop":
         return "";
       case "message_delta": {
         if (typeof event.usage?.inputTokens === "number") state.inputTokens = event.usage.inputTokens;
+        if (typeof event.usage?.cacheReadTokens === "number") state.cacheReadTokens = event.usage.cacheReadTokens;
         if (typeof event.usage?.outputTokens === "number") state.outputTokens = event.usage.outputTokens;
         const finish = mapIRStopToOpenAIFinish(event.stopReason ?? "end_turn");
         return emitChunk(state, {}, finish);
@@ -3082,10 +2108,2038 @@ data: [DONE]
       usage: {
         prompt_tokens: state.inputTokens,
         completion_tokens: state.outputTokens,
-        total_tokens: state.inputTokens + state.outputTokens
+        total_tokens: state.inputTokens + state.outputTokens,
+        ...state.cacheReadTokens ? { prompt_tokens_details: { cached_tokens: state.cacheReadTokens } } : {}
       }
     };
     return `data: ${JSON.stringify(chunk)}
+
+`;
+  }
+
+  // src/translate/adapters/openai-responses.ts
+  var CHAT_ENDPOINT2 = "/v1/responses";
+  var openaiResponsesAdapter = {
+    family: "openai",
+    dialect: "openai-responses",
+    chatEndpoint: CHAT_ENDPOINT2,
+    matchesChatEndpoint(url) {
+      try {
+        return new URL(url).pathname.endsWith("/responses");
+      } catch {
+        return false;
+      }
+    },
+    buildChatUrl(base) {
+      return `${base.replace(/\/$/, "")}${CHAT_ENDPOINT2}`;
+    },
+    parseRequest: parseRequest2,
+    serializeRequest: serializeRequest2,
+    // Responses has no stop parameter at all: Byoky ends the reply itself.
+    acceptedStopSequences: () => [],
+    requestContext,
+    shapeRequestForModel: shapeRequestForModel2,
+    parseResponse: parseResponse2,
+    serializeResponse: serializeResponse2,
+    createStreamParser: createStreamParser2,
+    createStreamSerializer: createStreamSerializer2
+  };
+  var OPENAI_REASONING = "byoky:openai:";
+  var CLAUDE_REASONING = "byoky:anthropic:";
+  function isForeignReasoning(signature) {
+    return signature.startsWith(OPENAI_REASONING);
+  }
+  function signatureFromEncrypted(encrypted) {
+    return encrypted.startsWith(CLAUDE_REASONING) ? encrypted.slice(CLAUDE_REASONING.length) : OPENAI_REASONING + encrypted;
+  }
+  function encryptedFromSignature(signature) {
+    return isForeignReasoning(signature) ? signature.slice(OPENAI_REASONING.length) : CLAUDE_REASONING + signature;
+  }
+  var isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+  var str = (v) => typeof v === "string" ? v : "";
+  var records = (v) => Array.isArray(v) ? v.filter(isRecord) : [];
+  function parseBody(body, what) {
+    let parsed;
+    try {
+      parsed = JSON.parse(body);
+    } catch (err) {
+      throw new TranslationError("INVALID_JSON", `OpenAI ${what} body is not valid JSON: ${err.message}`);
+    }
+    if (!isRecord(parsed)) throw new TranslationError("INVALID_JSON", `OpenAI ${what} body is not a JSON object.`);
+    return parsed;
+  }
+  function shortHash(text) {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619) >>> 0;
+    return h.toString(16).padStart(8, "0");
+  }
+  var parseArguments = (args) => {
+    if (typeof args !== "string") return args ?? {};
+    try {
+      return args ? JSON.parse(args) : {};
+    } catch {
+      return { _raw: args };
+    }
+  };
+  function unsupported(what, advice) {
+    return new TranslationError("UNSUPPORTED_FEATURE", `This app uses ${what}, which exists only at OpenAI, so its request can't go to another provider. ${advice}`);
+  }
+  var DEFAULT_NAMESPACE = "functions";
+  var MAX_TOOL_NAME = 64;
+  function flatToolName(namespace, name) {
+    const full = namespace && namespace !== DEFAULT_NAMESPACE ? `${namespace.replace(/_+$/, "")}__${name}` : name;
+    const flat = full.replace(/[^a-zA-Z0-9_-]/g, "_") || "tool";
+    return flat.length <= MAX_TOOL_NAME ? flat : `${flat.slice(0, MAX_TOOL_NAME - 9)}_${shortHash(full)}`;
+  }
+  var toolKey = (namespace, name) => `${str(namespace) === DEFAULT_NAMESPACE ? "" : str(namespace)}\0${name}`;
+  var ANY_OBJECT = { type: "object", properties: {} };
+  function withoutEncryption(schema) {
+    if (Array.isArray(schema)) return schema.map(withoutEncryption);
+    if (!isRecord(schema)) return schema;
+    return Object.fromEntries(
+      Object.entries(schema).filter(([key, value]) => !(key === "encrypted" && typeof value === "boolean")).map(([key, value]) => [key, withoutEncryption(value)])
+    );
+  }
+  function customToolParameters(tool) {
+    const format = isRecord(tool.format) && tool.format.type === "grammar" ? tool.format : void 0;
+    const grammar = format && str(format.definition) ? ` It must follow this ${str(format.syntax) || "formal"} grammar:
+${str(format.definition).trim()}` : "";
+    return {
+      type: "object",
+      properties: { input: { type: "string", description: `The tool's whole input, as plain text.${grammar}` } },
+      required: ["input"],
+      additionalProperties: false
+    };
+  }
+  var MAX_USER_LENGTH = 64;
+  var OPTIONAL_TOOLS = {
+    web_search: "web search",
+    web_search_preview: "web search",
+    image_generation: "image generation"
+  };
+  var BUILT_IN_TOOLS = {
+    file_search: "OpenAI's file search tool (file_search)",
+    code_interpreter: "OpenAI's code interpreter (code_interpreter)",
+    mcp: "a remote MCP server that OpenAI connects to (mcp)",
+    computer: "OpenAI's computer use tool (computer)",
+    computer_use_preview: "OpenAI's computer use tool (computer_use_preview)"
+  };
+  function declaredTools(request) {
+    const tools = [];
+    const names = /* @__PURE__ */ new Map();
+    const byKey = /* @__PURE__ */ new Map();
+    const leftOut = /* @__PURE__ */ new Set();
+    const add = (tool, namespace, name, entry, parameters) => {
+      const key = toolKey(namespace, name);
+      const known = byKey.get(key);
+      let flat = known ?? flatToolName(namespace, name);
+      for (let n = 2; !known && names.has(flat); n++) flat = `${flatToolName(namespace, name).slice(0, MAX_TOOL_NAME - 4)}_${n}`;
+      byKey.set(key, flat);
+      names.set(flat, entry);
+      const description = str(tool.description);
+      const declared = {
+        name: flat,
+        ...description ? { description } : {},
+        parameters,
+        ...typeof tool.strict === "boolean" ? { strict: tool.strict } : {}
+      };
+      const at = tools.findIndex((t) => t.name === flat);
+      if (at >= 0) tools[at] = declared;
+      else tools.push(declared);
+    };
+    const walk = (list, namespace) => {
+      for (const tool of records(list)) {
+        const name = str(tool.name);
+        const where = namespace && namespace !== DEFAULT_NAMESPACE ? { namespace } : {};
+        switch (tool.type) {
+          case "function":
+            if (name) add(tool, namespace, name, { name, ...where }, withoutEncryption(tool.parameters ?? ANY_OBJECT));
+            break;
+          case "custom":
+            if (name) add(tool, namespace, name, { name, ...where, kind: "custom" }, customToolParameters(tool));
+            break;
+          case "namespace":
+            walk(tool.tools, name || namespace);
+            break;
+          case "tool_search":
+            if (tool.execution === "client") {
+              add(tool, void 0, "tool_search", { name: "tool_search", kind: "tool_search" }, withoutEncryption(tool.parameters ?? ANY_OBJECT));
+              break;
+            }
+            throw unsupported("OpenAI's tool search (tool_search)", "Send the tools themselves instead.");
+          default:
+            if (OPTIONAL_TOOLS[str(tool.type)]) {
+              leftOut.add(OPTIONAL_TOOLS[str(tool.type)]);
+              break;
+            }
+            throw unsupported(
+              BUILT_IN_TOOLS[str(tool.type)] ?? `the built-in tool ${str(tool.type) || "(unnamed)"}`,
+              "Turn that tool off in the app, or move the app to a group that uses OpenAI."
+            );
+        }
+      }
+    };
+    walk(request.tools);
+    for (const item of records(request.input)) {
+      if (item.type === "additional_tools" || item.type === "tool_search_output") walk(item.tools);
+    }
+    return {
+      tools,
+      names,
+      leftOut,
+      flat: (namespace, name) => byKey.get(toolKey(namespace, name)) ?? flatToolName(str(namespace) || void 0, name)
+    };
+  }
+  function requestContext(body) {
+    const { names } = declaredTools(parseBody(body, "request"));
+    const renamed = [...names].filter(([flat, tool]) => tool.kind || tool.namespace || tool.name !== flat);
+    return renamed.length > 0 ? { responsesTools: Object.fromEntries(renamed) } : {};
+  }
+  function refuseServerState(request) {
+    const full = "Send the full conversation in input instead.";
+    if (request.previous_response_id != null) throw unsupported("a stored response (previous_response_id)", full);
+    if (request.conversation != null) throw unsupported("a stored conversation (conversation)", full);
+    if (request.background === true) throw unsupported("background mode (background)", "Leave it out, and stream the reply if it takes long.");
+    if (request.prompt != null) throw unsupported("a stored prompt (prompt)", "Send its text in instructions instead.");
+  }
+  function parseRequest2(body) {
+    const request = parseBody(body, "request");
+    refuseServerState(request);
+    const declared = declaredTools(request);
+    const ir = { model: typeof request.model === "string" ? request.model : void 0, system: [], messages: [] };
+    if (str(request.instructions)) ir.system.push({ text: str(request.instructions) });
+    parseInput(request.input, ir, declared);
+    if (declared.leftOut.size > 0) {
+      ir.system.push({ text: `Not available in this conversation: ${[...declared.leftOut].join(" and ")}. If the task needs it, say so.` });
+    }
+    if (typeof request.max_output_tokens === "number") ir.maxTokens = request.max_output_tokens;
+    if (typeof request.temperature === "number") ir.temperature = request.temperature;
+    if (typeof request.top_p === "number") ir.topP = request.top_p;
+    if (typeof request.stream === "boolean") ir.stream = request.stream;
+    if (typeof request.parallel_tool_calls === "boolean") ir.parallelToolCalls = request.parallel_tool_calls;
+    const user = str(request.safety_identifier) || str(request.user);
+    if (user) ir.userId = user;
+    const format = isRecord(request.text) ? request.text.format : void 0;
+    if (isRecord(format)) {
+      if (format.type === "json_object") ir.responseFormat = { type: "json" };
+      else if (format.type === "json_schema") ir.responseFormat = { type: "json_schema", schema: format.schema ?? {} };
+    }
+    if (declared.tools.length > 0) ir.tools = declared.tools;
+    parseToolChoice(request.tool_choice, ir, declared);
+    return ir;
+  }
+  function parseToolChoice(choice, ir, declared) {
+    if (choice === "auto" || choice === "none") ir.toolChoice = { type: choice };
+    else if (choice === "required") ir.toolChoice = { type: "any" };
+    else if (isRecord(choice)) {
+      if (OPTIONAL_TOOLS[str(choice.type)]) {
+        throw unsupported(`a forced ${OPTIONAL_TOOLS[str(choice.type)]} (tool_choice ${str(choice.type)})`, "Move the app to a group that uses OpenAI.");
+      }
+      if ((choice.type === "function" || choice.type === "custom") && str(choice.name)) {
+        ir.toolChoice = { type: "tool", name: declared.flat(choice.namespace, str(choice.name)) };
+      } else if (choice.type === "allowed_tools") {
+        const allowed = new Set(records(choice.tools).map((t) => declared.flat(t.namespace, str(t.name))));
+        ir.tools = ir.tools?.filter((t) => allowed.has(t.name));
+        ir.toolChoice = { type: choice.mode === "required" ? "any" : "auto" };
+      }
+    }
+  }
+  var PAST_SERVER_CALLS = /* @__PURE__ */ new Set([
+    "web_search_call",
+    "file_search_call",
+    "code_interpreter_call",
+    "image_generation_call",
+    "mcp_list_tools",
+    "mcp_call"
+  ]);
+  function parseInput(input, ir, declared) {
+    if (typeof input === "string") {
+      if (input) ir.messages.push({ role: "user", content: [{ type: "text", text: input }] });
+      return;
+    }
+    const push = (role, blocks) => {
+      if (blocks.length === 0) return;
+      const last = ir.messages[ir.messages.length - 1];
+      if (last?.role === role) last.content.push(...blocks);
+      else ir.messages.push({ role, content: blocks });
+    };
+    const pushResult = (block) => {
+      const last = ir.messages[ir.messages.length - 1];
+      if (last?.role !== "user") return push("user", [block]);
+      const after = last.content.reduce((at, b, i) => b.type === "tool_result" ? i + 1 : at, 0);
+      last.content.splice(after, 0, block);
+    };
+    for (const item of records(input)) {
+      switch (item.type ?? "message") {
+        case "message": {
+          if (item.role === "system" || item.role === "developer") {
+            const text = parseContent(item.content).map((b) => b.type === "text" ? b.text : "").filter(Boolean).join("\n");
+            if (text) ir.system.push({ text });
+          } else {
+            push(item.role === "assistant" ? "assistant" : "user", parseContent(item.content));
+          }
+          break;
+        }
+        case "function_call":
+          push("assistant", [{
+            type: "tool_use",
+            id: str(item.call_id),
+            name: declared.flat(item.namespace, str(item.name)),
+            input: parseArguments(item.arguments)
+          }]);
+          break;
+        case "custom_tool_call":
+          push("assistant", [{
+            type: "tool_use",
+            id: str(item.call_id),
+            name: declared.flat(item.namespace, str(item.name)),
+            input: { input: str(item.input) }
+          }]);
+          break;
+        case "tool_search_call":
+          push("assistant", [{
+            type: "tool_use",
+            id: str(item.call_id),
+            name: declared.flat(void 0, "tool_search"),
+            input: parseArguments(item.arguments)
+          }]);
+          break;
+        case "function_call_output":
+        case "custom_tool_call_output":
+          pushResult({ type: "tool_result", toolUseId: str(item.call_id), content: parseToolOutput(item.output) });
+          break;
+        case "tool_search_output": {
+          const found = declaredTools({ tools: item.tools }).tools.map((t) => t.name);
+          pushResult({
+            type: "tool_result",
+            toolUseId: str(item.call_id),
+            content: { kind: "text", text: found.length > 0 ? `Found and now available: ${found.join(", ")}` : "No tools found." }
+          });
+          break;
+        }
+        case "reasoning": {
+          const encrypted = str(item.encrypted_content);
+          if (!encrypted) break;
+          const text = records(item.summary).map((p) => str(p.text)).join("");
+          push("assistant", [{ type: "thinking", text, signature: signatureFromEncrypted(encrypted) }]);
+          break;
+        }
+        // One of Codex's agents to another.
+        case "agent_message":
+          push("user", [{ type: "text", text: `Message from ${str(item.author) || "another agent"}:
+${agentMessageText(item)}` }]);
+          break;
+        case "additional_tools":
+          break;
+        case "item_reference":
+          throw unsupported("a stored item (item_reference)", "Send the item itself instead.");
+        default:
+          if (PAST_SERVER_CALLS.has(str(item.type))) break;
+          throw unsupported(`a conversation item only OpenAI can read (${str(item.type)})`, "Start a new conversation, or move the app to a group that uses OpenAI.");
+      }
+    }
+  }
+  var OPENAI_CIPHERTEXT = /^gAAAA[\w-]{20,}={0,2}$/;
+  function agentMessageText(item) {
+    return records(item.content).map((part) => {
+      const text = str(part.text) || str(part.encrypted_content);
+      if (part.type === "encrypted_content" && OPENAI_CIPHERTEXT.test(text)) {
+        throw unsupported("a message between agents that OpenAI encrypted (agent_message)", "Start a new conversation, or move the app to a group that uses OpenAI.");
+      }
+      return text;
+    }).join("\n");
+  }
+  function parseContent(content) {
+    if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
+    const out = [];
+    for (const part of records(content)) {
+      switch (part.type) {
+        case "input_text":
+        case "output_text":
+        case "text":
+          if (str(part.text)) out.push({ type: "text", text: str(part.text) });
+          break;
+        case "refusal":
+          if (str(part.refusal)) out.push({ type: "text", text: str(part.refusal) });
+          break;
+        case "input_image": {
+          const source = parseImageUrl(str(part.image_url));
+          if (!source) {
+            throw new TranslationError(
+              "UNSUPPORTED_FEATURE",
+              "An input_image that is neither an http(s) URL nor base64 data (such as a file_id) can't be routed to another provider; send the image inline."
+            );
+          }
+          out.push({ type: "image", source });
+          break;
+        }
+        case "input_file": {
+          const doc = parseFile(part);
+          if (doc) out.push(doc);
+          break;
+        }
+        default:
+          throw new TranslationError("UNSUPPORTED_FEATURE", `A content part of type ${str(part.type) || "(none)"} can't be routed to another provider.`);
+      }
+    }
+    return out;
+  }
+  function parseFile(part) {
+    const url = str(part.file_url);
+    if (url && !str(part.file_data)) {
+      return { type: "document", source: { kind: "url", url }, ...str(part.filename) ? { title: str(part.filename) } : {} };
+    }
+    return parseOpenAIFilePart(part);
+  }
+  function parseToolOutput(output) {
+    if (Array.isArray(output)) return { kind: "blocks", blocks: parseContent(output) };
+    return { kind: "text", text: typeof output === "string" ? output : JSON.stringify(output ?? "") };
+  }
+  var MIN_OUTPUT_TOKENS = 16;
+  var callId = (id) => id.length <= 64 ? id : `${id.slice(0, 55)}_${shortHash(id)}`;
+  function serializeRequest2(ctx, ir) {
+    if (typeof ir.n === "number" && ir.n > 1) {
+      throw new TranslationError(
+        "UNSUPPORTED_FEATURE",
+        `OpenAI serves this request to ${ctx.dstModel} only on its Responses API, which writes one reply per request (n > 1 isn't possible there).`
+      );
+    }
+    const reasons = isOpenAIReasoningModel(ctx.dstModel);
+    const acceptsImages = openAIAcceptsImages(ctx.dstModel, ctx.dstProviderId);
+    const instructions = ir.system.map((p) => p.text).filter(Boolean).join("\n\n");
+    const shared = ir.openai ?? {};
+    const out = {
+      model: ctx.dstModel,
+      input: ir.messages.flatMap((m) => m.role === "user" ? userItems(m, ctx.dstModel, acceptsImages) : assistantItems(m)),
+      // Never kept at OpenAI; the reasoning comes back encrypted instead.
+      store: false
+    };
+    if (instructions) out.instructions = instructions;
+    if (reasons) out.include = ["reasoning.encrypted_content"];
+    if (typeof ir.maxTokens === "number") {
+      out.max_output_tokens = Math.max(MIN_OUTPUT_TOKENS, capMaxTokens(ir.maxTokens, ctx.dstModel, ctx.dstProviderId));
+    }
+    const effort = shared.reasoningEffort;
+    if (reasons && effort && !(effort === "none" && alwaysReasons(ctx.dstModel, ctx.dstProviderId))) out.reasoning = { effort };
+    if (!reasons) {
+      if (typeof ir.temperature === "number") out.temperature = ir.temperature;
+      if (typeof ir.topP === "number") out.top_p = ir.topP;
+    }
+    if (typeof ir.stream === "boolean") out.stream = ir.stream;
+    if (ir.userId && ir.userId.length <= MAX_USER_LENGTH) out.user = ir.userId;
+    if (shared.serviceTier) out.service_tier = shared.serviceTier;
+    if (shared.promptCacheKey) out.prompt_cache_key = shared.promptCacheKey;
+    const text = {};
+    if (shared.verbosity) text.verbosity = shared.verbosity;
+    if (ir.responseFormat?.type === "json") {
+      text.format = { type: "json_object" };
+    } else if (ir.responseFormat?.type === "json_schema") {
+      const { schema, name, strict } = ir.responseFormat;
+      text.format = { type: "json_schema", name: name ?? "response", schema, strict: strict ?? false };
+    }
+    if (Object.keys(text).length > 0) out.text = text;
+    if (ir.tools && ir.tools.length > 0) {
+      out.tools = ir.tools.map((t) => ({
+        type: "function",
+        name: t.name,
+        ...t.description ? { description: t.description } : {},
+        parameters: t.parameters ?? ANY_OBJECT,
+        // Strict unless told otherwise here, which would rewrite the schema.
+        strict: t.strict ?? false
+      }));
+      if (typeof ir.parallelToolCalls === "boolean") out.parallel_tool_calls = ir.parallelToolCalls;
+    }
+    if (ir.toolChoice) {
+      const choice = ir.toolChoice;
+      out.tool_choice = choice.type === "tool" ? { type: "function", name: choice.name } : choice.type === "any" ? "required" : choice.type;
+    }
+    return JSON.stringify(out);
+  }
+  function userItems(msg, model, acceptsImages) {
+    const results = [];
+    const parts = [];
+    for (const block of msg.content) {
+      if (block.type === "text") parts.push({ type: "input_text", text: block.text });
+      else if (block.type === "image") parts.push({ type: "input_image", image_url: irImageSourceToDataUrl(block.source) });
+      else if (block.type === "document") parts.push(documentPart(block));
+      else if (block.type === "tool_result") {
+        results.push({ type: "function_call_output", call_id: callId(block.toolUseId), output: toolOutput(block.content, model, acceptsImages) });
+      }
+    }
+    if (parts.length > 0) results.push({ role: "user", content: parts });
+    return results;
+  }
+  function documentPart(doc) {
+    const { source } = doc;
+    if (source.kind === "text") return { type: "input_text", text: source.text };
+    if (source.kind === "url") return { type: "input_file", file_url: source.url };
+    if (source.mediaType.startsWith("audio/")) {
+      throw new TranslationError("UNSUPPORTED_FEATURE", "OpenAI's Responses API takes no audio input, and it is the only one that serves this request.");
+    }
+    return {
+      type: "input_file",
+      filename: doc.title ?? (source.mediaType === "application/pdf" ? "document.pdf" : "document"),
+      file_data: `data:${source.mediaType};base64,${source.data}`
+    };
+  }
+  function toolOutput(content, model, acceptsImages) {
+    if (content.kind === "text") return content.text;
+    const parts = content.blocks.flatMap((block) => {
+      if (block.type === "text") return [{ type: "input_text", text: block.text }];
+      if (block.type === "image") {
+        return acceptsImages ? [{ type: "input_image", image_url: irImageSourceToDataUrl(block.source) }] : [{ type: "input_text", text: `[image omitted: ${model} does not accept images]` }];
+      }
+      if (block.type !== "document") return [];
+      if (block.source.kind !== "text" && !acceptsImages) return [{ type: "input_text", text: `[document omitted: ${model} does not accept files]` }];
+      return [documentPart(block)];
+    });
+    return parts.every((p) => p.type === "input_text") ? parts.map((p) => p.text).join("\n") : parts;
+  }
+  function assistantItems(msg) {
+    const out = [];
+    for (const block of msg.content) {
+      if (block.type === "text") {
+        if (block.text) out.push({ role: "assistant", content: block.text });
+      } else if (block.type === "tool_use") {
+        out.push({ type: "function_call", call_id: callId(block.id), name: block.name, arguments: JSON.stringify(block.input ?? {}) });
+      } else if (block.type === "thinking" && block.signature && isForeignReasoning(block.signature)) {
+        out.push({ type: "reasoning", summary: [], encrypted_content: encryptedFromSignature(block.signature) });
+      }
+    }
+    return out;
+  }
+  function shapeRequestForModel2(body, ctx) {
+    if (typeof body.max_output_tokens === "number") {
+      body.max_output_tokens = capMaxTokens(body.max_output_tokens, ctx.dstModel, ctx.dstProviderId);
+    }
+    if (!isOpenAIReasoningModel(ctx.dstModel)) {
+      delete body.reasoning;
+      return;
+    }
+    const reasoning = isRecord(body.reasoning) ? body.reasoning : void 0;
+    if (reasoning?.effort === "none" && alwaysReasons(ctx.dstModel, ctx.dstProviderId)) delete reasoning.effort;
+    if (reasoning?.effort !== "none") {
+      delete body.temperature;
+      delete body.top_p;
+      delete body.top_logprobs;
+    }
+  }
+  function parseUsage(usage) {
+    const u = isRecord(usage) ? usage : {};
+    return {
+      inputTokens: typeof u.input_tokens === "number" ? u.input_tokens : 0,
+      outputTokens: typeof u.output_tokens === "number" ? u.output_tokens : 0,
+      ...cachedPart(isRecord(u.input_tokens_details) ? u.input_tokens_details.cached_tokens : void 0)
+    };
+  }
+  function parseError(error, status) {
+    return {
+      error: {
+        type: str(error.type) || "api_error",
+        message: str(error.message) || "OpenAI API error",
+        ...error.code != null && error.code !== "" ? { code: String(error.code) } : {},
+        ...typeof status === "number" ? { status } : {}
+      }
+    };
+  }
+  function stopReasonOf(response, called, refused) {
+    if (response.status === "incomplete") {
+      const reason = isRecord(response.incomplete_details) ? response.incomplete_details.reason : void 0;
+      return reason === "content_filter" ? "refusal" : "max_tokens";
+    }
+    if (refused) return "refusal";
+    return called ? "tool_use" : "end_turn";
+  }
+  function parseResponse2(body) {
+    const response = parseBody(body, "response");
+    if (isRecord(response.error)) return parseError(response.error, response.status);
+    if (typeof response.error === "string") return parseError({ message: response.error });
+    if (!Array.isArray(response.output) && response.message != null) return parseError({ message: str(response.message) || JSON.stringify(response.message) });
+    const content = [];
+    let called = false;
+    let refused = false;
+    for (const item of records(response.output)) {
+      if (item.type === "message") {
+        for (const part of records(item.content)) {
+          if (part.type === "refusal") refused = true;
+          const text = part.type === "refusal" ? str(part.refusal) : str(part.text);
+          if (text) content.push({ type: "text", text });
+        }
+      } else if (item.type === "function_call") {
+        called = true;
+        content.push({ type: "tool_use", id: str(item.call_id), name: str(item.name), input: parseArguments(item.arguments) });
+      } else if (item.type === "reasoning") {
+        const text = records(item.summary).map((p) => str(p.text)).join("\n\n");
+        const encrypted = str(item.encrypted_content);
+        if (text || encrypted) content.push({ type: "thinking", text, ...encrypted ? { signature: signatureFromEncrypted(encrypted) } : {} });
+      }
+    }
+    return {
+      id: str(response.id) || void 0,
+      model: str(response.model) || void 0,
+      content,
+      stopReason: stopReasonOf(response, called, refused),
+      stopSequence: null,
+      usage: parseUsage(response.usage)
+    };
+  }
+  function outputItem(ctx, block, index) {
+    const suffix = `${ctx.requestId}_${index}`;
+    if (block.type === "text") {
+      return {
+        id: `msg_${suffix}`,
+        type: "message",
+        status: "completed",
+        role: "assistant",
+        content: [{ type: "output_text", text: block.text, annotations: [], logprobs: [] }]
+      };
+    }
+    if (block.type === "thinking") {
+      return {
+        id: `rs_${suffix}`,
+        type: "reasoning",
+        summary: block.text ? [{ type: "summary_text", text: block.text }] : [],
+        encrypted_content: block.signature ? encryptedFromSignature(block.signature) : null
+      };
+    }
+    const tool = ctx.responsesTools && Object.prototype.hasOwnProperty.call(ctx.responsesTools, block.name) ? ctx.responsesTools[block.name] : void 0;
+    const named = { name: tool?.name ?? block.name, ...tool?.namespace ? { namespace: tool.namespace } : {} };
+    if (tool?.kind === "custom") {
+      return { id: `ctc_${suffix}`, type: "custom_tool_call", status: "completed", call_id: block.id, ...named, input: customToolInput(block.input) };
+    }
+    if (tool?.kind === "tool_search") {
+      return { id: `tsc_${suffix}`, type: "tool_search_call", status: "completed", call_id: block.id, execution: "client", arguments: block.input ?? {} };
+    }
+    return { id: `fc_${suffix}`, type: "function_call", status: "completed", call_id: block.id, ...named, arguments: JSON.stringify(block.input ?? {}) };
+  }
+  function customToolInput(input) {
+    if (typeof input === "string") return input;
+    if (isRecord(input)) {
+      if (typeof input.input === "string") return input.input;
+      if (typeof input._raw === "string") return input._raw;
+    }
+    return JSON.stringify(input ?? {});
+  }
+  function responseObject(ctx, id, model, createdAt, more) {
+    return {
+      id,
+      object: "response",
+      created_at: createdAt,
+      status: "in_progress",
+      background: false,
+      error: null,
+      incomplete_details: null,
+      instructions: null,
+      max_output_tokens: null,
+      model,
+      output: [],
+      parallel_tool_calls: true,
+      previous_response_id: null,
+      reasoning: { effort: null, summary: null },
+      store: false,
+      temperature: null,
+      text: { format: { type: "text" } },
+      tool_choice: "auto",
+      tools: [],
+      top_p: null,
+      truncation: "disabled",
+      usage: null,
+      user: null,
+      metadata: {},
+      ...more
+    };
+  }
+  function usageObject(usage) {
+    return {
+      input_tokens: usage.inputTokens,
+      input_tokens_details: { cached_tokens: usage.cacheReadTokens ?? 0 },
+      output_tokens: usage.outputTokens,
+      output_tokens_details: { reasoning_tokens: 0 },
+      total_tokens: usage.inputTokens + usage.outputTokens
+    };
+  }
+  function endOf(stop) {
+    if (stop === "max_tokens") return { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } };
+    if (stop === "refusal") return { status: "incomplete", incomplete_details: { reason: "content_filter" } };
+    return { status: "completed", incomplete_details: null };
+  }
+  var now = () => Math.floor(Date.now() / 1e3);
+  function serializeResponse2(ctx, ir) {
+    if (isIRError(ir)) {
+      return JSON.stringify({
+        error: { message: ir.error.message, type: openaiErrorType(ir.error), param: null, code: openaiErrorCode(ir.error) }
+      });
+    }
+    return JSON.stringify(responseObject(ctx, `resp_${ctx.requestId}`, ctx.srcModel ?? ir.model ?? ctx.dstModel, now(), {
+      ...endOf(ir.stopReason),
+      output: ir.content.map((block, i) => outputItem(ctx, block, i)),
+      usage: usageObject(ir.usage)
+    }));
+  }
+  function createStreamParser2() {
+    let buffer = "";
+    let started = false;
+    let done = false;
+    let called = false;
+    let refused = false;
+    let nextIndex = 0;
+    const open = /* @__PURE__ */ new Map();
+    const itemKey = (data) => `${data.output_index ?? str(data.item_id)}`;
+    const textKey = (data) => `${itemKey(data)}/${data.content_index ?? 0}`;
+    function start(key, block, out) {
+      let entry = open.get(key);
+      if (!entry) {
+        entry = { index: nextIndex++, wrote: false };
+        open.set(key, entry);
+        out.push({ type: "content_block_start", index: entry.index, block });
+      }
+      return entry;
+    }
+    function stop(key, out) {
+      const entry = open.get(key);
+      if (!entry) return;
+      open.delete(key);
+      out.push({ type: "content_block_stop", index: entry.index });
+    }
+    function ensureStarted(response, out) {
+      if (started) return;
+      started = true;
+      const r = isRecord(response) ? response : {};
+      out.push({ type: "message_start", id: str(r.id), model: str(r.model) || void 0, usage: {} });
+    }
+    function onEvent(data, out) {
+      const item = isRecord(data.item) ? data.item : {};
+      switch (data.type) {
+        case "response.created":
+        case "response.in_progress":
+          ensureStarted(data.response, out);
+          return;
+        case "response.output_item.added":
+          ensureStarted(void 0, out);
+          if (item.type === "function_call") {
+            called = true;
+            start(itemKey(data), { type: "tool_use", id: str(item.call_id), name: str(item.name) }, out);
+          }
+          return;
+        case "response.output_text.delta":
+        case "response.refusal.delta": {
+          if (data.type === "response.refusal.delta") refused = true;
+          const text = str(data.delta);
+          if (text) out.push({ type: "text_delta", index: start(textKey(data), { type: "text" }, out).index, text });
+          return;
+        }
+        case "response.function_call_arguments.delta": {
+          const entry = open.get(itemKey(data));
+          const partialJson = str(data.delta);
+          if (!entry || !partialJson) return;
+          entry.wrote = true;
+          out.push({ type: "tool_input_delta", index: entry.index, partialJson });
+          return;
+        }
+        case "response.reasoning_summary_text.delta": {
+          const text = str(data.delta);
+          if (!text) return;
+          const entry = start(itemKey(data), { type: "thinking" }, out);
+          out.push({ type: "thinking_delta", index: entry.index, text });
+          entry.wrote = true;
+          return;
+        }
+        case "response.reasoning_summary_part.added": {
+          const entry = open.get(itemKey(data));
+          if (entry?.wrote) out.push({ type: "thinking_delta", index: entry.index, text: "\n\n" });
+          return;
+        }
+        case "response.content_part.done":
+          stop(textKey(data), out);
+          return;
+        case "response.output_item.done": {
+          const key = itemKey(data);
+          if (item.type === "function_call") {
+            const entry = start(key, { type: "tool_use", id: str(item.call_id), name: str(item.name) }, out);
+            called = true;
+            if (!entry.wrote && str(item.arguments)) out.push({ type: "tool_input_delta", index: entry.index, partialJson: str(item.arguments) });
+          } else if (item.type === "reasoning" && str(item.encrypted_content)) {
+            const { index } = start(key, { type: "thinking" }, out);
+            out.push({ type: "thinking_signature", index, signature: signatureFromEncrypted(str(item.encrypted_content)) });
+          }
+          for (const other of [...open.keys()]) if (other === key || other.startsWith(`${key}/`)) stop(other, out);
+          return;
+        }
+        case "response.completed":
+        case "response.incomplete": {
+          const response = isRecord(data.response) ? data.response : {};
+          ensureStarted(response, out);
+          for (const key of [...open.keys()]) stop(key, out);
+          const status = data.type === "response.incomplete" ? "incomplete" : response.status;
+          out.push({ type: "message_delta", stopReason: stopReasonOf({ ...response, status }, called, refused), usage: parseUsage(response.usage) });
+          out.push({ type: "message_stop" });
+          done = true;
+          return;
+        }
+        case "response.failed": {
+          const response = isRecord(data.response) ? data.response : {};
+          done = true;
+          out.push({ type: "error", ...parseError(isRecord(response.error) ? response.error : {}) });
+          return;
+        }
+        case "error":
+          done = true;
+          out.push({ type: "error", ...parseError(isRecord(data.error) ? data.error : data) });
+          return;
+        default:
+          return;
+      }
+    }
+    return {
+      process(chunk) {
+        buffer += chunk.replace(/\r/g, "");
+        const out = [];
+        let end;
+        while ((end = buffer.indexOf("\n\n")) !== -1) {
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          if (done) continue;
+          const line = frame.split("\n").find((l) => l.startsWith("data:"));
+          if (!line) continue;
+          let data;
+          try {
+            data = JSON.parse(line.slice(5));
+          } catch {
+            continue;
+          }
+          if (!isRecord(data)) continue;
+          onEvent(data.type === void 0 && isRecord(data.error) ? { ...data, type: "error" } : data, out);
+        }
+        return out;
+      },
+      // A stream that ended early: the app's side closes what is open.
+      flush: () => []
+    };
+  }
+  function createStreamSerializer2(ctx) {
+    const id = `resp_${ctx.requestId}`;
+    const createdAt = now();
+    let model = ctx.srcModel ?? ctx.dstModel;
+    let sequence = 0;
+    let started = false;
+    let done = false;
+    let stop = "end_turn";
+    const usage = { inputTokens: 0, outputTokens: 0 };
+    const output = [];
+    const open = /* @__PURE__ */ new Map();
+    const emit = (type, data) => `event: ${type}
+data: ${JSON.stringify({ type, sequence_number: sequence++, ...data })}
+
+`;
+    const response = (more) => responseObject(ctx, id, model, createdAt, more);
+    function begin() {
+      if (started) return "";
+      started = true;
+      return emit("response.created", { response: response({}) }) + emit("response.in_progress", { response: response({}) });
+    }
+    function onStart(event) {
+      const at = output.length;
+      const block = event.block.type === "tool_use" ? { type: "tool_use", id: event.block.id, name: event.block.name, input: {} } : { type: event.block.type, text: "" };
+      const whole = outputItem(ctx, block, at);
+      const item = { ...whole, ...whole.type === "reasoning" ? {} : { status: "in_progress" } };
+      if (item.type === "message") item.content = [];
+      if (item.type === "function_call") item.arguments = "";
+      if (item.type === "custom_tool_call") item.input = "";
+      output.push(item);
+      open.set(event.index, { at, block, item, text: "" });
+      let out = emit("response.output_item.added", { output_index: at, item });
+      if (item.type === "message") {
+        out += emit("response.content_part.added", {
+          item_id: item.id,
+          output_index: at,
+          content_index: 0,
+          part: { type: "output_text", text: "", annotations: [], logprobs: [] }
+        });
+      }
+      return out;
+    }
+    function onStop(index) {
+      const entry = open.get(index);
+      if (!entry) return "";
+      open.delete(index);
+      const { at, block, text } = entry;
+      if (block.type === "tool_use") block.input = parseArguments(text);
+      else block.text = text;
+      const item = outputItem(ctx, block, at);
+      if (item.type === "function_call" && text) item.arguments = text;
+      output[at] = item;
+      const where = { item_id: item.id, output_index: at };
+      let out = "";
+      if (item.type === "message") {
+        const part = item.content[0];
+        out += emit("response.output_text.done", { ...where, content_index: 0, text, logprobs: [] });
+        out += emit("response.content_part.done", { ...where, content_index: 0, part });
+      } else if (item.type === "function_call") {
+        out += emit("response.function_call_arguments.done", { ...where, name: item.name, arguments: item.arguments });
+      } else if (item.type === "custom_tool_call") {
+        if (item.input) out += emit("response.custom_tool_call_input.delta", { ...where, delta: item.input });
+        out += emit("response.custom_tool_call_input.done", { ...where, input: item.input });
+      } else if (item.type === "reasoning" && text) {
+        out += emit("response.reasoning_summary_text.done", { ...where, summary_index: 0, text });
+        out += emit("response.reasoning_summary_part.done", { ...where, summary_index: 0, part: { type: "summary_text", text } });
+      }
+      return out + emit("response.output_item.done", { output_index: at, item });
+    }
+    function onDelta(index, delta) {
+      const entry = open.get(index);
+      if (!entry || !delta) return "";
+      const first = entry.text === "";
+      entry.text += delta;
+      const where = { item_id: entry.item.id, output_index: entry.at };
+      switch (entry.item.type) {
+        case "message":
+          return emit("response.output_text.delta", { ...where, content_index: 0, delta, logprobs: [] });
+        case "function_call":
+          return emit("response.function_call_arguments.delta", { ...where, delta });
+        case "reasoning":
+          return (first ? emit("response.reasoning_summary_part.added", { ...where, summary_index: 0, part: { type: "summary_text", text: "" } }) : "") + emit("response.reasoning_summary_text.delta", { ...where, summary_index: 0, delta });
+        default:
+          return "";
+      }
+    }
+    function fail(error) {
+      done = true;
+      return begin() + emit("response.failed", { response: response({ status: "failed", error, output: output.filter((i) => i.status !== "in_progress") }) });
+    }
+    function onEvent(event) {
+      switch (event.type) {
+        case "message_start":
+          if (ctx.srcModel == null && event.model) model = event.model;
+          Object.assign(usage, event.usage);
+          return begin();
+        case "content_block_start":
+          return begin() + onStart(event);
+        case "text_delta":
+        case "thinking_delta":
+          return onDelta(event.index, event.text);
+        case "tool_input_delta":
+          return onDelta(event.index, event.partialJson);
+        case "thinking_signature": {
+          const block = open.get(event.index)?.block;
+          if (block?.type === "thinking") block.signature = event.signature;
+          return "";
+        }
+        case "content_block_stop":
+          return onStop(event.index);
+        case "message_delta":
+          if (event.stopReason) stop = event.stopReason;
+          Object.assign(usage, event.usage);
+          return "";
+        case "message_stop": {
+          let out = begin();
+          for (const index of [...open.keys()]) out += onStop(index);
+          done = true;
+          const end = endOf(stop);
+          return out + emit(`response.${end.status}`, { response: response({ ...end, output, usage: usageObject(usage) }) });
+        }
+        case "error":
+          return fail({ code: openaiErrorCode(event.error) ?? openaiErrorType(event.error), message: event.error.message });
+      }
+    }
+    return {
+      process(events) {
+        let out = "";
+        for (const event of events) if (!done) out += onEvent(event);
+        return out;
+      },
+      // The provider's stream broke off: say so, rather than pass half an
+      // answer off as a whole one. Clients such as Codex then try again.
+      flush: () => done ? "" : fail({ code: "server_error", message: "The provider ended its reply early." })
+    };
+  }
+
+  // src/translate/adapters/anthropic.ts
+  var CHAT_ENDPOINT3 = "/v1/messages";
+  var anthropicAdapter = {
+    family: "anthropic",
+    chatEndpoint: CHAT_ENDPOINT3,
+    matchesChatEndpoint(url) {
+      try {
+        const u = new URL(url);
+        return u.pathname === CHAT_ENDPOINT3 || u.pathname.endsWith(CHAT_ENDPOINT3);
+      } catch {
+        return false;
+      }
+    },
+    buildChatUrl(base) {
+      return `${base.replace(/\/$/, "")}${CHAT_ENDPOINT3}`;
+    },
+    parseRequest: parseRequest3,
+    serializeRequest: serializeRequest3,
+    acceptedStopSequences: acceptedStopSequences2,
+    shapeRequestForModel: shapeRequestForModel3,
+    recognizesModel,
+    parseResponse: parseResponse3,
+    serializeResponse: serializeResponse3,
+    createStreamParser: createStreamParser3,
+    createStreamSerializer: createStreamSerializer3
+  };
+  function promptUsage(usage) {
+    const read = usage?.cache_read_input_tokens ?? 0;
+    return {
+      inputTokens: (usage?.input_tokens ?? 0) + (usage?.cache_creation_input_tokens ?? 0) + read,
+      ...read > 0 ? { cacheReadTokens: read } : {}
+    };
+  }
+  function anthropicPromptUsage(usage) {
+    const read = Math.min(usage.cacheReadTokens ?? 0, usage.inputTokens);
+    return { input_tokens: usage.inputTokens - read, ...read > 0 ? { cache_read_input_tokens: read } : {} };
+  }
+  function parseRequest3(body) {
+    let parsed;
+    try {
+      parsed = JSON.parse(body);
+    } catch (err) {
+      throw new TranslationError(
+        "INVALID_JSON",
+        `Anthropic request body is not valid JSON: ${err.message}`
+      );
+    }
+    const ir = {
+      model: parsed.model,
+      system: parseSystem(parsed.system),
+      messages: Array.isArray(parsed.messages) ? parsed.messages.map(parseAnthropicMessage).filter((m) => m != null) : []
+    };
+    if (typeof parsed.max_tokens === "number") ir.maxTokens = parsed.max_tokens;
+    if (typeof parsed.temperature === "number") ir.temperature = parsed.temperature;
+    if (typeof parsed.top_p === "number") ir.topP = parsed.top_p;
+    if (typeof parsed.top_k === "number") ir.topK = parsed.top_k;
+    if (Array.isArray(parsed.stop_sequences) && parsed.stop_sequences.length > 0) {
+      ir.stopSequences = parsed.stop_sequences.slice();
+    }
+    if (typeof parsed.stream === "boolean") ir.stream = parsed.stream;
+    if (parsed.metadata && typeof parsed.metadata.user_id === "string") {
+      ir.userId = parsed.metadata.user_id;
+    }
+    if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
+      ir.tools = parsed.tools.map((t) => ({
+        name: t.name,
+        ...t.description ? { description: t.description } : {},
+        parameters: t.input_schema ?? { type: "object", properties: {} }
+      }));
+    }
+    if (parsed.tool_choice) {
+      switch (parsed.tool_choice.type) {
+        case "auto":
+          ir.toolChoice = { type: "auto" };
+          break;
+        case "any":
+          ir.toolChoice = { type: "any" };
+          break;
+        case "none":
+          ir.toolChoice = { type: "none" };
+          break;
+        case "tool":
+          ir.toolChoice = { type: "tool", name: parsed.tool_choice.name };
+          break;
+      }
+    }
+    if (parsed.thinking && parsed.thinking.type === "enabled") {
+      ir.thinking = {
+        enabled: true,
+        ...typeof parsed.thinking.budget_tokens === "number" ? { budgetTokens: parsed.thinking.budget_tokens } : {}
+      };
+    }
+    const format = parsed.output_config?.format ?? parsed.output_format;
+    if (isRecord2(format) && format.type === "json_schema" && isRecord2(format.schema)) {
+      ir.responseFormat = { type: "json_schema", schema: format.schema };
+    }
+    return ir;
+  }
+  function parseSystem(system) {
+    if (!system) return [];
+    if (typeof system === "string") {
+      return system.length > 0 ? [{ text: system }] : [];
+    }
+    if (Array.isArray(system)) {
+      return system.filter((b) => b && b.type === "text" && typeof b.text === "string" && b.text.length > 0).map((b) => ({ text: b.text }));
+    }
+    return [];
+  }
+  function parseAnthropicMessage(msg) {
+    if (!msg || msg.role !== "user" && msg.role !== "assistant") return null;
+    const content = [];
+    if (typeof msg.content === "string") {
+      if (msg.content.length > 0) content.push({ type: "text", text: msg.content });
+    } else if (Array.isArray(msg.content)) {
+      for (const block of msg.content) {
+        const parsed = parseAnthropicContentBlock(block);
+        if (parsed) content.push(parsed);
+      }
+    }
+    return { role: msg.role, content };
+  }
+  function parseAnthropicContentBlock(block) {
+    if (!block || typeof block !== "object") return null;
+    switch (block.type) {
+      case "text":
+        if (typeof block.text === "string") {
+          return { type: "text", text: block.text };
+        }
+        return null;
+      case "image": {
+        const src = block.source;
+        return { type: "image", source: parseAnthropicImageSource(src) };
+      }
+      case "document": {
+        const doc = block;
+        const irSrc = parseAnthropicDocumentSource(doc.source);
+        return {
+          type: "document",
+          source: irSrc,
+          ...typeof doc.title === "string" && doc.title ? { title: doc.title } : {}
+        };
+      }
+      case "tool_use": {
+        const tu = block;
+        return { type: "tool_use", id: tu.id, name: tu.name, input: tu.input ?? {} };
+      }
+      case "tool_result": {
+        const tr = block;
+        return {
+          type: "tool_result",
+          toolUseId: tr.tool_use_id,
+          content: parseAnthropicToolResultContent(tr.content),
+          ...tr.is_error ? { isError: true } : {}
+        };
+      }
+      case "thinking": {
+        const th = block;
+        const text = typeof th.thinking === "string" ? th.thinking : th.text ?? "";
+        return {
+          type: "thinking",
+          text,
+          ...th.signature ? { signature: th.signature } : {}
+        };
+      }
+      default:
+        return null;
+    }
+  }
+  function untranslatableSource(kind, src) {
+    const type = isRecord2(src) && typeof src.type === "string" ? src.type : void 0;
+    const what = type === void 0 ? "no valid source" : ["base64", "url", "text", "content"].includes(type) ? `a malformed ${type} source` : `source type ${type}`;
+    return new TranslationError(
+      "UNSUPPORTED_FEATURE",
+      type === "file" ? `An ${kind} from Anthropic's Files API (source type file) can't be routed to another provider; send it inline.` : `An ${kind} with ${what} can't be routed to another provider.`
+    );
+  }
+  function parseAnthropicImageSource(src) {
+    if (isRecord2(src)) {
+      if (src.type === "base64" && typeof src.media_type === "string" && typeof src.data === "string") {
+        return { kind: "base64", mediaType: src.media_type, data: src.data };
+      }
+      if (src.type === "url" && typeof src.url === "string") {
+        return { kind: "url", url: src.url };
+      }
+    }
+    throw untranslatableSource("image", src);
+  }
+  function parseAnthropicDocumentSource(src) {
+    if (isRecord2(src)) {
+      if (src.type === "base64" && typeof src.media_type === "string" && typeof src.data === "string") {
+        return { kind: "base64", mediaType: src.media_type, data: src.data };
+      }
+      if (src.type === "url" && typeof src.url === "string") {
+        return { kind: "url", url: src.url, mediaType: "application/pdf" };
+      }
+      if (src.type === "text" && typeof src.data === "string") {
+        return { kind: "text", text: src.data };
+      }
+      if (src.type === "content") {
+        const content = src.content;
+        if (typeof content === "string") return { kind: "text", text: content };
+        if (Array.isArray(content) && content.every((b) => isRecord2(b) && b.type === "text" && typeof b.text === "string")) {
+          return { kind: "text", text: content.map((b) => b.text).join("\n") };
+        }
+      }
+    }
+    throw untranslatableSource("document", src);
+  }
+  function parseAnthropicToolResultContent(content) {
+    if (content == null) return { kind: "text", text: "" };
+    if (typeof content === "string") return { kind: "text", text: content };
+    if (!Array.isArray(content)) return { kind: "text", text: "" };
+    const blocks = [];
+    for (const b of content) {
+      const parsed = parseAnthropicContentBlock(b);
+      if (parsed) blocks.push(parsed);
+    }
+    return { kind: "blocks", blocks };
+  }
+  function serializeRequest3(ctx, ir) {
+    if (typeof ir.n === "number" && ir.n > 1) {
+      throw new TranslationError(
+        "UNSUPPORTED_FEATURE",
+        "Anthropic does not support generating multiple completions per request (n > 1)."
+      );
+    }
+    const rules = claudeRequestRules(ctx.dstModel);
+    let systemParts = ir.system.slice();
+    let outputFormat;
+    if (ir.responseFormat?.type === "json_schema" && constrainsOutput(ir.responseFormat.schema)) {
+      if (!rules.structuredOutputs) {
+        throw new TranslationError(
+          "UNSUPPORTED_FEATURE",
+          `This app asks for JSON that follows a schema, which ${ctx.dstModel} can't produce (no structured outputs). Pin the app to a model that supports them.`
+        );
+      }
+      outputFormat = { type: "json_schema", schema: toClaudeOutputSchema(ir.responseFormat.schema) };
+    } else if (ir.responseFormat) {
+      systemParts.push({
+        text: "Respond with valid JSON only. Do not include any prose outside the JSON object."
+      });
+    }
+    let toolChoice = ir.toolChoice;
+    if (!rules.forcedToolChoice && (toolChoice?.type === "any" || toolChoice?.type === "tool")) {
+      if (ir.tools && ir.tools.length > 0) systemParts.push({ text: forcedToolInstruction(toolChoice) });
+      toolChoice = { type: "auto" };
+    }
+    const forcedTool = toolChoice?.type === "any" || toolChoice?.type === "tool";
+    const wantsThinking = ir.thinking?.enabled === true && !forcedTool;
+    const requestedBudget = ir.thinking?.budgetTokens;
+    const dst = getModel(ctx.dstModel);
+    let maxTokens = typeof ir.maxTokens === "number" ? capMaxTokens(ir.maxTokens, ctx.dstModel, ctx.dstProviderId) : void 0;
+    if (typeof maxTokens !== "number") {
+      const room = ir.stream || ctx.srcDialect === "openai-responses" ? 32e3 : 4096;
+      maxTokens = wantsThinking ? Math.min(
+        dst?.maxOutput ?? 32e3,
+        Math.max(MIN_THINKING_BUDGET, requestedBudget ?? DEFAULT_THINKING_BUDGET) + room
+      ) : Math.min(dst?.maxOutput ?? 4096, room);
+    }
+    const thinking = wantsThinking ? anthropicThinking(rules.thinking, requestedBudget, maxTokens) : void 0;
+    const out = {
+      model: ctx.dstModel,
+      max_tokens: maxTokens,
+      messages: serializeMessagesToAnthropic(ir.messages)
+    };
+    if (systemParts.length > 0) {
+      out.system = systemParts.map((p) => p.text).join("\n\n");
+    }
+    const { temperature, topP, topK } = claudeSampling(rules, !!thinking, ir);
+    if (typeof temperature === "number") {
+      out.temperature = Math.max(0, Math.min(1, temperature));
+    }
+    if (typeof topP === "number") out.top_p = topP;
+    if (typeof topK === "number") out.top_k = topK;
+    const stops = acceptedStopSequences2(ctx, ir.stopSequences ?? []);
+    if (stops.length > 0) out.stop_sequences = stops;
+    if (typeof ir.stream === "boolean") out.stream = ir.stream;
+    if (ir.userId) out.metadata = { user_id: ir.userId };
+    if (ir.tools && ir.tools.length > 0) {
+      out.tools = ir.tools.map((t) => ({
+        name: t.name,
+        ...t.description ? { description: t.description } : {},
+        input_schema: t.parameters ?? { type: "object", properties: {} }
+      }));
+    }
+    if (toolChoice) {
+      switch (toolChoice.type) {
+        case "auto":
+          out.tool_choice = { type: "auto" };
+          break;
+        case "any":
+          out.tool_choice = { type: "any" };
+          break;
+        case "none":
+          out.tool_choice = { type: "none" };
+          break;
+        case "tool":
+          out.tool_choice = { type: "tool", name: toolChoice.name };
+          break;
+      }
+    }
+    if (ir.parallelToolCalls === false && out.tools && out.tool_choice?.type !== "none") {
+      out.tool_choice = { ...out.tool_choice ?? { type: "auto" }, disable_parallel_tool_use: true };
+    }
+    if (out.tools && ir.toolChoice?.type !== "any" && ir.toolChoice?.type !== "tool" && ir.toolChoice?.type !== "none") {
+      out.cache_control = { type: "ephemeral" };
+    }
+    if (thinking) out.thinking = thinking;
+    if (outputFormat) out.output_config = { format: outputFormat };
+    return JSON.stringify(out);
+  }
+  function constrainsOutput(schema) {
+    if (!isRecord2(schema)) return false;
+    return Object.entries(schema).some(([key, value]) => {
+      if (SCHEMA_METADATA.has(key) || key === "title" || key === "description") return false;
+      if (key === "type") return value !== "object";
+      if (key === "additionalProperties") return value !== true && !(isRecord2(value) && Object.keys(value).length === 0);
+      return true;
+    });
+  }
+  var SCHEMA_METADATA = /* @__PURE__ */ new Set(["$schema", "$id", "$comment"]);
+  var CLAUDE_STRING_FORMATS = /* @__PURE__ */ new Set([
+    "date-time",
+    "time",
+    "date",
+    "duration",
+    "email",
+    "hostname",
+    "uri",
+    "ipv4",
+    "ipv6",
+    "uuid"
+  ]);
+  function unsupportedSchema(why) {
+    return new TranslationError(
+      "UNSUPPORTED_FEATURE",
+      `This app's JSON schema can't be sent to Claude as a structured output: ${why}.`
+    );
+  }
+  function toClaudeOutputSchema(schema) {
+    assertNoRecursiveRef(schema);
+    return fitClaudeSchema(schema);
+  }
+  function fitClaudeSchema(node) {
+    if (!isRecord2(node)) throw unsupportedSchema("a part of it is not a schema object");
+    const rest = { ...node };
+    const take = (key) => {
+      const value = rest[key];
+      delete rest[key];
+      return value;
+    };
+    for (const key of SCHEMA_METADATA) delete rest[key];
+    const out = {};
+    for (const kind of ["$defs", "definitions"]) {
+      const defs = take(kind);
+      if (isRecord2(defs)) {
+        out[kind] = Object.fromEntries(Object.entries(defs).map(([name, def]) => [name, fitClaudeSchema(def)]));
+      }
+    }
+    const ref = take("$ref");
+    if (typeof ref === "string") return { ...out, $ref: ref };
+    const type = take("type");
+    const anyOf = take("anyOf");
+    const allOf = take("allOf");
+    if (Array.isArray(anyOf)) out.anyOf = anyOf.map(fitClaudeSchema);
+    else if (Array.isArray(rest.oneOf)) out.anyOf = take("oneOf").map(fitClaudeSchema);
+    if (Array.isArray(allOf)) out.allOf = allOf.map(fitClaudeSchema);
+    const isType = (t) => type === t || Array.isArray(type) && type.includes(t);
+    const isObject = isType("object") || type === void 0 && isRecord2(rest.properties);
+    if (type !== void 0) out.type = type;
+    else if (isObject) out.type = "object";
+    for (const key of ["title", "description", "enum", "const", "default"]) {
+      if (key in rest) out[key] = take(key);
+    }
+    if (isObject) {
+      const properties = take("properties");
+      const additional = take("additionalProperties");
+      if (!isRecord2(properties) && isRecord2(additional) && Object.keys(additional).length > 0) {
+        throw unsupportedSchema("an object takes any property names, with values given by a schema");
+      }
+      out.properties = isRecord2(properties) ? Object.fromEntries(Object.entries(properties).map(([name, prop]) => [name, fitClaudeSchema(prop)])) : {};
+      out.additionalProperties = false;
+      const required = take("required");
+      if (Array.isArray(required)) out.required = required;
+    }
+    if (isType("string") && typeof rest.format === "string" && CLAUDE_STRING_FORMATS.has(rest.format)) {
+      out.format = take("format");
+    }
+    if (isType("array")) {
+      if (isRecord2(rest.items)) out.items = fitClaudeSchema(take("items"));
+      if (rest.minItems === 0 || rest.minItems === 1) out.minItems = take("minItems");
+    }
+    if (!("type" in out) && !out.anyOf && !out.allOf && !("enum" in out) && !("const" in out)) {
+      throw unsupportedSchema("a part of it has no type");
+    }
+    const leftover = Object.entries(rest);
+    if (leftover.length > 0) {
+      const note = `{${leftover.map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join(", ")}}`;
+      out.description = typeof out.description === "string" && out.description ? `${out.description}
+
+${note}` : note;
+    }
+    return out;
+  }
+  function assertNoRecursiveRef(root) {
+    const defs = /* @__PURE__ */ new Map();
+    for (const kind of ["$defs", "definitions"]) {
+      const group = root[kind];
+      if (!isRecord2(group)) continue;
+      for (const [name, def] of Object.entries(group)) {
+        defs.set(`#/${kind}/${name.replace(/~/g, "~0").replace(/\//g, "~1")}`, def);
+      }
+    }
+    const refsIn = (node, out = []) => {
+      if (Array.isArray(node)) {
+        for (const item of node) refsIn(item, out);
+      } else if (isRecord2(node)) {
+        for (const [key, value] of Object.entries(node)) {
+          if (key === "$ref" && typeof value === "string") out.push(value);
+          else if (node !== root || key !== "$defs" && key !== "definitions") refsIn(value, out);
+        }
+      }
+      return out;
+    };
+    const acyclic = /* @__PURE__ */ new Set();
+    const visit = (ref, path) => {
+      if (acyclic.has(ref)) return;
+      if (ref === "#" || path.includes(ref)) throw unsupportedSchema("it is recursive");
+      if (!ref.startsWith("#")) throw unsupportedSchema(`it refers to another document (${ref})`);
+      if (!defs.has(ref)) throw unsupportedSchema(`it refers to ${ref}, which is not one of its $defs`);
+      for (const next of refsIn(defs.get(ref))) visit(next, [...path, ref]);
+      acyclic.add(ref);
+    };
+    for (const ref of refsIn(root)) visit(ref, []);
+    for (const ref of defs.keys()) visit(ref, []);
+  }
+  var MIN_THINKING_BUDGET = 1024;
+  var DEFAULT_THINKING_BUDGET = 8192;
+  var CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+  function parseClaudeId(model) {
+    const id = model.toLowerCase();
+    const named = /claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(id);
+    if (named) return { line: named[1], major: Number(named[2]), minor: Number(named[3] ?? 0), named: true };
+    const legacy = /claude-(\d+)(?:[-.](\d)(?!\d))?-(opus|sonnet|haiku)/.exec(id);
+    if (legacy) return { line: legacy[3], major: Number(legacy[1]), minor: Number(legacy[2] ?? 0), named: false };
+    return null;
+  }
+  function claudeRequestRules(model) {
+    const claude = parseClaudeId(model);
+    if (!claude) {
+      return {
+        sampling: "single",
+        thinking: "adaptive",
+        forcedToolChoice: true,
+        thinkingOff: null,
+        thinkingOffUpToHigh: false,
+        efforts: null,
+        structuredOutputs: true
+      };
+    }
+    const { line, major, minor, named } = claude;
+    const atLeast = (maj, min) => major > maj || major === maj && minor >= min;
+    const efforts = atLeast(4, 7) ? CLAUDE_EFFORTS : major === 4 && minor === 6 ? ["low", "medium", "high", "max"] : named && line === "opus" && major === 4 && minor === 5 ? ["low", "medium", "high"] : [];
+    const structuredOutputs = named && (atLeast(4, 5) || line === "opus" && major === 4 && minor === 1);
+    if (named && (line === "fable" || line === "mythos")) {
+      return {
+        sampling: "none",
+        thinking: "adaptive",
+        forcedToolChoice: !atLeast(5, 1),
+        thinkingOff: atLeast(5, 0) ? "never" : "disabled",
+        thinkingOffUpToHigh: false,
+        efforts,
+        structuredOutputs: true
+      };
+    }
+    const forcedToolChoice = !(named && (line === "opus" || line === "sonnet") && atLeast(5, 5));
+    let thinkingOff = "disabled";
+    let thinkingOffUpToHigh = false;
+    if (named && atLeast(5, 0)) {
+      if (line === "opus") {
+        thinkingOff = atLeast(5, 5) ? "never" : "disabled";
+        thinkingOffUpToHigh = true;
+      } else if (line === "sonnet" && atLeast(5, 5)) {
+        thinkingOff = atLeast(5, 6) ? "never" : "between_tools";
+        thinkingOffUpToHigh = true;
+      } else if (line === "haiku" && atLeast(5, 5)) {
+        thinkingOffUpToHigh = true;
+      }
+    }
+    const off = { forcedToolChoice, thinkingOff, thinkingOffUpToHigh, efforts, structuredOutputs };
+    if (atLeast(4, 7)) return { sampling: "none", thinking: "adaptive", ...off };
+    if (major === 4 && minor === 6) return { sampling: "single", thinking: "either", ...off };
+    return { sampling: "single", thinking: "budget", ...off };
+  }
+  function claudeSampling(rules, thinking, requested) {
+    if (rules.sampling === "none") return {};
+    let { temperature, topP, topK } = requested;
+    if (thinking) {
+      temperature = topK = void 0;
+      if (typeof topP === "number" && (topP < 0.95 || topP > 1)) topP = void 0;
+    }
+    if (typeof temperature === "number") topP = void 0;
+    return { temperature, topP, topK };
+  }
+  function shapeRequestForModel3(body, ctx) {
+    const rules = claudeRequestRules(ctx.dstModel);
+    if (typeof body.max_tokens === "number") {
+      const capped = capMaxTokens(body.max_tokens, ctx.dstModel, ctx.dstProviderId);
+      if (capped !== body.max_tokens) {
+        body.max_tokens = capped;
+        const thinking2 = body.thinking;
+        if (isRecord2(thinking2) && typeof thinking2.budget_tokens === "number" && thinking2.budget_tokens >= capped) {
+          if (capped - 1 >= MIN_THINKING_BUDGET) body.thinking = { ...thinking2, budget_tokens: capped - 1 };
+          else delete body.thinking;
+        }
+      }
+    }
+    const isForced = (choice) => isRecord2(choice) && (choice.type === "any" || choice.type === "tool");
+    if (!rules.forcedToolChoice && isForced(body.tool_choice)) {
+      const choice = body.tool_choice;
+      if (Array.isArray(body.tools) && body.tools.length > 0) {
+        appendSystemText(
+          body,
+          forcedToolInstruction(choice.type === "tool" ? { type: "tool", name: String(choice.name) } : { type: "any" })
+        );
+      }
+      const auto = { ...choice, type: "auto" };
+      delete auto.name;
+      body.tool_choice = auto;
+    }
+    const thinking = body.thinking;
+    if (isRecord2(thinking) && (thinking.type === "enabled" || thinking.type === "adaptive")) {
+      if (isForced(body.tool_choice)) {
+        delete body.thinking;
+      } else if (thinking.type === "enabled" && rules.thinking === "adaptive") {
+        const adaptive = { ...thinking, type: "adaptive" };
+        delete adaptive.budget_tokens;
+        body.thinking = adaptive;
+      } else if (thinking.type === "adaptive" && rules.thinking === "budget") {
+        delete body.thinking;
+      }
+    } else if (isRecord2(thinking) && (thinking.type === "disabled" || thinking.type === "between_tools")) {
+      if (rules.thinkingOff === "never") delete body.thinking;
+      else if (rules.thinkingOff && thinking.type !== rules.thinkingOff) body.thinking = { type: rules.thinkingOff };
+    }
+    const outputConfig = body.output_config;
+    if (isRecord2(outputConfig) && typeof outputConfig.effort === "string") {
+      const effort = claudeEffort(outputConfig.effort, rules, body.thinking);
+      if (effort === null) {
+        const rest = { ...outputConfig };
+        delete rest.effort;
+        if (Object.keys(rest).length > 0) body.output_config = rest;
+        else delete body.output_config;
+      } else if (effort !== outputConfig.effort) {
+        body.output_config = { ...outputConfig, effort };
+      }
+    }
+    const thinkingOn = isRecord2(body.thinking) && (body.thinking.type === "enabled" || body.thinking.type === "adaptive");
+    const requested = {
+      temperature: typeof body.temperature === "number" ? body.temperature : void 0,
+      topP: typeof body.top_p === "number" ? body.top_p : void 0,
+      topK: typeof body.top_k === "number" ? body.top_k : void 0
+    };
+    const kept = claudeSampling(rules, thinkingOn, requested);
+    if (requested.temperature !== void 0 && kept.temperature === void 0) delete body.temperature;
+    if (requested.topP !== void 0 && kept.topP === void 0) delete body.top_p;
+    if (requested.topK !== void 0 && kept.topK === void 0) delete body.top_k;
+  }
+  function claudeEffort(requested, rules, thinking) {
+    let level = CLAUDE_EFFORTS.indexOf(requested);
+    if (level < 0) return requested;
+    const off = isRecord2(thinking) && (thinking.type === "disabled" || thinking.type === "between_tools");
+    if (off && rules.thinkingOffUpToHigh) level = Math.min(level, CLAUDE_EFFORTS.indexOf("high"));
+    if (rules.efforts === null) return CLAUDE_EFFORTS[level];
+    if (rules.efforts.length === 0) return null;
+    for (let i = level; i >= 0; i--) {
+      if (rules.efforts.includes(CLAUDE_EFFORTS[i])) return CLAUDE_EFFORTS[i];
+    }
+    return rules.efforts[0];
+  }
+  function recognizesModel(model) {
+    return parseClaudeId(model) !== null;
+  }
+  function isRecord2(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function appendSystemText(body, text) {
+    const system = body.system;
+    if (typeof system === "string" && system.length > 0) body.system = `${system}
+
+${text}`;
+    else if (Array.isArray(system) && system.length > 0) body.system = [...system, { type: "text", text }];
+    else body.system = text;
+  }
+  function anthropicThinking(rule, requestedBudget, maxTokens) {
+    const useBudget = rule === "budget" || rule === "either" && typeof requestedBudget === "number";
+    if (!useBudget) return { type: "adaptive" };
+    const budget = Math.min(
+      Math.max(MIN_THINKING_BUDGET, requestedBudget ?? DEFAULT_THINKING_BUDGET),
+      maxTokens - 1
+    );
+    if (budget < MIN_THINKING_BUDGET) return void 0;
+    return { type: "enabled", budget_tokens: budget };
+  }
+  function serializeMessagesToAnthropic(messages) {
+    const out = [];
+    for (const msg of messages) {
+      const wire = serializeMessageToAnthropic(msg);
+      if (wire) out.push(wire);
+    }
+    return out;
+  }
+  function serializeMessageToAnthropic(msg) {
+    const blocks = [];
+    for (const b of msg.content) {
+      if (b.type === "text" && b.text.trim().length === 0) continue;
+      const wire = serializeContentBlockToAnthropic(b);
+      if (wire) blocks.push(wire);
+    }
+    if (blocks.length === 0) return null;
+    if (blocks.length === 1 && blocks[0].type === "text") {
+      return { role: msg.role, content: blocks[0].text };
+    }
+    return { role: msg.role, content: blocks };
+  }
+  function serializeContentBlockToAnthropic(block) {
+    switch (block.type) {
+      case "text":
+        return { type: "text", text: block.text };
+      case "image":
+        return { type: "image", source: irImageSourceToAnthropic(block.source) };
+      case "document":
+        return {
+          type: "document",
+          source: irDocumentSourceToAnthropic(block.source),
+          ...block.title ? { title: block.title } : {}
+        };
+      case "tool_use":
+        return { type: "tool_use", id: block.id, name: block.name, input: block.input };
+      case "tool_result": {
+        let content;
+        if (block.content.kind === "text") {
+          content = block.content.text;
+        } else {
+          const nested = [];
+          for (const inner of block.content.blocks) {
+            const wire = serializeContentBlockToAnthropic(inner);
+            if (wire) nested.push(wire);
+          }
+          content = nested;
+        }
+        return {
+          type: "tool_result",
+          tool_use_id: block.toolUseId,
+          content,
+          ...block.isError ? { is_error: true } : {}
+        };
+      }
+      case "thinking":
+        if (!block.signature || isForeignReasoning(block.signature)) return null;
+        return { type: "thinking", thinking: block.text, signature: block.signature };
+    }
+  }
+  function irDocumentSourceToAnthropic(source) {
+    if (source.kind === "text") return { type: "text", media_type: "text/plain", data: source.text };
+    const mediaType = source.kind === "base64" ? source.mediaType : source.mediaType ?? "application/pdf";
+    if (mediaType !== "application/pdf") {
+      throw new TranslationError(
+        "UNSUPPORTED_FEATURE",
+        `Anthropic accepts PDF and plain-text documents only, not ${mediaType}.`
+      );
+    }
+    if (source.kind === "base64") return { type: "base64", media_type: mediaType, data: source.data };
+    return { type: "url", url: source.url };
+  }
+  function irImageSourceToAnthropic(source) {
+    if (source.kind === "base64") {
+      return { type: "base64", media_type: source.mediaType, data: source.data };
+    }
+    return { type: "url", url: source.url };
+  }
+  function acceptedStopSequences2(_ctx, stops) {
+    return stops.filter((s) => s.trim().length > 0);
+  }
+  function parseResponse3(body) {
+    let parsed;
+    try {
+      parsed = JSON.parse(body);
+    } catch (err) {
+      throw new TranslationError(
+        "INVALID_JSON",
+        `Anthropic response body is not valid JSON: ${err.message}`
+      );
+    }
+    if (parsed.type === "error") {
+      return {
+        error: {
+          type: parsed.error?.type ?? "api_error",
+          message: parsed.error?.message ?? "Anthropic API error"
+        }
+      };
+    }
+    const content = [];
+    if (Array.isArray(parsed.content)) {
+      for (const block of parsed.content) {
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "text" && typeof block.text === "string") {
+          content.push({ type: "text", text: block.text });
+        } else if (block.type === "tool_use") {
+          const tu = block;
+          content.push({
+            type: "tool_use",
+            id: tu.id,
+            name: tu.name,
+            input: tu.input ?? {}
+          });
+        } else if (block.type === "thinking") {
+          const th = block;
+          const text = typeof th.thinking === "string" ? th.thinking : th.text ?? "";
+          content.push({
+            type: "thinking",
+            text,
+            ...th.signature ? { signature: th.signature } : {}
+          });
+        }
+      }
+    }
+    return {
+      id: parsed.id,
+      model: parsed.model,
+      content,
+      stopReason: mapAnthropicStopToIR(parsed.stop_reason),
+      stopSequence: parsed.stop_sequence ?? null,
+      usage: {
+        ...promptUsage(parsed.usage),
+        outputTokens: parsed.usage?.output_tokens ?? 0
+      }
+    };
+  }
+  function serializeResponse3(ctx, ir) {
+    if (isIRError(ir)) {
+      return JSON.stringify({
+        type: "error",
+        error: { type: anthropicErrorType(ir.error), message: ir.error.message }
+      });
+    }
+    const content = [];
+    for (const block of ir.content) {
+      if (block.type === "text") {
+        content.push({ type: "text", text: block.text });
+      } else if (block.type === "tool_use") {
+        content.push({ type: "tool_use", id: block.id, name: block.name, input: block.input });
+      } else if (block.type === "thinking") {
+        content.push({
+          type: "thinking",
+          thinking: block.text,
+          ...block.signature ? { signature: block.signature } : {}
+        });
+      }
+    }
+    if (content.length === 0) content.push({ type: "text", text: "" });
+    const out = {
+      id: ir.id ?? `msg_${ctx.requestId}`,
+      type: "message",
+      role: "assistant",
+      model: ctx.srcModel ?? ir.model ?? ctx.dstModel,
+      content,
+      stop_reason: mapIRStopToAnthropic(ir.stopReason),
+      stop_sequence: ir.stopSequence ?? null,
+      usage: {
+        ...anthropicPromptUsage(ir.usage),
+        output_tokens: ir.usage.outputTokens
+      }
+    };
+    return JSON.stringify(out);
+  }
+  function mapAnthropicStopToIR(stop) {
+    switch (stop) {
+      case "end_turn":
+        return "end_turn";
+      case "max_tokens":
+        return "max_tokens";
+      case "stop_sequence":
+        return "stop_sequence";
+      case "tool_use":
+        return "tool_use";
+      case "refusal":
+        return "refusal";
+      case "pause_turn":
+        return "other";
+      default:
+        return "end_turn";
+    }
+  }
+  function mapIRStopToAnthropic(stop) {
+    switch (stop) {
+      case "end_turn":
+        return "end_turn";
+      case "max_tokens":
+        return "max_tokens";
+      case "stop_sequence":
+        return "stop_sequence";
+      case "tool_use":
+        return "tool_use";
+      case "refusal":
+        return "refusal";
+      case "error":
+      case "other":
+        return "end_turn";
+    }
+  }
+  function createStreamParser3() {
+    let buffer = "";
+    let done = false;
+    let cached = false;
+    return {
+      process(chunk) {
+        buffer += chunk.replace(/\r/g, "");
+        const events = [];
+        let idx;
+        while ((idx = buffer.indexOf("\n\n")) !== -1) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          if (done) continue;
+          parseAnthropicFrame(frame, events, cached);
+          const last = events[events.length - 1];
+          if (last?.type === "message_start") cached = frame.includes("cache_read_input_tokens");
+          if (events.length > 0 && events[events.length - 1].type === "message_stop") {
+            done = true;
+          }
+        }
+        return events;
+      },
+      flush() {
+        return [];
+      }
+    };
+  }
+  function parseAnthropicFrame(frame, out, cached) {
+    const data = parseDataLine(frame);
+    if (!data) return;
+    switch (data.type) {
+      case "message_start": {
+        const id = data.message?.id ?? "";
+        out.push({
+          type: "message_start",
+          id,
+          model: data.message?.model,
+          usage: {
+            ...promptUsage(data.message?.usage),
+            outputTokens: data.message?.usage?.output_tokens ?? 0
+          }
+        });
+        return;
+      }
+      case "content_block_start": {
+        const index = data.index;
+        const cb = data.content_block;
+        if (typeof index !== "number" || !cb) return;
+        if (cb.type === "text") {
+          out.push({ type: "content_block_start", index, block: { type: "text" } });
+        } else if (cb.type === "tool_use") {
+          out.push({
+            type: "content_block_start",
+            index,
+            block: { type: "tool_use", id: cb.id ?? "", name: cb.name ?? "" }
+          });
+        } else if (cb.type === "thinking") {
+          out.push({ type: "content_block_start", index, block: { type: "thinking" } });
+        }
+        return;
+      }
+      case "content_block_delta": {
+        const index = data.index;
+        if (typeof index !== "number") return;
+        const deltaType = data.delta?.type;
+        if (deltaType === "text_delta" && typeof data.delta?.text === "string") {
+          out.push({ type: "text_delta", index, text: data.delta.text });
+        } else if (deltaType === "input_json_delta" && typeof data.delta?.partial_json === "string") {
+          out.push({ type: "tool_input_delta", index, partialJson: data.delta.partial_json });
+        } else if (deltaType === "thinking_delta" && typeof data.delta?.thinking === "string") {
+          out.push({ type: "thinking_delta", index, text: data.delta.thinking });
+        } else if (deltaType === "signature_delta" && typeof data.delta?.signature === "string") {
+          out.push({ type: "thinking_signature", index, signature: data.delta.signature });
+        }
+        return;
+      }
+      case "content_block_stop": {
+        const index = data.index;
+        if (typeof index !== "number") return;
+        out.push({ type: "content_block_stop", index });
+        return;
+      }
+      case "message_delta": {
+        const stopReason = data.delta?.stop_reason ? mapAnthropicStopToIR(data.delta.stop_reason) : void 0;
+        const usage = {};
+        if (typeof data.usage?.input_tokens === "number" && (data.usage.cache_read_input_tokens != null || !cached)) {
+          Object.assign(usage, promptUsage(data.usage));
+        }
+        if (typeof data.usage?.output_tokens === "number") usage.outputTokens = data.usage.output_tokens;
+        out.push({
+          type: "message_delta",
+          ...stopReason ? { stopReason } : {},
+          ...Object.keys(usage).length > 0 ? { usage } : {}
+        });
+        return;
+      }
+      case "message_stop":
+        out.push({ type: "message_stop" });
+        return;
+      case "ping":
+        return;
+      case "error":
+        out.push({
+          type: "error",
+          error: {
+            type: data.error?.type ?? "api_error",
+            message: data.error?.message ?? "Anthropic stream error"
+          }
+        });
+        return;
+      default:
+        return;
+    }
+  }
+  function parseDataLine(frame) {
+    const lines = frame.split("\n");
+    for (const line of lines) {
+      if (line.startsWith("data: ")) {
+        const json = line.slice(6);
+        try {
+          return JSON.parse(json);
+        } catch {
+          return void 0;
+        }
+      }
+    }
+    return void 0;
+  }
+  function createStreamSerializer3(ctx) {
+    const state = {
+      messageId: `msg_${ctx.requestId}`,
+      model: ctx.srcModel ?? ctx.dstModel,
+      // The app's own model is echoed back, as serializeResponse does; the
+      // upstream model only fills in when the app's is unknown.
+      modelPinned: ctx.srcModel != null,
+      inputTokens: 0,
+      cacheReadTokens: void 0,
+      outputTokens: 0,
+      started: false,
+      done: false,
+      openBlocks: /* @__PURE__ */ new Set()
+    };
+    return {
+      process(events) {
+        let out = "";
+        for (const event of events) {
+          out += handleEvent(event, state);
+        }
+        return out;
+      },
+      flush() {
+        if (state.done) return "";
+        let out = "";
+        for (const idx of state.openBlocks) {
+          out += emitFrame("content_block_stop", { type: "content_block_stop", index: idx });
+        }
+        state.openBlocks.clear();
+        if (state.started) {
+          out += emitFrame("message_delta", {
+            type: "message_delta",
+            delta: { stop_reason: "end_turn", stop_sequence: null },
+            usage: { ...anthropicPromptUsage(state), output_tokens: state.outputTokens }
+          });
+          out += emitFrame("message_stop", { type: "message_stop" });
+        }
+        state.done = true;
+        return out;
+      }
+    };
+  }
+  function handleEvent(event, state) {
+    if (state.done) return "";
+    switch (event.type) {
+      case "message_start": {
+        state.started = true;
+        if (event.id) state.messageId = event.id;
+        if (event.model && !state.modelPinned) state.model = event.model;
+        if (typeof event.usage.inputTokens === "number") state.inputTokens = event.usage.inputTokens;
+        if (typeof event.usage.cacheReadTokens === "number") state.cacheReadTokens = event.usage.cacheReadTokens;
+        if (typeof event.usage.outputTokens === "number") state.outputTokens = event.usage.outputTokens;
+        return emitFrame("message_start", {
+          type: "message_start",
+          message: {
+            id: state.messageId,
+            type: "message",
+            role: "assistant",
+            content: [],
+            model: state.model,
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { ...anthropicPromptUsage(state), output_tokens: 0 }
+          }
+        });
+      }
+      case "content_block_start": {
+        state.openBlocks.add(event.index);
+        if (event.block.type === "text") {
+          return emitFrame("content_block_start", {
+            type: "content_block_start",
+            index: event.index,
+            content_block: { type: "text", text: "" }
+          });
+        }
+        if (event.block.type === "tool_use") {
+          return emitFrame("content_block_start", {
+            type: "content_block_start",
+            index: event.index,
+            content_block: {
+              type: "tool_use",
+              id: event.block.id,
+              name: event.block.name,
+              input: {}
+            }
+          });
+        }
+        return emitFrame("content_block_start", {
+          type: "content_block_start",
+          index: event.index,
+          content_block: { type: "thinking", thinking: "" }
+        });
+      }
+      case "text_delta":
+        return emitFrame("content_block_delta", {
+          type: "content_block_delta",
+          index: event.index,
+          delta: { type: "text_delta", text: event.text }
+        });
+      case "tool_input_delta":
+        return emitFrame("content_block_delta", {
+          type: "content_block_delta",
+          index: event.index,
+          delta: { type: "input_json_delta", partial_json: event.partialJson }
+        });
+      case "thinking_delta":
+        return emitFrame("content_block_delta", {
+          type: "content_block_delta",
+          index: event.index,
+          delta: { type: "thinking_delta", thinking: event.text }
+        });
+      case "thinking_signature":
+        return emitFrame("content_block_delta", {
+          type: "content_block_delta",
+          index: event.index,
+          delta: { type: "signature_delta", signature: event.signature }
+        });
+      case "content_block_stop":
+        state.openBlocks.delete(event.index);
+        return emitFrame("content_block_stop", {
+          type: "content_block_stop",
+          index: event.index
+        });
+      case "message_delta": {
+        if (typeof event.usage?.inputTokens === "number") state.inputTokens = event.usage.inputTokens;
+        if (typeof event.usage?.cacheReadTokens === "number") state.cacheReadTokens = event.usage.cacheReadTokens;
+        if (typeof event.usage?.outputTokens === "number") state.outputTokens = event.usage.outputTokens;
+        const stopReason = mapIRStopToAnthropic(event.stopReason ?? "end_turn");
+        return emitFrame("message_delta", {
+          type: "message_delta",
+          delta: { stop_reason: stopReason, stop_sequence: event.stopSequence ?? null },
+          usage: { ...anthropicPromptUsage(state), output_tokens: state.outputTokens }
+        });
+      }
+      case "message_stop":
+        state.done = true;
+        return emitFrame("message_stop", { type: "message_stop" });
+      case "error":
+        state.done = true;
+        return emitFrame("error", {
+          type: "error",
+          error: { type: anthropicErrorType(event.error), message: event.error.message }
+        });
+    }
+  }
+  function emitFrame(eventType, data) {
+    return `event: ${eventType}
+data: ${JSON.stringify(data)}
 
 `;
   }
@@ -3109,13 +4163,13 @@ data: [DONE]
       return `${b}/v1beta/models/${encodeURIComponent(model)}:${method}${suffix}`;
     },
     rewriteUrlModel,
-    parseRequest: parseRequest3,
+    parseRequest: parseRequest4,
     acceptedStopSequences: acceptedStopSequences3,
-    serializeRequest: serializeRequest3,
-    parseResponse: parseResponse3,
-    serializeResponse: serializeResponse3,
-    createStreamParser: createStreamParser3,
-    createStreamSerializer: createStreamSerializer3
+    serializeRequest: serializeRequest4,
+    parseResponse: parseResponse4,
+    serializeResponse: serializeResponse4,
+    createStreamParser: createStreamParser4,
+    createStreamSerializer: createStreamSerializer4
   };
   function rewriteUrlModel(url, model) {
     const end = url.search(/[?#]/);
@@ -3125,7 +4179,7 @@ data: [DONE]
     if (!match) return null;
     return `${match[1]}${encodeURIComponent(model)}${match[2]}${rest}`;
   }
-  function parseRequest3(body) {
+  function parseRequest4(body) {
     let parsed;
     try {
       parsed = JSON.parse(body);
@@ -3383,7 +4437,7 @@ data: [DONE]
   function acceptedStopSequences3(_ctx, stops) {
     return stops.slice(0, 5);
   }
-  function serializeRequest3(ctx, ir) {
+  function serializeRequest4(ctx, ir) {
     if (ir.tools && ir.tools.length > 0 && ir.responseFormat) {
       throw new TranslationError(
         "UNSUPPORTED_FEATURE",
@@ -3587,7 +4641,7 @@ data: [DONE]
     }
     return { result: parsed };
   }
-  function parseResponse3(body) {
+  function parseResponse4(body) {
     let parsed;
     try {
       parsed = JSON.parse(body);
@@ -3654,7 +4708,7 @@ data: [DONE]
     if (base) return `call_${base.slice(0, 40 - 5 - suffix.length)}${suffix}`;
     return `call_${Date.now().toString(36)}_${(upstreamCallCounter++).toString(36)}${suffix}`;
   }
-  function serializeResponse3(ctx, ir) {
+  function serializeResponse4(ctx, ir) {
     if (isIRError(ir)) {
       const { code, status } = geminiError(ir.error);
       return JSON.stringify({ error: { code, message: ir.error.message, status } });
@@ -3730,7 +4784,7 @@ data: [DONE]
         return "OTHER";
     }
   }
-  function createStreamParser3() {
+  function createStreamParser4() {
     const state = {
       buffer: "",
       started: false,
@@ -3910,7 +4964,7 @@ data: [DONE]
     }
     return null;
   }
-  function createStreamSerializer3(ctx) {
+  function createStreamSerializer4(ctx) {
     const state = {
       model: ctx.srcModel ?? ctx.dstModel,
       responseId: `msg_${ctx.requestId}`,
@@ -3990,6 +5044,7 @@ data: [DONE]
               break;
             }
             case "thinking_delta":
+            case "thinking_signature":
               break;
             case "message_delta":
               if (typeof event.usage?.inputTokens === "number") state.inputTokens = event.usage.inputTokens;
@@ -4033,31 +5088,31 @@ data: [DONE]
   }
 
   // src/translate/adapters/cohere.ts
-  var CHAT_ENDPOINT3 = "/v2/chat";
+  var CHAT_ENDPOINT4 = "/v2/chat";
   var cohereAdapter = {
     family: "cohere",
-    chatEndpoint: CHAT_ENDPOINT3,
+    chatEndpoint: CHAT_ENDPOINT4,
     matchesChatEndpoint(url) {
       try {
         const u = new URL(url);
-        return u.pathname === CHAT_ENDPOINT3 || u.pathname.endsWith(CHAT_ENDPOINT3);
+        return u.pathname === CHAT_ENDPOINT4 || u.pathname.endsWith(CHAT_ENDPOINT4);
       } catch {
         return false;
       }
     },
     buildChatUrl(base) {
-      return `${base.replace(/\/$/, "")}${CHAT_ENDPOINT3}`;
+      return `${base.replace(/\/$/, "")}${CHAT_ENDPOINT4}`;
     },
-    parseRequest: parseRequest4,
-    serializeRequest: serializeRequest4,
+    parseRequest: parseRequest5,
+    serializeRequest: serializeRequest5,
     acceptedStopSequences: acceptedStopSequences4,
-    shapeRequestForModel: shapeRequestForModel3,
-    parseResponse: parseResponse4,
-    serializeResponse: serializeResponse4,
-    createStreamParser: createStreamParser4,
-    createStreamSerializer: createStreamSerializer4
+    shapeRequestForModel: shapeRequestForModel4,
+    parseResponse: parseResponse5,
+    serializeResponse: serializeResponse5,
+    createStreamParser: createStreamParser5,
+    createStreamSerializer: createStreamSerializer5
   };
-  function parseRequest4(body) {
+  function parseRequest5(body) {
     let parsed;
     try {
       parsed = JSON.parse(body);
@@ -4246,7 +5301,7 @@ data: [DONE]
     }
     return null;
   }
-  function serializeRequest4(ctx, ir) {
+  function serializeRequest5(ctx, ir) {
     if (typeof ir.n === "number" && ir.n > 1) {
       throw new TranslationError(
         "UNSUPPORTED_FEATURE",
@@ -4433,15 +5488,15 @@ data: [DONE]
   function cohereReasons(model) {
     return getModel(model)?.capabilities.reasoning ?? /^command-a-(?:reasoning|plus)(?![a-z])/i.test(model);
   }
-  function isRecord2(value) {
+  function isRecord3(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
   }
-  function shapeRequestForModel3(body, ctx) {
+  function shapeRequestForModel4(body, ctx) {
     const reasons = cohereReasons(ctx.dstModel);
     if (typeof body.max_tokens === "number") body.max_tokens = capMaxTokens(body.max_tokens, ctx.dstModel, ctx.dstProviderId);
     if (Array.isArray(body.messages)) {
       body.messages = body.messages.flatMap((m) => {
-        if (!isRecord2(m) || m.role !== "assistant") return [m];
+        if (!isRecord3(m) || m.role !== "assistant") return [m];
         const out = { ...m };
         const hasCalls = Array.isArray(out.tool_calls) && out.tool_calls.length > 0;
         if (reasons && typeof out.tool_plan === "string") {
@@ -4449,7 +5504,7 @@ data: [DONE]
           delete out.tool_plan;
           return plan ? [{ role: "assistant", content: [{ type: "text", text: plan }] }, out] : [out];
         } else if (!reasons && Array.isArray(out.content)) {
-          const content = out.content.filter((part) => !(isRecord2(part) && part.type === "thinking"));
+          const content = out.content.filter((part) => !(isRecord3(part) && part.type === "thinking"));
           if (content.length === 0 && out.content.length > 0 && !hasCalls) return [];
           out.content = content;
         }
@@ -4465,7 +5520,7 @@ data: [DONE]
       body.messages = [{ role: "system", content: forcedToolInstruction({ type: "any" }) }, ...body.messages];
     }
     delete body.tool_choice;
-    if (isRecord2(body.thinking)) {
+    if (isRecord3(body.thinking)) {
       const { type, token_budget: budget } = body.thinking;
       if (type === "disabled" && /^command-a-plus/i.test(ctx.dstModel)) delete body.thinking;
       else if (typeof budget === "number" && typeof body.max_tokens === "number" && budget >= body.max_tokens) {
@@ -4494,7 +5549,7 @@ data: [DONE]
     if (content.kind === "text") return content.text;
     return content.blocks.map((b) => b.type === "text" ? b.text : b.type === "document" && b.source.kind === "text" ? b.source.text : "").filter((s) => s.length > 0).join("\n");
   }
-  function parseResponse4(body) {
+  function parseResponse5(body) {
     let parsed;
     try {
       parsed = JSON.parse(body);
@@ -4559,7 +5614,7 @@ data: [DONE]
       }
     };
   }
-  function serializeResponse4(ctx, ir) {
+  function serializeResponse5(ctx, ir) {
     if (isIRError(ir)) {
       return JSON.stringify({ message: ir.error.message });
     }
@@ -4641,7 +5696,7 @@ data: [DONE]
         return "COMPLETE";
     }
   }
-  function createStreamParser4() {
+  function createStreamParser5() {
     const state = {
       buffer: "",
       started: false,
@@ -4823,7 +5878,7 @@ data: [DONE]
     }
     return null;
   }
-  function createStreamSerializer4(ctx) {
+  function createStreamSerializer5(ctx) {
     const state = {
       messageId: `msg_${ctx.requestId}`,
       // Cohere numbers text blocks and tool calls each from 0.
@@ -4915,6 +5970,8 @@ data: [DONE]
           delta: { message: { tool_calls: { function: { arguments: event.partialJson } } } }
         });
       }
+      case "thinking_signature":
+        return "";
       case "thinking_delta": {
         const entry = state.blocks.get(event.index);
         if (!entry || entry.kind !== "thinking") return "";
@@ -5048,6 +6105,7 @@ data: [DONE]
           return;
         case "tool_input_delta":
         case "thinking_delta":
+        case "thinking_signature":
           if (open.has(event.index)) out.push(event);
           return;
         case "message_delta":
@@ -5073,14 +6131,49 @@ data: [DONE]
   // src/translate/index.ts
   registerAdapter(anthropicAdapter);
   registerAdapter(openaiAdapter);
+  registerAdapter(openaiResponsesAdapter);
   registerAdapter(geminiAdapter);
   registerAdapter(cohereAdapter);
+  var sourceAdapter = (ctx) => getAdapter(ctx.srcDialect ?? ctx.srcFamily);
+  var destinationAdapter = (ctx) => getAdapter(ctx.dstDialect ?? ctx.dstFamily);
+  function createTranslationContext(request) {
+    const srcFamily = familyOf(request.srcProviderId);
+    const dstFamily = familyOf(request.dstProviderId);
+    const srcDialect = dialectOfRequest(request.srcProviderId, request.url);
+    const dstDialect = dialectForDestination(request);
+    if (!srcFamily || !dstFamily || !srcDialect || !dstDialect) return null;
+    const ctx = {
+      srcFamily,
+      dstFamily,
+      srcDialect,
+      dstDialect,
+      srcModel: request.srcModel || void 0,
+      dstModel: request.dstModel,
+      // Tells providers of one family apart: only OpenAI itself wants
+      // max_completion_tokens, for one.
+      dstProviderId: request.dstProviderId,
+      isStreaming: request.isStreaming,
+      requestId: request.requestId
+    };
+    ctx.stopSequences = stopSequencesToCut(ctx, request.body);
+    if (request.body) {
+      try {
+        Object.assign(ctx, sourceAdapter(ctx).requestContext?.(request.body));
+      } catch {
+      }
+    }
+    return ctx;
+  }
   function translateRequest(ctx, body) {
-    const src = getAdapter(ctx.srcFamily);
-    const dst = getAdapter(ctx.dstFamily);
+    const src = sourceAdapter(ctx);
+    const dst = destinationAdapter(ctx);
     const ir = src.parseRequest(body);
     if (ctx.isStreaming) ir.stream = true;
     return dst.serializeRequest(ctx, ir);
+  }
+  function adapterForUrl(providerId, url) {
+    const dialect = dialectOfRequest(providerId, url);
+    return dialect && hasAdapter(dialect) ? getAdapter(dialect) : void 0;
   }
   function rewriteRequestModel(ctx, body) {
     if (!isModelPinnableRequest(ctx.url)) return body;
@@ -5093,8 +6186,7 @@ data: [DONE]
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return body;
     const request = parsed;
     if (request.model === ctx.dstModel) return body;
-    const family = familyOf(ctx.dstProviderId);
-    const adapter = family && hasAdapter(family) ? getAdapter(family) : void 0;
+    const adapter = adapterForUrl(ctx.dstProviderId, ctx.url);
     if (adapter?.rewriteUrlModel?.(ctx.url, ctx.dstModel) != null) return body;
     request.model = ctx.dstModel;
     if (adapter?.shapeRequestForModel && adapter.matchesChatEndpoint(ctx.url)) {
@@ -5103,8 +6195,8 @@ data: [DONE]
     return JSON.stringify(request);
   }
   function translateResponse(ctx, body) {
-    const dst = getAdapter(ctx.dstFamily);
-    const src = getAdapter(ctx.srcFamily);
+    const dst = destinationAdapter(ctx);
+    const src = sourceAdapter(ctx);
     const ir = dst.parseResponse(body);
     return src.serializeResponse(ctx, ctx.stopSequences?.length && !isIRError(ir) ? cutResponse(ir, ctx.stopSequences) : ir);
   }
@@ -5112,16 +6204,16 @@ data: [DONE]
     if (!body) return void 0;
     let stops;
     try {
-      stops = getAdapter(ctx.srcFamily).parseRequest(body).stopSequences?.filter((s) => typeof s === "string" && s.length > 0);
+      stops = sourceAdapter(ctx).parseRequest(body).stopSequences?.filter((s) => typeof s === "string" && s.length > 0);
     } catch {
       return void 0;
     }
     if (!stops?.length) return void 0;
-    return getAdapter(ctx.dstFamily).acceptedStopSequences(ctx, stops).length < stops.length ? stops : void 0;
+    return destinationAdapter(ctx).acceptedStopSequences(ctx, stops).length < stops.length ? stops : void 0;
   }
   function translateErrorResponse(ctx, body, status) {
-    const dst = getAdapter(ctx.dstFamily);
-    const src = getAdapter(ctx.srcFamily);
+    const dst = destinationAdapter(ctx);
+    const src = sourceAdapter(ctx);
     let ir;
     try {
       ir = dst.parseResponse(body);
@@ -5135,8 +6227,8 @@ data: [DONE]
     return src.serializeResponse(ctx, ir);
   }
   function createStreamTranslator(ctx) {
-    const dst = getAdapter(ctx.dstFamily);
-    const src = getAdapter(ctx.srcFamily);
+    const dst = destinationAdapter(ctx);
+    const src = sourceAdapter(ctx);
     const parser = dst.createStreamParser();
     const serializer = src.createStreamSerializer(ctx);
     const cut = ctx.stopSequences?.length ? createStreamCutter(ctx.stopSequences) : (events) => events;
@@ -5625,16 +6717,45 @@ data: [DONE]
   function autoRouteModelFor(providerId) {
     return Object.prototype.hasOwnProperty.call(AUTO_ROUTE_MODELS, providerId) ? AUTO_ROUTE_MODELS[providerId] : void 0;
   }
+  var MAX_LIMIT_WAIT_MS = 60 * 6e4;
+
+  // src/cost.ts
+  function pricedModel(model, providerId) {
+    const undated = (id) => id.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
+    const entry = getModel(model) ?? MODELS.find((m) => undated(m.id) === undated(model));
+    return entry?.providerId === providerId && entry.prices ? entry : void 0;
+  }
+  function costOf(usage, call, at) {
+    if (isLocalServerProvider(call.providerId)) return { microDollars: 0, covered: "local" };
+    if (call.authMethod === "oauth") return { microDollars: 0, covered: "subscription" };
+    const entry = call.model ? pricedModel(call.model, call.providerId) : void 0;
+    const price = entry && priceFor(entry.id, at, usage.inputTokens);
+    if (!price) return null;
+    const { cacheReadTokens: read = 0, cacheWriteTokens: write = 0, cacheWriteLongTokens: long = 0 } = usage;
+    const cost = (usage.inputTokens - read - write - long) * price.input + read * price.cacheRead + write * (price.cacheWrite ?? price.input) + long * (price.cacheWriteLong ?? price.cacheWrite ?? price.input) + usage.outputTokens * price.output;
+    return { microDollars: Math.ceil(Number(cost.toFixed(6))) };
+  }
 
   // src/translate/mobile-entry.ts
   var urlImpl = installURLFallback() ? "fallback" : "native";
   var streams = /* @__PURE__ */ new Map();
   var ccRewriters = /* @__PURE__ */ new Map();
   var nextHandle = 1;
+  function orRefusal(make) {
+    try {
+      return JSON.stringify({ body: make() });
+    } catch (err) {
+      if (err instanceof TranslationError) return JSON.stringify({ error: { code: err.code, message: err.message } });
+      throw err;
+    }
+  }
   var bridge = {
     translateRequest(ctxJson, body) {
       const ctx = JSON.parse(ctxJson);
       return translateRequest(ctx, body);
+    },
+    tryTranslateRequest(ctxJson, body) {
+      return orRefusal(() => translateRequest(JSON.parse(ctxJson), body));
     },
     translateResponse(ctxJson, body) {
       const ctx = JSON.parse(ctxJson);
@@ -5667,22 +6788,21 @@ data: [DONE]
     sameFamily(srcProviderId, dstProviderId) {
       return sameFamily(srcProviderId, dstProviderId);
     },
-    buildTranslationContext(srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body) {
-      const srcFamily = familyOf(srcProviderId);
-      const dstFamily = familyOf(dstProviderId);
-      if (!srcFamily) throw new Error(`byoky: unknown source family for provider "${srcProviderId}"`);
-      if (!dstFamily) throw new Error(`byoky: unknown destination family for provider "${dstProviderId}"`);
-      const ctx = {
-        srcFamily,
-        dstFamily,
-        srcModel: srcModel || void 0,
-        dstModel,
-        dstProviderId,
-        isStreaming,
-        requestId
-      };
-      ctx.stopSequences = stopSequencesToCut(ctx, body);
+    buildTranslationContext(srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body, url) {
+      const ctx = createTranslationContext({ srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body, url });
+      if (!ctx) throw new Error(`byoky: no translation from provider "${srcProviderId}" to "${dstProviderId}"`);
       return JSON.stringify(ctx);
+    },
+    needsTranslation(srcProviderId, dstProviderId, dstModel, url, body) {
+      return needsTranslation({ srcProviderId, dstProviderId, dstModel, url, body });
+    },
+    rewriteTranslatedUrl(ctxJson, overrideBaseUrl) {
+      const ctx = JSON.parse(ctxJson);
+      if (!ctx.dstProviderId) return null;
+      return rewriteProxyUrl(ctx.dstProviderId, ctx.dstModel, ctx.isStreaming, overrideBaseUrl || void 0, ctx.dstDialect);
+    },
+    rewriteSwappedUrl(srcProviderId, url, dstProviderId, model, stream, overrideBaseUrl) {
+      return rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl || void 0, dialectOfRequest(srcProviderId, url) ?? void 0);
     },
     rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl) {
       const override = overrideBaseUrl && overrideBaseUrl.length > 0 ? overrideBaseUrl : void 0;
@@ -5769,13 +6889,12 @@ data: [DONE]
     autoRouteModelFor(providerId) {
       return autoRouteModelFor(providerId) ?? null;
     },
+    costOf(usageJson, providerId, model, authMethod, atMs) {
+      const cost = costOf(JSON.parse(usageJson), { providerId, model: model ?? void 0, authMethod }, new Date(atMs));
+      return cost && JSON.stringify(cost);
+    },
     rewriteRequestModel(dstProviderId, url, body, model) {
-      try {
-        return JSON.stringify({ body: rewriteRequestModel({ dstProviderId, dstModel: model, url }, body) });
-      } catch (err) {
-        if (err instanceof TranslationError) return JSON.stringify({ error: { code: err.code, message: err.message } });
-        throw err;
-      }
+      return orRefusal(() => rewriteRequestModel({ dstProviderId, dstModel: model, url }, body));
     },
     version: "0.5.3",
     urlImpl

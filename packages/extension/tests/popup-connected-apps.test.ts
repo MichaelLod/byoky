@@ -91,7 +91,7 @@ describe('form fields have names, not just placeholders (F064)', () => {
   it('the group editor, for a new group and an existing one', async () => {
     const container = await openConnectedApps();
     const names = () => [...container.querySelectorAll('.form-group input, .form-group select')].map(accessibleName);
-    const expected = ['Group name', 'Provider', 'Credential (optional)', 'Default model (optional)'];
+    const expected = ['Group name', 'Provider', 'Credential (optional)', 'Default model (optional)', 'Backup key (optional)'];
     await run(() => buttonByText(container, '+ New group')!.click());
     expect(names()).toEqual(expected);
     await run(() => buttonByText(container, 'Edit')!.click());
@@ -106,7 +106,7 @@ describe('form fields have names, not just placeholders (F064)', () => {
     const container = await openConnectedApps();
     await run(() => buttonByText(container, 'Set limit')!.click());
     const form = container.querySelector('.allowance-form')!;
-    expect([...form.querySelectorAll('input')].map(accessibleName)).toEqual(['Total token limit', 'OpenAI', 'Anthropic']);
+    expect([...form.querySelectorAll('input')].map(accessibleName)).toEqual(['Monthly cap in US dollars', 'Total token limit', 'OpenAI', 'Anthropic']);
     expect(form.querySelector('fieldset legend')?.textContent).toBe('Per provider');
     expect(form.querySelector('label:not([for])')).toBeNull();
   });

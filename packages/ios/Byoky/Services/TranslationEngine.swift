@@ -416,8 +416,9 @@ final class TranslationEngine {
     /// Build a JSON-encoded TranslationContext for use with translateRequest /
     /// translateResponse / createStreamTranslator. Throws if either provider
     /// is outside a known family — caller is expected to gate on
-    /// shouldTranslate first. `body` is the app's request: core cuts the
-    /// reply at its stop sequences when the destination doesn't take them.
+    /// shouldTranslate or needsTranslation first. `body` is the app's request
+    /// and `url` the one it called: core reads from them which of OpenAI's two
+    /// APIs each side speaks, and what the reply has to know of the request.
     func buildTranslationContext(
         srcProviderId: String,
         dstProviderId: String,
@@ -425,12 +426,43 @@ final class TranslationEngine {
         dstModel: String,
         isStreaming: Bool,
         requestId: String,
-        body: String = ""
+        body: String = "",
+        url: String = ""
     ) throws -> String {
         try invokeString(
             "buildTranslationContext",
-            args: [srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body]
+            args: [srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body, url]
         )
+    }
+
+    /// Whether a request that stays in its provider family has to be
+    /// translated all the same, because one side speaks OpenAI's Responses API
+    /// and the other Chat Completions (core `needsTranslation`). `url` and
+    /// `body` are the app's. False on errors.
+    func needsTranslation(srcProviderId: String, dstProviderId: String, dstModel: String, url: String, body: String) -> Bool {
+        do {
+            return try queue.sync {
+                try ensureLoadedLocked()
+                guard let result = bridge?.invokeMethod("needsTranslation", withArguments: [srcProviderId, dstProviderId, dstModel, url, body]) else {
+                    return false
+                }
+                return pendingException() == nil && result.toBool()
+            }
+        } catch {
+            return false
+        }
+    }
+
+    /// The URL a translated request goes to, on the API its context says.
+    func rewriteTranslatedUrl(contextJson: String, overrideBaseUrl: String? = nil) -> String? {
+        optionalString("rewriteTranslatedUrl", args: [contextJson, overrideBaseUrl ?? ""])
+    }
+
+    /// The URL for a same-family swap, on the API the app called at `url`.
+    func rewriteSwappedUrl(
+        srcProviderId: String, url: String, dstProviderId: String, model: String, stream: Bool, overrideBaseUrl: String? = nil
+    ) -> String? {
+        optionalString("rewriteSwappedUrl", args: [srcProviderId, url, dstProviderId, model, stream, overrideBaseUrl ?? ""])
     }
 
     /// Return JSON-encoded list of model entries for a provider, or "[]"

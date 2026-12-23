@@ -213,6 +213,7 @@ describe('background: the popup still edits routing and limits', () => {
     expect(await restarted.internal('getAllowances')).toEqual({
       allowances: [{ origin: APP, totalLimit: 500, providerLimits: { openai: 400 } }],
       usage: { [APP]: { openai: 2 } },
+      spend: {},
       limitsHold: null,
     });
     const { groups, appGroups } = await restarted.internal('getGroups');
@@ -227,7 +228,7 @@ describe('background: the popup still edits routing and limits', () => {
     expect(await restarted.internal('deleteGroup', { id })).toEqual({ success: true });
 
     const again = await unlocked(restarted.local.data);
-    expect(await again.internal('getAllowances')).toEqual({ allowances: [], usage: {}, limitsHold: null });
+    expect(await again.internal('getAllowances')).toEqual({ allowances: [], usage: {}, spend: {}, limitsHold: null });
     expect(await again.internal('getGroups')).toEqual({ groups: [expect.objectContaining({ id: 'default' })], appGroups: { [APP]: 'default' } });
   });
 
@@ -264,6 +265,7 @@ describe('background: wallets from before routing state was signed', () => {
     expect(await h.internal('getAllowances')).toEqual({
       allowances: ROUTED_111.tokenAllowances,
       usage: ROUTED_111.usageTotals,
+      spend: {},
       limitsHold: null,
     });
     expect(await h.internal('getGroups')).toEqual({ groups: ROUTED_111.groups, appGroups: ROUTED_111.appGroups });

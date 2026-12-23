@@ -1315,6 +1315,7 @@ function createStreamSerializer(ctx: TranslationContext): IRStreamSerializer {
             break;
           }
           case 'thinking_delta':
+          case 'thinking_signature':
             // Gemini has no streaming thinking surface — drop.
             break;
           case 'message_delta':

@@ -12,13 +12,13 @@
 
 ## Decisions
 
-**Keep the parts, derive the sum.** The usage result gains optional `cacheReadTokens`, `cacheWriteTokens` and `cacheWrite1hTokens`. `inputTokens` keeps its meaning (everything), so token limits don't move. New input is the total minus the parts. OpenAI and Gemini report cached tokens as part of the prompt, Anthropic next to it; the parser evens that out.
+**Keep the parts, derive the sum.** The usage result gains optional `cacheReadTokens`, `cacheWriteTokens` and `cacheWriteLongTokens`. `inputTokens` keeps its meaning (everything), so token limits don't move. New input is the total minus the parts. OpenAI and Gemini report cached tokens as part of the prompt, Anthropic next to it; the parser evens that out. GPT-6 also charges for writing to its cache and reports it as `cache_write_tokens` within the prompt (live, 2026-12-23: 9,810 of 9,813 tokens on the first call), so leaving it out would undercount a long prompt by a fifth.
 
 **Whole millionths of a dollar.** Costs are stored as integers in micro-dollars, computed once when the request ends, and rounded up. Decimal fractions would drift between JavaScript, Swift and Kotlin and break shared vectors and signatures.
 
 **Computed in core, on every wallet.** The phones call the calculation through the embedded bundle, so there is one price table and one formula. Android versions without the bundle's engine show tokens only, and the dollar cap can't be set there.
 
-**A total per month next to the lifetime tokens.** `spendTotals = { month: '2026-12', byApp: { origin: microDollars } }` lives in the signed usage part, so a request still costs one signature. Only the current month is kept. A total whose month isn't the current one counts as zero and is replaced with the next write.
+**A total per month next to the lifetime tokens.** `spendTotals = { '2026-12': { origin: microDollars } }` lives in the signed usage part, in the form of the token totals, so the same code counts, checks and salvages it, so a request still costs one signature. Only the current month is kept. A total whose month isn't the current one counts as zero and is replaced with the next write.
 
 **Signing without a migration.** As in `add-key-fallback`, the spending total and the dollar cap are appended to the signed text only when present. A wallet from 1.1.3 has neither and verifies unchanged.
 
