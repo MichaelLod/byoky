@@ -9,4 +9,5 @@ export * from './proxy-utils.js';
 export * from './models.js';
 export * from './list-models.js';
 export * from './routing.js';
+export * from './cost.js';
 export * from './translate/index.js';

@@ -13,6 +13,9 @@ import {
   type Group,
   type GroupBackup,
   type ProviderId,
+  type PricedCall,
+  type RequestCost,
+  type TokenUsage,
   DEFAULT_GROUP_ID,
   encrypt,
   credentialAad,
@@ -24,6 +27,9 @@ import {
   parseUsage,
   detectRequestCapabilities,
   computeAllowanceCheck,
+  costOf,
+  hasPrice,
+  spendMonth,
   shouldEstimateUsage,
   isModelPinnableRequest,
   filterResponseHeaders,
@@ -50,6 +56,7 @@ import {
   LimitedKeys,
   UpstreamRefusal,
   applyResponseTranslation,
+  calledWith,
   buildResponseStreamRewriter,
   fetchWithBackup,
   loggedModel,
@@ -90,6 +97,7 @@ import {
   withHold,
   withUsage,
   type RoutingState,
+  type SpendTotals,
   type UsageTotals,
 } from '../lib/routing-state';
 
@@ -274,6 +282,8 @@ export default defineBackground(() => {
   // takes them in. Allowance checks count them meanwhile. Kept in
   // storage.session too.
   let pendingUsage: UsageTotals = {};
+  /** The same for the estimated spending of the month. */
+  let pendingSpend: SpendTotals = {};
 
   // Unlock and re-authentication (before export) share one lockout, so
   // neither is an unthrottled oracle for the master password.
@@ -368,13 +378,14 @@ export default defineBackground(() => {
   async function restoreRoutingSession() {
     if (!hasSessionStorage) return;
     try {
-      const data = await browser.storage.session.get(['_pendingUsage', ...Object.values(EPOCH_SESSION_KEYS)]);
+      const data = await browser.storage.session.get(['_pendingUsage', '_pendingSpend', ...Object.values(EPOCH_SESSION_KEYS)]);
       for (const kind of Object.keys(epochHighWater) as EpochKind[]) {
         const seen = data[EPOCH_SESSION_KEYS[kind]];
         if (typeof seen === 'number') epochHighWater[kind] = Math.max(epochHighWater[kind], seen);
       }
       // As far as it parses: one app's bad count costs no other app its usage.
       pendingUsage = addUsageTotals(salvageUsage(data._pendingUsage).totals, pendingUsage);
+      pendingSpend = addUsageTotals(salvageUsage(data._pendingSpend).totals, pendingSpend);
     } catch {}
   }
 
@@ -895,11 +906,11 @@ export default defineBackground(() => {
       // The request as logged and charged, and who answered it: both follow
       // the call that served it (below).
       let appRequest: ProxyRequest = msg;
-      let upstreamProviderId = msg.providerId;
+      let call = calledWith(sessionProvider, credential, msg);
 
       // Check the token allowance and hold what this request may use in one
       // step, so a burst of parallel requests can't all pass the check.
-      const reservation = await checkAndReserveAllowance(session.appOrigin, msg.providerId, msg);
+      const reservation = await checkAndReserveAllowance(session.appOrigin, msg.providerId, msg, calledWith(sessionProvider, credential, msg));
       if (!reservation.allowed) {
         await refuse(429, 'QUOTA_EXCEEDED', reservation.reason);
         return;
@@ -913,7 +924,7 @@ export default defineBackground(() => {
       // Counts the reply, once, however often it is asked to.
       let usageRecorded: Promise<void> | undefined;
       const recordUsage = (entryId: string, chunks: string[]) =>
-        (usageRecorded ??= recordProxyUsage(session.appOrigin, appRequest, upstreamProviderId, entryId, responseStatus, responseContentType, chunks.join(''), streamComplete));
+        (usageRecorded ??= recordProxyUsage(session.appOrigin, appRequest, call, entryId, responseStatus, responseContentType, chunks.join(''), streamComplete));
       // Until the response is through and counted: a slow upstream (a
       // reasoning model, a long non-streamed answer) sends nothing for a while.
       const releaseWorker = holdWorker();
@@ -931,7 +942,7 @@ export default defineBackground(() => {
         }
         const use = (called: Upstream) => {
           upstream = called;
-          upstreamProviderId = called.providerId;
+          call = called.call;
           appRequest = called.appUrl === msg.url ? msg : { ...msg, url: called.appUrl };
         };
         use(upstream);
@@ -973,7 +984,7 @@ export default defineBackground(() => {
         // went upstream, so nothing is charged; finally only releases the hold.
         if (upstreamAbort.signal.aborted) return;
         fetchSent = true;
-        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, msg), limitedKeys, upstreamAbort.signal);
+        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, msg, { pricedOnly: reservation.capped }), limitedKeys, upstreamAbort.signal);
         use(served.upstream);
         const { response } = served;
         const { translation } = served.upstream;
@@ -1102,7 +1113,7 @@ export default defineBackground(() => {
           error: { code: 'PROXY_ERROR', message: 'Proxy request failed' },
         });
       } finally {
-        // Usage is read from the *destination* format (upstreamProviderId),
+        // Usage is read from the *destination* format (call.providerId),
         // since the chunks hold the untranslated upstream body. Recorded even
         // when the stream was cut off or a later step failed: the provider
         // billed it either way (a complete reply is counted already, above).
@@ -1114,7 +1125,7 @@ export default defineBackground(() => {
           } else if (fetchSent && upstreamAbort.signal.aborted) {
             // Cancelled before the response headers (for a non-streaming
             // reply that's until generation ends): the provider still bills.
-            await chargeCancelledRequest(session, appRequest);
+            await chargeCancelledRequest(session, appRequest, call);
           }
         } catch { /* usage bookkeeping must not break the response */ }
         reservation.release();
@@ -1642,7 +1653,7 @@ export default defineBackground(() => {
           resetIdleTimer();
           ensureWalletUpgraded().catch(() => {});
           // Count what finished while the wallet was locked.
-          if (Object.keys(pendingUsage).length > 0) commitPendingUsage().catch(() => {});
+          if (Object.keys(pendingUsage).length > 0 || Object.keys(pendingSpend).length > 0) commitPendingUsage().catch(() => {});
           // Other open wallet views leave their unlock screen.
           browser.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: 'sessionChanged' }).catch(() => {});
           processPendingAfterUnlock();
@@ -1982,10 +1993,11 @@ export default defineBackground(() => {
         // limitsHold: apps are paused until the user resumes them, after a
         // part of this state failed its integrity check.
         const state = await readWalletState();
-        if (!state) return { allowances: [], usage: {}, limitsHold: null };
+        if (!state) return { allowances: [], usage: {}, spend: {}, limitsHold: null };
         return {
           allowances: state.routing.allowances,
           usage: addUsageTotals(state.usage, pendingUsage),
+          spend: spendThisMonth(addUsageTotals(state.spend, pendingSpend)),
           limitsHold: state.routing.hold ?? null,
         };
       }
@@ -2266,6 +2278,7 @@ export default defineBackground(() => {
       return;
     }
 
+    const call: PricedCall = { providerId: msg.providerId, model: loggedModel(msg), authMethod: 'oauth' };
     let bridgeResponded = false;
     let status = 0;
     let contentType = '';
@@ -2283,7 +2296,7 @@ export default defineBackground(() => {
     let usageRecorded: Promise<void> | undefined;
     const recordUsage = (entry: Promise<string>) =>
       (usageRecorded ??= entry.then((logEntryId) =>
-        recordProxyUsage(session.appOrigin, appRequest, msg.providerId, logEntryId, status, contentType, chunks.join(''), complete)));
+        recordProxyUsage(session.appOrigin, appRequest, call, logEntryId, status, contentType, chunks.join(''), complete)));
 
     // Resolves once the request is over, however it ended, so the caller's
     // allowance reservation lasts as long as the request does.
@@ -2441,7 +2454,7 @@ export default defineBackground(() => {
     if (logEntry) {
       await recordUsage(logEntry).catch(() => {});
     } else if (appCancelled) {
-      await chargeCancelledRequest(session, appRequest).catch(() => {});
+      await chargeCancelledRequest(session, appRequest, call).catch(() => {});
     }
   }
 
@@ -2871,7 +2884,7 @@ export default defineBackground(() => {
           relocateExisting: isThirdParty,
         });
 
-        const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest);
+        const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest, upstream.call);
         if (!reservation.allowed) {
           const refusal = allowanceRefusal(requestId, reservation.reason);
           await logRefused(refusal.status as number, refusal.code as string, reservation.reason);
@@ -2914,7 +2927,7 @@ export default defineBackground(() => {
               if (!outputTokens) outputTokens = Math.ceil(responseChars / 4);
             }
             const logId = await logRequest(session, appRequest, status);
-            await updateLogEntry(logId, { inputTokens, outputTokens, model: loggedModel(appRequest) });
+            await updateLogEntry(logId, { inputTokens, outputTokens, model: loggedModel(appRequest), covered: 'subscription' });
             browser.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: 'usageUpdated' }).catch(() => {});
             await addUsage(session.appOrigin, providerId, (inputTokens ?? 0) + (outputTokens ?? 0));
           };
@@ -2947,7 +2960,7 @@ export default defineBackground(() => {
 
       // Check the allowance and hold what this request may use in one step,
       // as on the page path.
-      const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest);
+      const reservation = await checkAndReserveAllowance(session.appOrigin, providerId, appRequest, upstream.call);
       if (!reservation.allowed) {
         const refusal = allowanceRefusal(requestId, reservation.reason);
         await logRefused(refusal.status as number, refusal.code as string, reservation.reason);
@@ -2962,7 +2975,7 @@ export default defineBackground(() => {
       try {
         // `signal` stops the upstream call when the client hangs up; the
         // finally below still charges what it used.
-        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, request, { fitToModel: true }), limitedKeys, signal);
+        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, request, { fitToModel: true, pricedOnly: reservation.capped }), limitedKeys, signal);
         upstream = served.upstream;
         appRequest = loggedAs(upstream);
         const { response } = served;
@@ -3074,7 +3087,7 @@ export default defineBackground(() => {
         // cut off or a later step failed: the provider billed it either way.
         // The hold is released only once the usage is counted.
         if (logEntryId) {
-          await recordProxyUsage(session.appOrigin, appRequest, upstream.providerId, logEntryId, responseStatus, responseContentType, chunks.join(''), complete)
+          await recordProxyUsage(session.appOrigin, appRequest, upstream.call, logEntryId, responseStatus, responseContentType, chunks.join(''), complete)
             .catch(() => {});
         }
         reservation.release();
@@ -3264,11 +3277,16 @@ export default defineBackground(() => {
   const limitedKeys = new LimitedKeys();
 
   /** The call for the backup of `sp`'s group; null without a usable one. */
-  async function prepareBackup(sp: SessionProvider, req: AppRequest, opts?: { fitToModel?: boolean }): Promise<Upstream | null> {
+  async function prepareBackup(sp: SessionProvider, req: AppRequest, opts: {
+    fitToModel?: boolean;
+    /** The app has a dollar cap, which only a model with a known price can be held to. */
+    pricedOnly?: boolean;
+  }): Promise<Upstream | null> {
     const route = sp.backup;
     if (!route) return null;
     const credential = (await getStoredCredentials()).find((c) => c.id === route.credentialId);
-    return credential ? prepareUpstream(req, route, credential, await decryptCredentialKey(credential), opts) : null;
+    if (!credential || (opts.pricedOnly && !hasPrice(calledWith(route, credential, req), new Date()))) return null;
+    return prepareUpstream(req, route, credential, await decryptCredentialKey(credential), opts);
   }
 
   async function logRequest(
@@ -3376,7 +3394,7 @@ export default defineBackground(() => {
 
   async function updateLogEntry(
     entryId: string,
-    updates: { inputTokens?: number; outputTokens?: number; model?: string },
+    updates: { inputTokens?: number; outputTokens?: number; model?: string; cost?: number; covered?: RequestLogEntry['covered'] },
   ) {
     await serializedStorage(async () => {
       const data = await browser.storage.local.get('requestLog');
@@ -3386,6 +3404,8 @@ export default defineBackground(() => {
       if (updates.inputTokens != null) entry.inputTokens = updates.inputTokens;
       if (updates.outputTokens != null) entry.outputTokens = updates.outputTokens;
       if (updates.model) entry.model = updates.model;
+      if (updates.cost != null) entry.cost = updates.cost;
+      if (updates.covered) entry.covered = updates.covered;
       await browser.storage.local.set({ requestLog: log });
     });
   }
@@ -3406,11 +3426,12 @@ export default defineBackground(() => {
   // key (lib/routing-state.ts); a wallet that had none yet seeds them from
   // the log when its state is first signed.
 
-  function addUsage(origin: string, providerId: string, tokens: number): Promise<void> {
+  function addUsage(origin: string, providerId: string, tokens: number, cost?: RequestCost): Promise<void> {
     // NaN or Infinity never gets in: it can't be signed, and it would hold
     // back every app's usage with it.
     if (!toTokenCount(tokens)) return Promise.resolve();
     pendingUsage = withUsage(pendingUsage, origin, providerId, tokens);
+    if (cost?.microDollars) pendingSpend = withUsage(pendingSpend, spendMonth(new Date()), origin, cost.microDollars);
     persistPendingUsage();
     return commitPendingUsage();
   }
@@ -3421,17 +3442,25 @@ export default defineBackground(() => {
    * pending until the next unlock.
    */
   async function commitPendingUsage(): Promise<void> {
-    let taken: UsageTotals | undefined;
+    let taken: { usage: UsageTotals; spend: SpendTotals } | undefined;
     try {
       await changeWalletState((state) => {
-        if (Object.keys(pendingUsage).length === 0) return { result: undefined };
-        taken = pendingUsage;
+        if (Object.keys(pendingUsage).length === 0 && Object.keys(pendingSpend).length === 0) return { result: undefined };
+        taken = { usage: pendingUsage, spend: pendingSpend };
         pendingUsage = {};
-        return { usage: addUsageTotals(state.usage, taken), result: undefined };
+        pendingSpend = {};
+        return {
+          usage: addUsageTotals(state.usage, taken.usage),
+          spend: currentMonthOnly(addUsageTotals(state.spend, taken.spend)),
+          result: undefined,
+        };
       });
     } catch (err) {
       // Not written: they are counted with the next write.
-      if (taken) pendingUsage = addUsageTotals(taken, pendingUsage);
+      if (taken) {
+        pendingUsage = addUsageTotals(taken.usage, pendingUsage);
+        pendingSpend = addUsageTotals(taken.spend, pendingSpend);
+      }
       throw err;
     } finally {
       if (taken) persistPendingUsage();
@@ -3440,13 +3469,27 @@ export default defineBackground(() => {
 
   function persistPendingUsage() {
     if (!hasSessionStorage) return;
-    browser.storage.session.set({ _pendingUsage: pendingUsage }).catch(() => {});
+    browser.storage.session.set({ _pendingUsage: pendingUsage, _pendingSpend: pendingSpend }).catch(() => {});
+  }
+
+  /** What each app has spent this month: a total of another month counts for nothing. */
+  function spendThisMonth(spend: SpendTotals): Record<string, number> {
+    const month = spendMonth(new Date());
+    return Object.hasOwn(spend, month) ? spend[month] : {};
+  }
+
+  function currentMonthOnly(spend: SpendTotals): SpendTotals {
+    const month = spendMonth(new Date());
+    return Object.hasOwn(spend, month) ? { [month]: spend[month] } : {};
   }
 
   // Tokens in-flight requests may still use, per app and provider.
   const reservedTokens = new Map<string, Map<string, number>>();
+  // ... and what they may cost, per app.
+  const reservedSpend = new Map<string, number>();
 
-  function reserveTokens(origin: string, providerId: string, tokens: number): () => void {
+  function reserve(origin: string, providerId: string, tokens: number, microDollars: number): () => void {
+    reservedSpend.set(origin, (reservedSpend.get(origin) ?? 0) + microDollars);
     const app = reservedTokens.get(origin) ?? new Map<string, number>();
     reservedTokens.set(origin, app);
     app.set(providerId, (app.get(providerId) ?? 0) + tokens);
@@ -3458,6 +3501,9 @@ export default defineBackground(() => {
       if (left > 0) app.set(providerId, left);
       else app.delete(providerId);
       if (app.size === 0) reservedTokens.delete(origin);
+      const spend = (reservedSpend.get(origin) ?? 0) - microDollars;
+      if (spend > 0) reservedSpend.set(origin, spend);
+      else reservedSpend.delete(origin);
     };
   }
 
@@ -3473,11 +3519,15 @@ export default defineBackground(() => {
     origin: string,
     providerId: string,
     req: ProxyRequest,
-  ): Promise<{ allowed: true; release: () => void } | { allowed: false; reason: string }> {
+    call: PricedCall,
+  ): Promise<{ allowed: true; release: () => void; capped: boolean } | { allowed: false; reason: string }> {
+    const now = new Date();
+    const estimate = estimateRequest(req);
+    const cost = costOf(estimate, call, now);
     const key = await walletMacKey();
     if (!key) return { allowed: false, reason: noWalletKeyError() };
     return serializedStorage(async () => {
-      const { routing, usage } = await loadWalletState(key);
+      const { routing, usage, spend } = await loadWalletState(key);
       if (routing.hold) return { allowed: false as const, reason: LIMITS_HOLD_MESSAGE };
       const allowance = routing.allowances.find((a) => a.origin === origin);
       if (allowance) {
@@ -3488,23 +3538,41 @@ export default defineBackground(() => {
           inputTokens: tokens,
           outputTokens: 0,
         }));
-        const check = computeAllowanceCheck(allowance, entries, providerId);
+        const spent = (totals: SpendTotals) => {
+          const month = spendThisMonth(totals);
+          return Object.hasOwn(month, origin) ? month[origin] : 0;
+        };
+        const check = computeAllowanceCheck(allowance, entries, providerId, {
+          microDollars: spent(spend) + spent(pendingSpend) + (reservedSpend.get(origin) ?? 0),
+          // A request that names no model (a model list) costs nothing.
+          ...(cost === null && call.model ? { unpricedModel: call.model } : {}),
+          resetsOn: new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }),
+        });
         if (!check.allowed) return { allowed: false as const, reason: check.reason ?? 'Token allowance exceeded' };
       }
-      return { allowed: true as const, release: reserveTokens(origin, providerId, estimateRequestTokens(req)) };
+      return {
+        allowed: true as const,
+        release: reserve(origin, providerId, estimate.inputTokens + estimate.outputTokens, cost?.microDollars ?? 0),
+        capped: allowance?.monthlyLimit !== undefined,
+      };
     });
   }
 
   /** A request the app cancelled before any response: charge its estimate. */
-  async function chargeCancelledRequest(session: Session, req: ProxyRequest) {
-    const inputTokens = req.body && !req.bodyEncoding ? Math.ceil(req.body.length / 4) : 0;
-    const outputTokens = Math.max(0, estimateRequestTokens(req) - inputTokens);
+  async function chargeCancelledRequest(session: Session, req: ProxyRequest, call: PricedCall) {
+    const { inputTokens, outputTokens } = estimateRequest(req);
+    const cost = costOf({ inputTokens, outputTokens }, call, new Date());
     const logEntryId = await logRequest(session, req, 499);
-    await updateLogEntry(logEntryId, { inputTokens, outputTokens, model: loggedModel(req) });
-    await addUsage(session.appOrigin, req.providerId, inputTokens + outputTokens);
+    await updateLogEntry(logEntryId, { inputTokens, outputTokens, model: loggedModel(req), ...loggedCost(cost) });
+    await addUsage(session.appOrigin, req.providerId, inputTokens + outputTokens, cost);
   }
 
-  // The most output tokens a request's estimate counts (estimateRequestTokens).
+  /** A cost as the log keeps it. */
+  function loggedCost(cost: RequestCost): Pick<RequestLogEntry, 'cost' | 'covered'> {
+    return cost === null ? {} : 'covered' in cost ? { covered: cost.covered } : { cost: cost.microDollars };
+  }
+
+  // The most output tokens a request's estimate counts (estimateRequest).
   const MAX_OUTPUT_ESTIMATE = 1_000_000;
 
   /**
@@ -3515,8 +3583,8 @@ export default defineBackground(() => {
    * the estimate unsignable. Same rule on iOS and Android, whose JSON
    * parsers refuse 1e400 outright.
    */
-  function estimateRequestTokens(req: ProxyRequest): number {
-    if (!req.body || req.bodyEncoding) return 0;
+  function estimateRequest(req: ProxyRequest): TokenUsage {
+    if (!req.body || req.bodyEncoding) return { inputTokens: 0, outputTokens: 0 };
     let maxOutput = 0;
     try {
       const body = JSON.parse(req.body) as Record<string, unknown>;
@@ -3527,7 +3595,7 @@ export default defineBackground(() => {
         }
       }
     } catch { /* not JSON: count the prompt only */ }
-    return Math.ceil(req.body.length / 4) + maxOutput;
+    return { inputTokens: Math.ceil(req.body.length / 4), outputTokens: maxOutput };
   }
 
   // How long the end of a reply waits for its usage to be written. Storage
@@ -3549,7 +3617,7 @@ export default defineBackground(() => {
   async function recordProxyUsage(
     origin: string,
     req: ProxyRequest,
-    upstreamProviderId: string,
+    call: PricedCall,
     logEntryId: string,
     status: number,
     contentType: string,
@@ -3558,7 +3626,7 @@ export default defineBackground(() => {
   ) {
     const model = loggedModel(req);
     const ok = status >= 200 && status < 300;
-    const parsed = ok ? parseUsage(upstreamProviderId, responseText) : undefined;
+    const parsed = ok ? parseUsage(call.providerId, responseText) : undefined;
     let inputTokens = parsed?.inputTokens;
     let outputTokens = parsed?.outputTokens;
     // A successful generation whose usage we can't read, or a stream cut off
@@ -3566,19 +3634,21 @@ export default defineBackground(() => {
     // way), so allowances can't be dodged by cancelling early. Embeddings,
     // images, audio, token counting and model lists aren't estimated. Same
     // rule on iOS and Android.
-    if (ok && shouldEstimateUsage(upstreamProviderId, req.url, contentType) && (!parsed || !complete)) {
+    if (ok && shouldEstimateUsage(call.providerId, req.url, contentType) && (!parsed || !complete)) {
       // An encoded (binary) body's length says nothing about its tokens.
       if (!inputTokens && !req.bodyEncoding) inputTokens = Math.ceil((req.body?.length ?? 0) / 4);
       if (!outputTokens) outputTokens = Math.ceil(responseText.length / 4);
     }
-    if (inputTokens != null || outputTokens != null || model) {
-      await updateLogEntry(logEntryId, { inputTokens, outputTokens, model });
+    const used = inputTokens != null || outputTokens != null;
+    const cost = used ? costOf({ ...parsed, inputTokens: inputTokens ?? 0, outputTokens: outputTokens ?? 0 }, call, new Date()) : null;
+    if (used || model) {
+      await updateLogEntry(logEntryId, { inputTokens, outputTokens, model, ...loggedCost(cost) });
       browser.runtime.sendMessage({
         type: 'BYOKY_INTERNAL',
         action: 'usageUpdated',
       }).catch(() => {});
     }
-    await addUsage(origin, req.providerId, (inputTokens ?? 0) + (outputTokens ?? 0));
+    await addUsage(origin, req.providerId, (inputTokens ?? 0) + (outputTokens ?? 0), cost);
   }
 
   async function getSessionUsage(sessionId: string) {
@@ -3862,8 +3932,9 @@ export default defineBackground(() => {
     trustEpochHighWater = 0;
     for (const kind of Object.keys(epochHighWater) as EpochKind[]) epochHighWater[kind] = 0;
     pendingUsage = {};
+    pendingSpend = {};
     if (hasSessionStorage) {
-      browser.storage.session.remove(['_trustEpoch', ...Object.values(EPOCH_SESSION_KEYS), '_pendingUsage']).catch(() => {});
+      browser.storage.session.remove(['_trustEpoch', ...Object.values(EPOCH_SESSION_KEYS), '_pendingUsage', '_pendingSpend']).catch(() => {});
     }
   }
 
@@ -3923,6 +3994,7 @@ export default defineBackground(() => {
   interface WalletState {
     routing: RoutingState;
     usage: UsageTotals;
+    spend: SpendTotals;
     routingEpoch: number;
     usageEpoch: number;
   }
@@ -3947,7 +4019,7 @@ export default defineBackground(() => {
     }
     if (!usageRead.intact) {
       usageEpoch = nextEpoch('usage', usageRead.epoch);
-      Object.assign(write, await signUsageState(usageRead.totals, key, usageEpoch));
+      Object.assign(write, await signUsageState(usageRead.totals, key, usageEpoch, usageRead.spend));
     }
     if (Object.keys(write).length > 0) await browser.storage.local.set(write);
     noteEpoch('routing', routingEpoch);
@@ -3955,7 +4027,7 @@ export default defineBackground(() => {
     // Open sessions follow the reset groups too. Not awaited: it reads this
     // state again, after this storage section.
     if (!routingRead.intact) refreshSessionProviders().catch(() => {});
-    return { routing, usage: usageRead.totals, routingEpoch, usageEpoch };
+    return { routing, usage: usageRead.totals, spend: usageRead.spend ?? {}, routingEpoch, usageEpoch };
   }
 
   /** The verified routing and usage state, or null without the wallet key. */
@@ -3965,7 +4037,7 @@ export default defineBackground(() => {
     return serializedStorage(() => loadWalletState(key));
   }
 
-  type WalletStateChange<T> = { routing?: RoutingState; usage?: UsageTotals; result: T };
+  type WalletStateChange<T> = { routing?: RoutingState; usage?: UsageTotals; spend?: SpendTotals; result: T };
 
   /**
    * Change the routing or usage state: `change` gets the verified state and
@@ -3978,16 +4050,16 @@ export default defineBackground(() => {
     if (!key) return null;
     return serializedStorage(async () => {
       const state = await loadWalletState(key);
-      const { routing, usage, result } = change(state);
-      if (!routing && !usage) return { result };
+      const { routing, usage, spend, result } = change(state);
+      if (!routing && !usage && !spend) return { result };
       const routingEpoch = nextEpoch('routing', state.routingEpoch);
       const usageEpoch = nextEpoch('usage', state.usageEpoch);
       await browser.storage.local.set({
         ...(routing ? await signRoutingState(routing, key, routingEpoch) : {}),
-        ...(usage ? await signUsageState(usage, key, usageEpoch) : {}),
+        ...(usage || spend ? await signUsageState(usage ?? state.usage, key, usageEpoch, spend ?? state.spend) : {}),
       });
       if (routing) noteEpoch('routing', routingEpoch);
-      if (usage) noteEpoch('usage', usageEpoch);
+      if (usage || spend) noteEpoch('usage', usageEpoch);
       return { result };
     });
   }
@@ -4022,15 +4094,19 @@ export default defineBackground(() => {
 
   /** Start counting the app's usage from zero again. */
   async function resetAppUsage(origin: string): Promise<{ success?: boolean; error?: string }> {
-    const changed = await changeWalletState(({ usage }) => {
-      // Tokens still pending for it go too.
-      if (Object.hasOwn(pendingUsage, origin)) {
-        pendingUsage = Object.fromEntries(Object.entries(pendingUsage).filter(([o]) => o !== origin));
-        persistPendingUsage();
-      }
-      return Object.hasOwn(usage, origin)
-        ? { usage: Object.fromEntries(Object.entries(usage).filter(([o]) => o !== origin)), result: undefined }
-        : { result: undefined };
+    const changed = await changeWalletState(({ usage, spend }) => {
+      const without = (counts: Record<string, unknown>) => Object.fromEntries(Object.entries(counts).filter(([o]) => o !== origin));
+      const unspent = (totals: SpendTotals) => Object.fromEntries(Object.entries(totals).map(([month, apps]) => [month, without(apps)])) as SpendTotals;
+      // What is still pending for it goes too.
+      pendingUsage = without(pendingUsage) as UsageTotals;
+      pendingSpend = unspent(pendingSpend);
+      persistPendingUsage();
+      const spent = Object.values(spend).some((apps) => Object.hasOwn(apps, origin));
+      return {
+        ...(Object.hasOwn(usage, origin) ? { usage: without(usage) as UsageTotals } : {}),
+        ...(spent ? { spend: unspent(spend) } : {}),
+        result: undefined,
+      };
     });
     return changed ? { success: true } : { error: noWalletKeyError() };
   }

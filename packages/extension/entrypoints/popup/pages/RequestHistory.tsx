@@ -1,4 +1,5 @@
 import { useWalletStore } from '../store';
+import { costText, sumCosts } from '../utils/cost';
 import { PROVIDERS, familyOf, type CredentialMeta, type RequestLogEntry } from '@byoky/core';
 
 // The log keeps the last 500 requests, so older days show up too.
@@ -68,6 +69,7 @@ export function RequestHistory() {
             const route = routeOf(entry);
             const model = modelOf(entry);
             const backup = backupReason(entry, credentials);
+            const cost = entry.status < 400 ? costText(sumCosts([entry])) : '';
             const isError = entry.status >= 400;
             const isRateLimit = entry.status === 429;
             const statusClass = isError ? (isRateLimit ? 'rate-limited' : 'failed') : '';
@@ -93,6 +95,7 @@ export function RequestHistory() {
                     {model && <>{model} &middot;{' '}</>}
                     {entry.appOrigin} &middot;{' '}
                     {formatWhen(entry.timestamp)}
+                    {cost && <> &middot; {cost}</>}
                   </div>
                   {backup && (
                     <div className="log-meta">

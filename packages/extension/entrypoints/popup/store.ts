@@ -37,6 +37,8 @@ interface WalletState {
   tokenAllowances: TokenAllowance[];
   /** Lifetime tokens per app origin and provider, which allowances are checked against. */
   tokenUsage: Record<string, Record<string, number>>;
+  /** Estimated spending per app this month, in millionths of a dollar. */
+  appSpend: Record<string, number>;
   groups: Group[];
   appGroups: AppGroups;
   showRetiredFeaturesNotice: boolean;
@@ -142,6 +144,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   trustedSites: [],
   tokenAllowances: [],
   tokenUsage: {},
+  appSpend: {},
   groups: [],
   appGroups: {},
   showRetiredFeaturesNotice: false,
@@ -514,6 +517,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
       trustedSites: [],
       tokenAllowances: [],
   tokenUsage: {},
+  appSpend: {},
       groups: [],
       appGroups: {},
       showRetiredFeaturesNotice: false,
@@ -569,6 +573,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
       showTrustResetNotice: get().showTrustResetNotice || trustedResult.trustReset === true,
       tokenAllowances: (allowanceResult.allowances ?? []) as TokenAllowance[],
       tokenUsage: (allowanceResult.usage ?? {}) as Record<string, Record<string, number>>,
+      appSpend: (allowanceResult.spend ?? {}) as Record<string, number>,
       limitsHold: allowanceResult.limitsHold === 'settings' || allowanceResult.limitsHold === 'usage'
         ? allowanceResult.limitsHold
         : null,

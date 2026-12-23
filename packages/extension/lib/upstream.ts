@@ -16,6 +16,7 @@ import {
   injectStreamUsageOptions,
   isBackupStatus,
   isChatCompletionsEndpoint,
+  isModelPinnableRequest,
   limitWaitMs,
   needsTranslation,
   parseModel,
@@ -29,6 +30,7 @@ import {
   translateResponse,
   validateProxyUrl,
   type Credential,
+  type PricedCall,
   type ProxyRequest,
   type RequestLogEntry,
   type SerializedFormDataEntry,
@@ -52,6 +54,7 @@ export interface Upstream {
   credential: Credential;
   /** Who is called: the destination of a routed request, else the app's provider. */
   providerId: string;
+  call: PricedCall;
   /** Set when the reply has to be translated back. */
   translation?: SessionTranslation;
   /** The app's URL with the credential's own host in place of a placeholder: what is logged. */
@@ -151,6 +154,7 @@ export function prepareUpstream(
     route,
     credential,
     providerId,
+    call: calledWith(route, credential, req),
     ...(translation ? { translation } : {}),
     appUrl,
     url,
@@ -158,6 +162,17 @@ export function prepareUpstream(
     headers: buildHeaders(providerId, req.headers, apiKey, credential.authMethod),
     body,
     bodyEncoding: req.bodyEncoding,
+  };
+}
+
+/** Whom `route` calls for `req` and with which model: what the price and a provider's limit go by. */
+export function calledWith(route: SessionRoute, credential: Pick<Credential, 'authMethod'>, req: Pick<AppRequest, 'providerId' | 'url' | 'body' | 'bodyEncoding'>): PricedCall {
+  // Embeddings, audio and the like keep the app's model (rewriteRequestModel).
+  const pinned = isModelPinnableRequest(req.url) ? routedModel(route) : undefined;
+  return {
+    providerId: route.translation?.dstProviderId ?? route.swap?.dstProviderId ?? req.providerId,
+    model: pinned ?? loggedModel(req),
+    authMethod: credential.authMethod,
   };
 }
 
@@ -183,9 +198,8 @@ export type BackupReason = NonNullable<RequestLogEntry['backupFor']>;
 export class LimitedKeys {
   private readonly until = new Map<string, number>();
 
-  private id(upstream: Upstream): string {
-    const model = upstream.translation?.dstModel ?? routedModel(upstream.route) ?? loggedModel({ url: upstream.appUrl, body: upstream.body, bodyEncoding: upstream.bodyEncoding });
-    return JSON.stringify([upstream.credential.id, model ?? null]);
+  private id({ credential, call }: Upstream): string {
+    return JSON.stringify([credential.id, call.model ?? null]);
   }
 
   has(upstream: Upstream): boolean {

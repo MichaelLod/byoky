@@ -337,6 +337,13 @@ export interface RequestLogEntry {
   error?: string;
   inputTokens?: number;
   outputTokens?: number;
+  /**
+   * Its estimated cost in millionths of a dollar, at the list prices of that
+   * day. Absent when the wallet knows no price.
+   */
+  cost?: number;
+  /** Why it cost nothing extra: a subscription's token, or a server on the user's machine. */
+  covered?: 'subscription' | 'local';
   /** Model the SDK requested (extracted from the original request body). */
   model?: string;
   /**
@@ -400,6 +407,8 @@ export interface TokenAllowance {
   origin: string;
   totalLimit?: number;
   providerLimits?: Record<string, number>;
+  /** What the app may spend in a calendar month, in millionths of a dollar (see cost.ts). */
+  monthlyLimit?: number;
 }
 
 // --- Groups (alias layer) ---

@@ -106,7 +106,7 @@ describe('form fields have names, not just placeholders (F064)', () => {
     const container = await openConnectedApps();
     await run(() => buttonByText(container, 'Set limit')!.click());
     const form = container.querySelector('.allowance-form')!;
-    expect([...form.querySelectorAll('input')].map(accessibleName)).toEqual(['Total token limit', 'OpenAI', 'Anthropic']);
+    expect([...form.querySelectorAll('input')].map(accessibleName)).toEqual(['Monthly cap in US dollars', 'Total token limit', 'OpenAI', 'Anthropic']);
     expect(form.querySelector('fieldset legend')?.textContent).toBe('Per provider');
     expect(form.querySelector('label:not([for])')).toBeNull();
   });

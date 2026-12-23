@@ -12,6 +12,7 @@ import { ProviderIcon } from '../components/ProviderIcon';
 import { Modal } from '../components/Modal';
 import { describeOrigin } from '../utils/origin';
 import { askedForText, modelUsage } from '../utils/model-usage';
+import { costText, sumCosts } from '../utils/cost';
 import { useFormInUse } from '../hooks/useFormInUse';
 
 function formatTokens(n: number): string {
@@ -24,6 +25,7 @@ interface Usage {
   requests: number;
   inputTokens: number;
   outputTokens: number;
+  entries: LogEntry[];
 }
 
 /** credentialId: the key that served the request, recorded by the background (WP-A F033). */
@@ -49,8 +51,9 @@ function attribute(entry: LogEntry, credentials: CredentialMeta[]): Attribution 
 }
 
 function addTo(map: Map<string, Usage>, key: string, entry: LogEntry) {
-  const usage = map.get(key) ?? { requests: 0, inputTokens: 0, outputTokens: 0 };
+  const usage = map.get(key) ?? { requests: 0, inputTokens: 0, outputTokens: 0, entries: [] };
   usage.requests++;
+  usage.entries.push(entry);
   usage.inputTokens += entry.inputTokens ?? 0;
   usage.outputTokens += entry.outputTokens ?? 0;
   map.set(key, usage);
@@ -295,6 +298,9 @@ function CredentialCard({ cred, usage, shared, onOpenStats, onRemove }: Credenti
             <span className="usage-mini-tag">output</span>
           </span>
         </span>
+        {hasUsage && sumCosts(usage!.entries).priced > 0 && (
+          <span className="usage-mini-shared">{costText(sumCosts(usage!.entries))} estimated</span>
+        )}
         {shared && shared.requests > 0 && (
           <span className="usage-mini-shared">
             +{shared.requests} earlier, all {provider?.name ?? cred.providerId} keys
@@ -357,20 +363,22 @@ function CredentialStats({ cred, credentials, requestLog }: {
     return { filtered: mine, sharedCount: shared };
   }, [requestLog, range, cred.id, cred.providerId, credentials]);
 
-  const byApp = new Map<string, { origin: string; requests: number; inputTokens: number; outputTokens: number }>();
+  const byApp = new Map<string, { origin: string; inputTokens: number; outputTokens: number; requests: number; entries: LogEntry[] }>();
   let totalInput = 0;
   let totalOutput = 0;
   for (const e of filtered) {
     totalInput += e.inputTokens ?? 0;
     totalOutput += e.outputTokens ?? 0;
-    const a = byApp.get(e.appOrigin) ?? { origin: e.appOrigin, requests: 0, inputTokens: 0, outputTokens: 0 };
+    const a = byApp.get(e.appOrigin) ?? { origin: e.appOrigin, requests: 0, inputTokens: 0, outputTokens: 0, entries: [] };
     a.requests++;
+    a.entries.push(e);
     a.inputTokens += e.inputTokens ?? 0;
     a.outputTokens += e.outputTokens ?? 0;
     byApp.set(e.appOrigin, a);
   }
   const apps = [...byApp.values()].sort((a, b) => (b.inputTokens + b.outputTokens) - (a.inputTokens + a.outputTokens));
   const models = modelUsage(filtered);
+  const cost = sumCosts(filtered);
 
   return (
     <>
@@ -411,6 +419,18 @@ function CredentialStats({ cred, credentials, requestLog }: {
         </div>
       </div>
 
+      {costText(cost) && (
+        <div className="card usage-card">
+          <div className="card-header" style={{ marginBottom: 0 }}>
+            <span className="card-title">Estimated cost</span>
+            <span className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>{costText(cost)}</span>
+          </div>
+          <div className="card-subtitle" style={{ marginTop: '4px' }}>
+            {costNote(cost, provider?.name ?? cred.providerId)}
+          </div>
+        </div>
+      )}
+
       {filtered.length === 0 && <div className="empty-state"><p>No usage in this period.</p></div>}
 
       {models.length > 0 && (
@@ -424,7 +444,10 @@ function CredentialStats({ cred, credentials, requestLog }: {
                     <div className="usage-model-name">{m.model}</div>
                     {m.askedFor.length > 0 && <div className="usage-model-asked">{askedForText(m.askedFor)}</div>}
                   </div>
-                  <span className="usage-model-tokens">{formatTokens(m.tokens)}</span>
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <span className="usage-model-tokens">{formatTokens(m.tokens)}</span>
+                    <div className="card-subtitle">{costText(m.cost)}</div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -447,6 +470,7 @@ function CredentialStats({ cred, credentials, requestLog }: {
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
                   <div className="mono" style={{ fontSize: '14px', fontWeight: 500 }}>{formatTokens(a.inputTokens + a.outputTokens)}</div>
                   <div className="card-subtitle">tokens</div>
+                  <div className="card-subtitle">{costText(sumCosts(a.entries))}</div>
                 </div>
               </div>
             </div>
@@ -455,4 +479,14 @@ function CredentialStats({ cred, credentials, requestLog }: {
       )}
     </>
   );
+}
+
+/** What an estimate is, and what it leaves out. */
+function costNote(cost: ReturnType<typeof sumCosts>, provider: string): string {
+  if (cost.covered.subscription && !cost.priced && !cost.unpriced) return 'Covered by the Claude subscription.';
+  if (cost.covered.local && !cost.priced && !cost.unpriced) return 'Runs on your own machine.';
+  const missing = cost.unpriced > 0
+    ? `${cost.unpriced} ${cost.unpriced === 1 ? 'request has' : 'requests have'} no known price and ${cost.unpriced === 1 ? 'isn’t' : 'aren’t'} included. `
+    : '';
+  return `${missing}Worked out from list prices. The bill from ${provider} decides.`;
 }

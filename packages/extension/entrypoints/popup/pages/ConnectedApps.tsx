@@ -15,10 +15,12 @@ import {
   findModel,
   modelsForProvider,
   autoRouteModelFor,
+  formatDollars,
 } from '@byoky/core';
 import { describeOrigin } from '../utils/origin';
 import { useFormInUse } from '../hooks/useFormInUse';
 import { parseTokenLimit } from '../utils/token-limit';
+import { dollarField, parseDollars } from '../utils/cost';
 
 function timeAgo(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
@@ -46,7 +48,7 @@ const DRAG_MIME = 'application/x-byoky-app-origin';
 export function ConnectedApps() {
   const {
     sessions, revokeSession, trustedSites, removeTrustedSite,
-    requestLog, tokenAllowances, tokenUsage, setAllowance, removeAllowance, resetAppUsage,
+    requestLog, tokenAllowances, tokenUsage, appSpend, setAllowance, removeAllowance, resetAppUsage,
     groups, appGroups, credentials,
     createGroup, updateGroup, deleteGroup, setAppGroup,
     error, clearError, modal, limitsHold,
@@ -165,6 +167,9 @@ export function ConnectedApps() {
     const isOver = allowance?.totalLimit != null && usage.total >= allowance.totalLimit;
     // A limit of 0 blocks the app: always full.
     const pct = allowance?.totalLimit == null ? 0 : isOver ? 100 : (usage.total / allowance.totalLimit) * 100;
+    const spent = appSpend[origin] ?? 0;
+    const cap = allowance?.monthlyLimit;
+    const capReached = cap != null && spent >= cap;
     return (
       <>
         <div className="allowance-section">
@@ -193,6 +198,17 @@ export function ConnectedApps() {
               />
             </div>
           )}
+          {(spent > 0 || cap != null) && (
+            <div className="allowance-usage-row">
+              <span className="allowance-used">≈ {formatDollars(spent)} this month</span>
+              {cap != null && <span className={`allowance-limit ${capReached ? 'over' : ''}`}>/ {formatDollars(cap)}</span>}
+            </div>
+          )}
+          {cap != null && (
+            <div className="allowance-bar">
+              <div className={`allowance-bar-fill ${capReached ? 'over' : ''}`} style={{ width: `${capReached ? 100 : (spent / cap) * 100}%` }} />
+            </div>
+          )}
         </div>
 
         {isEditing && (
@@ -203,7 +219,7 @@ export function ConnectedApps() {
             error={error}
             onSave={(a) => finishAllowanceEdit(setAllowance(a))}
             onRemove={() => finishAllowanceEdit(removeAllowance(origin))}
-            onResetUsage={usage.total > 0 ? () => finishAllowanceEdit(resetAppUsage(origin)) : undefined}
+            onResetUsage={usage.total > 0 || spent > 0 ? () => finishAllowanceEdit(resetAppUsage(origin)) : undefined}
             onCancel={() => {
               clearError();
               setEditingOrigin(null);
@@ -916,6 +932,7 @@ function AllowanceForm({
       providers.map((id) => [id, allowance?.providerLimits?.[id] != null ? String(allowance.providerLimits[id]) : '']),
     ),
   );
+  const [monthlyLimit, setMonthlyLimit] = useState(dollarField(allowance?.monthlyLimit));
   // Each app card has its own form, so its ids must not repeat.
   const uid = useId();
   // Fields that don't hold a whole number of tokens, by 'total' or provider
@@ -931,8 +948,10 @@ function AllowanceForm({
   // uncapped. Empty is no limit, 0 blocks the app.
   function handleSave() {
     const total = parseTokenLimit(totalLimit);
+    const monthly = parseDollars(monthlyLimit);
     const perProvider = Object.entries(providerLimits).map(([id, val]) => [id, parseTokenLimit(val)] as const);
     const bad = [
+      ...(monthly === 'invalid' ? ['monthly'] : []),
       ...(total === 'invalid' ? ['total'] : []),
       ...perProvider.filter(([, n]) => n === 'invalid').map(([id]) => id),
     ];
@@ -941,12 +960,13 @@ function AllowanceForm({
 
     const parsed: TokenAllowance = { origin };
     if (typeof total === 'number') parsed.totalLimit = total;
+    if (typeof monthly === 'number') parsed.monthlyLimit = monthly;
     const pLimits: Record<string, number> = {};
     for (const [id, n] of perProvider) if (typeof n === 'number') pLimits[id] = n;
     if (Object.keys(pLimits).length > 0) parsed.providerLimits = pLimits;
 
     // Nothing left to limit: no record that reads as "Edit limit" but holds none.
-    if (parsed.totalLimit === undefined && !parsed.providerLimits) {
+    if (parsed.totalLimit === undefined && parsed.monthlyLimit === undefined && !parsed.providerLimits) {
       if (allowance) onRemove();
       else onCancel();
       return;
@@ -962,6 +982,23 @@ function AllowanceForm({
 
   return (
     <div className="allowance-form">
+      <div className="allowance-field">
+        <label htmlFor={`${uid}-monthly`}>Monthly cap in US dollars</label>
+        <input
+          id={`${uid}-monthly`}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          placeholder="No cap"
+          value={monthlyLimit}
+          onChange={(e) => {
+            setMonthlyLimit(e.target.value);
+            edited('monthly');
+          }}
+          {...fieldError('monthly')}
+        />
+        <p className="allowance-hint">Estimated from list prices, and starts again each month. Models without a known price are refused.</p>
+      </div>
       <div className="allowance-field">
         <label htmlFor={`${uid}-total`}>Total token limit</label>
         <input
@@ -1003,7 +1040,13 @@ function AllowanceForm({
       )}
       <p className="allowance-hint">Empty means no limit; 0 blocks the app.</p>
       {invalid.length > 0
-        ? <FormError id={errorId}>Enter a whole number of tokens, or leave it empty for no limit.</FormError>
+        ? (
+          <FormError id={errorId}>
+            {invalid.includes('monthly')
+              ? 'Enter dollars like 5 or 2.50, without a thousands separator, or leave it empty for no cap.'
+              : 'Enter a whole number of tokens, or leave it empty for no limit.'}
+          </FormError>
+        )
         : error && <FormError>{error}</FormError>}
       <div className="allowance-actions">
         <button className="btn btn-primary btn-sm" onClick={handleSave}>Save</button>

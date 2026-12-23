@@ -25,6 +25,7 @@ import {
  *   Usage, rewritten after every request, so its write costs one HMAC
  *   over the totals rather than over everything:
  *     usageTotals      UsageTotals       lifetime tokens per app and provider
+ *     spendTotals      SpendTotals       estimated dollars per app, this month
  *     usageEpoch, usageMac
  *
  * The key is the trust state's; each MAC input starts with its own tag
@@ -67,13 +68,21 @@ export const LIMITS_HOLD_KEY = 'limitsHold';
 export const ROUTING_EPOCH_KEY = 'routingEpoch';
 export const ROUTING_MAC_KEY = 'routingMac';
 export const USAGE_KEY = 'usageTotals';
+export const SPEND_KEY = 'spendTotals';
 export const USAGE_EPOCH_KEY = 'usageEpoch';
 export const USAGE_MAC_KEY = 'usageMac';
 export const ROUTING_STATE_KEYS = [GROUPS_KEY, APP_GROUPS_KEY, ALLOWANCES_KEY, LIMITS_HOLD_KEY, ROUTING_EPOCH_KEY, ROUTING_MAC_KEY];
-export const USAGE_STATE_KEYS = [USAGE_KEY, USAGE_EPOCH_KEY, USAGE_MAC_KEY];
+export const USAGE_STATE_KEYS = [USAGE_KEY, SPEND_KEY, USAGE_EPOCH_KEY, USAGE_MAC_KEY];
 
 /** Lifetime tokens per app origin and provider, which allowances are checked against. */
 export type UsageTotals = Record<string, Record<string, number>>;
+
+/**
+ * Estimated spending in millionths of a dollar, by month (`2026-12`) and app
+ * origin. Only the current month is kept. The same form as UsageTotals, so it
+ * is counted, checked and salvaged by the same code.
+ */
+export type SpendTotals = UsageTotals;
 
 /**
  * Why apps are paused: the routing and limits ('settings') or the usage
@@ -100,6 +109,8 @@ export interface RoutingStateRead {
 export interface UsageStateRead {
   /** The verified totals; what a refused state keeps (salvageUsageTotals) otherwise. */
   totals: UsageTotals;
+  /** The same for the spending; absent when there is none. */
+  spend?: SpendTotals;
   /** False when the stored totals were refused; the caller holds the limits. */
   intact: boolean;
   /** The stored epoch, 0 when refused. */
@@ -217,6 +228,10 @@ export function parseAllowance(raw: unknown): TokenAllowance | null {
     if (!limits.every(([, limit]) => isCount(limit))) return null;
     allowance.providerLimits = Object.fromEntries(limits) as Record<string, number>;
   }
+  if (raw.monthlyLimit !== undefined && raw.monthlyLimit !== null) {
+    if (!isTokenCount(raw.monthlyLimit)) return null;
+    allowance.monthlyLimit = raw.monthlyLimit;
+  }
   return allowance;
 }
 
@@ -287,8 +302,8 @@ function sortedEntries<T>(map: Record<string, T>): Array<[string, T]> {
 
 /**
  * What the routing MAC covers: the epoch and every field the wallet uses, in
- * order. A backup is added only to a group that has one, so what versions
- * before 1.3.0 signed still verifies.
+ * order. A backup or a dollar cap is added only where there is one, so what
+ * versions before 1.3.0 signed still verifies.
  */
 function routingMacInput(state: RoutingState, epoch: number): string {
   return JSON.stringify([
@@ -299,17 +314,22 @@ function routingMacInput(state: RoutingState, epoch: number): string {
       ...(g.backup ? [[g.backup.providerId, g.backup.credentialId ?? null, g.backup.model ?? null]] : []),
     ]),
     sortedEntries(state.appGroups),
-    state.allowances.map((a) => [a.origin, a.totalLimit ?? null, a.providerLimits ? sortedEntries(a.providerLimits) : null]),
+    state.allowances.map((a) => [
+      a.origin, a.totalLimit ?? null, a.providerLimits ? sortedEntries(a.providerLimits) : null,
+      ...(a.monthlyLimit !== undefined ? [a.monthlyLimit] : []),
+    ]),
     state.hold ?? null,
   ]);
 }
 
-/** What the usage MAC covers: the epoch and every count. */
-function usageMacInput(totals: UsageTotals, epoch: number): string {
+/** What the usage MAC covers: the epoch and every count, the spending only once there is any. */
+function usageMacInput(totals: UsageTotals, spend: SpendTotals, epoch: number): string {
+  const counts = (t: UsageTotals) => sortedEntries(t).map(([outer, inner]) => [outer, sortedEntries(inner)]);
   return JSON.stringify([
     'byoky:usage:1',
     epoch,
-    sortedEntries(totals).map(([origin, byProvider]) => [origin, sortedEntries(byProvider)]),
+    counts(totals),
+    ...(Object.keys(spend).length > 0 ? [counts(spend)] : []),
   ]);
 }
 
@@ -375,13 +395,15 @@ export async function signRoutingState(state: RoutingState, key: CryptoKey, epoc
 }
 
 /** The storage entries for `totals` at `epoch` (a positive integer), MAC included; see signRoutingState. */
-export async function signUsageState(totals: UsageTotals, key: CryptoKey, epoch: number): Promise<Record<string, unknown>> {
+export async function signUsageState(totals: UsageTotals, key: CryptoKey, epoch: number, spend: SpendTotals = {}): Promise<Record<string, unknown>> {
   const normalized = asStored(totals, parseUsageTotals);
-  if (!normalized || !validEpoch(epoch)) throw new Error('Malformed usage totals');
+  const spent = asStored(spend, parseUsageTotals);
+  if (!normalized || !spent || !validEpoch(epoch)) throw new Error('Malformed usage totals');
   return {
     [USAGE_KEY]: normalized,
+    [SPEND_KEY]: spent,
     [USAGE_EPOCH_KEY]: epoch,
-    [USAGE_MAC_KEY]: await signRemembered(key, 'usage', usageMacInput(normalized, epoch)),
+    [USAGE_MAC_KEY]: await signRemembered(key, 'usage', usageMacInput(normalized, spent, epoch)),
   };
 }
 
@@ -432,13 +454,15 @@ export async function readRoutingState(stored: Record<string, unknown>, key: Cry
 
 /** Verify the stored usage totals against `key`, as readRoutingState does. */
 export async function readUsageState(stored: Record<string, unknown>, key: CryptoKey, minEpoch = 0): Promise<UsageStateRead> {
-  const refused = (): UsageStateRead => ({ totals: salvageUsageTotals(stored), intact: false, epoch: 0 });
+  const some = (spend: SpendTotals) => (Object.keys(spend).length > 0 ? { spend } : {});
+  const refused = (): UsageStateRead => ({ totals: salvageUsageTotals(stored), ...some(salvageUsage(stored[SPEND_KEY]).totals), intact: false, epoch: 0 });
   const totals = parseUsageTotals(stored[USAGE_KEY]);
+  const spend = parseUsageTotals(stored[SPEND_KEY]);
   const epoch = stored[USAGE_EPOCH_KEY];
-  if (!totals || !validEpoch(epoch)) return refused();
-  if (!(await verifyRemembered(key, 'usage', usageMacInput(totals, epoch), stored[USAGE_MAC_KEY]))) return refused();
+  if (!totals || !spend || !validEpoch(epoch)) return refused();
+  if (!(await verifyRemembered(key, 'usage', usageMacInput(totals, spend, epoch), stored[USAGE_MAC_KEY]))) return refused();
   if (epoch < minEpoch) return refused();
-  return { totals, intact: true, epoch };
+  return { totals, ...some(spend), intact: true, epoch };
 }
 
 /** Whether any part of the stored routing or usage state carries a MAC or an epoch. */

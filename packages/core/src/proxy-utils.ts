@@ -531,7 +531,7 @@ export function injectStreamUsageOptions(
 export function parseUsage(
   providerId: string,
   body: string,
-): { inputTokens: number; outputTokens: number } | undefined {
+): TokenUsage | undefined {
   try {
     // For streaming responses (SSE), try to find usage in the last data chunk.
     // SSE frames start a line with "data: "; a JSON reply merely containing
@@ -544,12 +544,16 @@ export function parseUsage(
       if (providerId === 'anthropic') {
         let inputTokens: number | undefined;
         let outputTokens: number | undefined;
+        let cached: CacheParts = {};
         for (const line of lines) {
           try {
             const parsed = JSON.parse(line.replace('data: ', ''));
             if (parsed.type === 'message_start') {
               const u = (parsed.message as Record<string, unknown>)?.usage as Record<string, number> | undefined;
-              if (u?.input_tokens != null) inputTokens = anthropicInputTokens(u);
+              if (u?.input_tokens != null) {
+                inputTokens = anthropicInputTokens(u);
+                cached = anthropicCacheParts(u);
+              }
             } else if (parsed.type === 'message_delta') {
               const u = parsed.usage as Record<string, number> | undefined;
               if (u?.output_tokens != null) outputTokens = u.output_tokens;
@@ -557,7 +561,7 @@ export function parseUsage(
           } catch { continue; }
         }
         if (inputTokens != null && outputTokens != null) {
-          return sanitizeTokenCounts(inputTokens, outputTokens);
+          return sanitizeTokenCounts(inputTokens, outputTokens, cached);
         }
         return undefined;
       }
@@ -617,19 +621,65 @@ export function parseUsage(
   }
 }
 
-function sanitizeTokenCounts(
-  input: number,
-  output: number,
-): { inputTokens: number; outputTokens: number } | undefined {
+/**
+ * Tokens a reply reports. `inputTokens` is the whole prompt, cached or not:
+ * what limits count. The parts of it that were read from the provider's cache
+ * or written to it are named only for the price, and only when there are any.
+ */
+export interface TokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  /** Written for the short time (see ModelPrice.cacheWrite). */
+  cacheWriteTokens?: number;
+  /** ... and for the long one. */
+  cacheWriteLongTokens?: number;
+}
+
+type CacheParts = Omit<TokenUsage, 'inputTokens' | 'outputTokens'>;
+
+function sanitizeTokenCounts(input: number, output: number, cached: CacheParts = {}): TokenUsage | undefined {
   const i = Math.max(0, Math.floor(input));
   const o = Math.max(0, Math.floor(output));
   if (!Number.isFinite(i) || !Number.isFinite(o)) return undefined;
-  return { inputTokens: i, outputTokens: o };
+  const usage: TokenUsage = { inputTokens: i, outputTokens: o };
+  // Never more parts than there is prompt, whatever a provider reports.
+  let left = i;
+  for (const part of ['cacheReadTokens', 'cacheWriteTokens', 'cacheWriteLongTokens'] as const) {
+    const n = Math.min(Math.floor(tokenCount(cached[part])), left);
+    if (n > 0) usage[part] = n;
+    left -= n;
+  }
+  return usage;
 }
 
-/**
- * Extract token usage from a parsed provider response object.
- */
+function tokenCount(raw: unknown): number {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 0;
+}
+
+/** Anthropic: the cached parts next to `input_tokens`, writes split by how long they last. */
+function anthropicCacheParts(usage: Record<string, unknown>): CacheParts {
+  const split = usage.cache_creation as Record<string, unknown> | undefined;
+  const long = tokenCount(split?.ephemeral_1h_input_tokens);
+  return {
+    cacheReadTokens: tokenCount(usage.cache_read_input_tokens),
+    cacheWriteTokens: Math.max(0, tokenCount(usage.cache_creation_input_tokens) - long),
+    cacheWriteLongTokens: long,
+  };
+}
+
+/** OpenAI, both APIs: the cached parts, which its prompt count includes. GPT-6 charges for writes. */
+function openAICacheParts(details: unknown): CacheParts {
+  const d = (details ?? {}) as Record<string, unknown>;
+  const split = d.cache_write_tokens_details as Record<string, unknown> | undefined;
+  const long = tokenCount(split?.ttl_12h_tokens);
+  return {
+    cacheReadTokens: tokenCount(d.cached_tokens),
+    cacheWriteTokens: Math.max(0, tokenCount(d.cache_write_tokens) - long),
+    cacheWriteLongTokens: long,
+  };
+}
+
 /**
  * Anthropic reports prompt-cache reads and writes apart from input_tokens.
  * They're still prompt tokens the app sent, and an allowance that ignored
@@ -641,15 +691,16 @@ function anthropicInputTokens(usage: Record<string, number>): number {
   return n(usage.input_tokens) + n(usage.cache_creation_input_tokens) + n(usage.cache_read_input_tokens);
 }
 
+/** Extract token usage from a parsed provider response object. */
 export function extractUsageFromParsed(
   providerId: string,
   parsed: Record<string, unknown>,
-): { inputTokens: number; outputTokens: number } | undefined {
+): TokenUsage | undefined {
   // Anthropic: { usage: { input_tokens, output_tokens } }
   if (providerId === 'anthropic') {
     const usage = parsed.usage as Record<string, number> | undefined;
     if (usage?.input_tokens != null && usage?.output_tokens != null) {
-      return sanitizeTokenCounts(anthropicInputTokens(usage), usage.output_tokens);
+      return sanitizeTokenCounts(anthropicInputTokens(usage), usage.output_tokens, anthropicCacheParts(usage));
     }
   }
 
@@ -663,6 +714,7 @@ export function extractUsageFromParsed(
       return sanitizeTokenCounts(
         meta.promptTokenCount,
         (meta.candidatesTokenCount ?? 0) + thoughts,
+        { cacheReadTokens: tokenCount(meta.cachedContentTokenCount) },
       );
     }
   }
@@ -692,7 +744,7 @@ export function extractUsageFromParsed(
   // { usage: { prompt_tokens, completion_tokens } }
   const usage = parsed.usage as Record<string, number> | undefined;
   if (usage?.prompt_tokens != null && usage?.completion_tokens != null) {
-    return sanitizeTokenCounts(usage.prompt_tokens, usage.completion_tokens);
+    return sanitizeTokenCounts(usage.prompt_tokens, usage.completion_tokens, openAICacheParts(usage.prompt_tokens_details));
   }
   // Embeddings report prompt tokens only.
   if (usage?.prompt_tokens != null && usage.completion_tokens == null && usage.input_tokens == null) {
@@ -707,10 +759,20 @@ export function extractUsageFromParsed(
     ? (parsed.response as Record<string, unknown> | undefined)?.usage
     : usage) as Record<string, number> | undefined;
   if (responsesUsage?.input_tokens != null && responsesUsage?.output_tokens != null) {
-    return sanitizeTokenCounts(responsesUsage.input_tokens, responsesUsage.output_tokens);
+    return sanitizeTokenCounts(responsesUsage.input_tokens, responsesUsage.output_tokens, openAICacheParts(responsesUsage.input_tokens_details));
   }
 
   return undefined;
+}
+
+/** What the check of a dollar cap goes by. */
+export interface AllowanceSpend {
+  /** Spent this month, with what running requests may still cost. */
+  microDollars: number;
+  /** The model the request goes to, when the wallet has no price for it. */
+  unpricedModel?: string;
+  /** The first day of the next month, as text. */
+  resetsOn: string;
 }
 
 /**
@@ -721,6 +783,8 @@ export function computeAllowanceCheck(
   allowance: TokenAllowance | undefined,
   entries: Pick<RequestLogEntry, 'providerId' | 'inputTokens' | 'outputTokens'>[],
   providerId: string,
+  /** Needed for an app with a monthly dollar cap. */
+  spend?: AllowanceSpend,
 ): { allowed: boolean; reason?: string } {
   if (!allowance) return { allowed: true };
 
@@ -739,6 +803,21 @@ export function computeAllowanceCheck(
   const providerLimit = allowance.providerLimits?.[providerId];
   if (providerLimit != null && (byProvider[providerId] ?? 0) >= providerLimit) {
     return { allowed: false, reason: `Token allowance for ${providerId} exceeded` };
+  }
+
+  if (allowance.monthlyLimit != null && spend) {
+    if (spend.unpricedModel != null) {
+      return {
+        allowed: false,
+        reason: `${allowance.origin} has a monthly dollar cap, and Byoky doesn't know the price of ${spend.unpricedModel}. Set a token limit instead to use this model.`,
+      };
+    }
+    if (spend.microDollars >= allowance.monthlyLimit) {
+      return {
+        allowed: false,
+        reason: `${allowance.origin} has reached its cap of $${(allowance.monthlyLimit / 1_000_000).toFixed(2)} for this month (estimated). It starts again on ${spend.resetsOn}.`,
+      };
+    }
   }
 
   return { allowed: true };
