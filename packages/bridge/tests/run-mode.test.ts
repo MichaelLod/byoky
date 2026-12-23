@@ -8,11 +8,19 @@ import { anyProgram, runTool, toolKey, TOOLS, type Tool } from '../src/run-mode.
 import { LOCAL_TOOLS } from '../../extension/lib/local-tools.js';
 
 // The token file is the user's own; these tests must not make one.
-vi.mock('../src/token.js', () => ({ loadOrCreateToken: () => 'bridge-token' }));
+const used: Record<string, string> = {};
+vi.mock('../src/token.js', () => ({
+  loadOrCreateToken: () => 'bridge-token',
+  readUsedModels: () => ({ ...used }),
+  rememberUsedModel: (tool: string, model: string) => { used[tool] = model; },
+}));
 
 let dir: string;
 let bridge: Server | undefined;
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'byoky-run-')); });
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'byoky-run-'));
+  for (const id of Object.keys(used)) delete used[id];
+});
 afterEach(() => {
   bridge?.close();
   bridge?.closeAllConnections();
@@ -155,6 +163,74 @@ describe('run', () => {
     const connect = vi.fn(async () => { throw new Error('User rejected'); });
     await expect(runTool({ tool: isolated(tool('codex'), 29784), args: [], connect, stdio: 'ignore' })).rejects.toThrow('User rejected');
     expect(() => seen()).toThrow();
+  });
+});
+
+// openspec tool-setup: a tool can be started on a model of the user's choice.
+describe('run --use', () => {
+  const GPT = 'gpt-6-luna';
+  /** Runs Claude Code with `use`; the wallet's page ends with `answered`. */
+  async function run(port: number, use: string | undefined, answered: { usesSuggestedModel?: boolean }) {
+    const connect = vi.fn(async (opts: ConnectOptions) => {
+      if (!bridge) await startBridge(opts.port, opts.providers);
+      return { providers: opts.providers, ...answered };
+    });
+    const say = vi.fn();
+    const code = await runTool({ tool: isolated(tool('claude'), port), args: [], use, connect, say, stdio: 'ignore' });
+    return { code, connect, said: say.mock.calls.flat().join('\n') };
+  }
+
+  it('proposes the model in the wallet, and starts at once the next time', async () => {
+    const first = await run(29804, GPT, { usesSuggestedModel: true });
+    expect(first.connect.mock.calls[0][0].suggestedModel).toBe(GPT);
+    expect(first.said).toContain(`Approve Claude Code with ${GPT} in your Byoky wallet`);
+    expect(first.code).toBe(7);
+    expect((await run(29804, GPT, {})).connect).not.toHaveBeenCalled();
+    // Without --use it stays on what the wallet has for it.
+    expect((await run(29804, undefined, {})).connect).not.toHaveBeenCalled();
+  });
+
+  it('asks again for another model, though the tool is connected', async () => {
+    await run(29814, GPT, { usesSuggestedModel: true });
+    const second = await run(29814, 'openai/gpt-5.5', { usesSuggestedModel: true });
+    expect(second.connect.mock.calls[0][0].suggestedModel).toBe('openai/gpt-5.5');
+    expect((await run(29814, GPT, { usesSuggestedModel: true })).connect).toHaveBeenCalled();
+  });
+
+  it('says so before the tool starts when the user chose something else', async () => {
+    const { said, code } = await run(29824, GPT, { usesSuggestedModel: false });
+    expect(said).toContain(`Your wallet answers Claude Code with your choice there, not with ${GPT}.`);
+    expect(code).toBe(7);
+    expect(used).toEqual({});
+  });
+
+  it('doesn\'t start the tool when the wallet is too old to say', async () => {
+    await expect(run(29834, GPT, {})).rejects.toThrow('--use needs Byoky 1.3.0');
+    expect(() => seen()).toThrow();
+    expect(used).toEqual({});
+  });
+
+  it('doesn\'t propose it again when the wallet locks later: the user may have changed it', async () => {
+    let up = false;
+    bridge = createServer((req, res) => {
+      if (req.url === '/health') return void (up ? res.end(JSON.stringify({ status: 'ok', providers: ['anthropic'] })) : res.destroy());
+      if (up) return void res.end('{}');
+      res.writeHead(401);
+      res.end(JSON.stringify({ code: 'bridge_session_expired' }));
+    });
+    await new Promise<void>((resolve) => bridge!.listen(29844, '127.0.0.1', resolve));
+    const asked: Array<string | undefined> = [];
+    const connect = async (opts: ConnectOptions) => {
+      asked.push(opts.suggestedModel);
+      up = asked.length > 1;
+      return { providers: ['anthropic'], usesSuggestedModel: true };
+    };
+    await runTool({ tool: isolated(tool('claude'), 29844), args: [], use: GPT, connect, stdio: 'ignore' });
+    expect(asked).toEqual([GPT, undefined]);
+  });
+
+  it.each(['', 'two words', '"x"'])('refuses what isn\'t a model\'s name: %o', async (use) => {
+    await expect(run(29854, use, {})).rejects.toThrow('isn\'t a model\'s name');
   });
 });
 

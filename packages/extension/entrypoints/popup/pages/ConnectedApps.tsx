@@ -4,6 +4,7 @@ import { TrustResetNotice } from '../components/TrustResetNotice';
 import { LimitsHoldNotice } from '../components/LimitsHoldNotice';
 import { FormError } from '../components/FormError';
 import { BackupFields, backupDraft, readBackup } from '../components/BackupFields';
+import { KeyModelFields, MISSING_ANSWER, groupDraft, readAnswer } from '../components/AnswerFields';
 import {
   PROVIDERS,
   type TokenAllowance, type Group, type GroupBackup, type Session, type CredentialMeta,
@@ -14,13 +15,13 @@ import {
   capabilityLabel,
   spendMonth,
   findModel,
-  modelsForProvider,
   autoRouteModelFor,
   formatDollars,
   isRetired,
 } from '@byoky/core';
 import { describeOrigin } from '../utils/origin';
 import { useFormInUse } from '../hooks/useFormInUse';
+import { useKeyModels } from '../hooks/useKeyModels';
 import { parseTokenLimit } from '../utils/token-limit';
 import { dollarField, estimated, parseDollars, sumCosts } from '../utils/cost';
 
@@ -52,7 +53,7 @@ export function ConnectedApps() {
     sessions, revokeSession, trustedSites, removeTrustedSite,
     requestLog, tokenAllowances, tokenUsage, appSpend, setAllowance, removeAllowance, resetAppUsage,
     groups, appGroups, credentials,
-    createGroup, updateGroup, deleteGroup, setAppGroup,
+    createGroup, updateGroup, deleteGroup, setAppGroup, answerWith,
     error, clearError, modal, limitsHold,
   } = useWalletStore();
   const [editingOrigin, setEditingOrigin] = useState<string | null>(null);
@@ -68,13 +69,16 @@ export function ConnectedApps() {
   const pressingGroupSelect = useRef(false);
   const [pendingMove, setPendingMove] = useState<{
     origin: string;
-    targetGroupId: string;
+    move: () => Promise<boolean>;
     gaps: (keyof CapabilitySet)[];
     /** Byoky doesn't know the model, so the gaps are only what the app used. */
     unknown: boolean;
-    targetGroupName: string;
+    /** The group, or the key, it would move to. */
+    target: string;
     targetModel: string;
   } | null>(null);
+  // The app whose key and model are being chosen on its card.
+  const [choosingFor, setChoosingFor] = useState<string | null>(null);
 
   // Disconnect all goes when one app or none is left; so does its question.
   useEffect(() => {
@@ -106,41 +110,34 @@ export function ConnectedApps() {
     ...groups.filter((g) => g.id !== DEFAULT_GROUP_ID),
   ];
 
-  // Both ways of moving an app end here: dropping its card on a group, and
-  // its Group select (the keyboard, screen reader and touch way).
+  // Both ways of moving an app to a group end here: dropping its card on
+  // it, and its Group select (the keyboard, screen reader and touch way).
   async function requestMove(targetGroupId: string, origin: string) {
     setDragOriginOver(null);
     const currentGroupId = appGroups[origin] ?? DEFAULT_GROUP_ID;
     if (currentGroupId === targetGroupId) return;
+    const target = groups.find((g) => g.id === targetGroupId);
+    await moveOrAsk(origin, target?.name ?? '', target?.model, () => setAppGroup(origin, targetGroupId));
+  }
 
-    // Drag-time capability check: if the target group's model lacks features
-    // the app has used in past requests, or Byoky doesn't know whether it has
-    // them, surface a warning before committing the move. The user can
-    // confirm to proceed or cancel.
-    const targetGroup = groups.find((g) => g.id === targetGroupId);
-    if (targetGroup && targetGroup.model) {
-      const model = findModel(targetGroup.model);
+  // If the model lacks features the app has used in past requests, or Byoky
+  // doesn't know whether it has them, the user is asked first.
+  async function moveOrAsk(origin: string, target: string, targetModel: string | undefined, move: () => Promise<boolean>) {
+    if (targetModel) {
+      const model = findModel(targetModel);
       const appEntries = requestLog.filter((e) => e.appOrigin === origin);
       const gaps = capabilityGaps(detectAppCapabilities(appEntries), model);
       if (gaps.length > 0) {
-        setPendingMove({
-          origin,
-          targetGroupId,
-          gaps,
-          unknown: !model,
-          targetGroupName: targetGroup.name,
-          targetModel: targetGroup.model,
-        });
+        setPendingMove({ origin, move, gaps, unknown: !model, target, targetModel });
         return;
       }
     }
-
-    await setAppGroup(origin, targetGroupId);
+    await move();
   }
 
   async function confirmPendingMove() {
     if (!pendingMove) return;
-    await setAppGroup(pendingMove.origin, pendingMove.targetGroupId);
+    await pendingMove.move();
     setPendingMove(null);
   }
 
@@ -242,7 +239,8 @@ export function ConnectedApps() {
   // deleting a group) show here.
   const allowanceFormOpen = editingOrigin !== null
     && (connectedOrigins.has(editingOrigin) || unconnectedOrigins.includes(editingOrigin));
-  const formOpen = showCreateGroup || editingGroupId !== null || modal !== null || allowanceFormOpen;
+  const formOpen = showCreateGroup || editingGroupId !== null || modal !== null || allowanceFormOpen || choosingFor !== null;
+  const hasKeys = credentials.some((c) => !isRetired(c));
 
   return (
     <div>
@@ -289,7 +287,7 @@ export function ConnectedApps() {
             <>
               <strong>Unknown model.</strong> {formatOrigin(pendingMove.origin)} has
               used {pendingMove.gaps.map(capabilityLabel).join(', ')} in past requests. Byoky doesn&rsquo;t
-              know <code>{pendingMove.targetModel}</code> in <strong>{pendingMove.targetGroupName}</strong>
+              know <code>{pendingMove.targetModel}</code> in <strong>{pendingMove.target}</strong>
               {' '}yet, so it can&rsquo;t tell whether the model
               supports {pendingMove.gaps.length === 1 ? 'that' : 'those'}. If it doesn&rsquo;t, those requests
               fail until you switch back.
@@ -298,7 +296,7 @@ export function ConnectedApps() {
             <>
               <strong>Capability mismatch.</strong> {formatOrigin(pendingMove.origin)} has
               used {pendingMove.gaps.map(capabilityLabel).join(', ')} in past requests, but{' '}
-              <code>{pendingMove.targetModel}</code> in <strong>{pendingMove.targetGroupName}</strong>
+              <code>{pendingMove.targetModel}</code> in <strong>{pendingMove.target}</strong>
               {' '}does not support {pendingMove.gaps.length === 1 ? 'it' : 'one or more of these'}.
               Requests using {pendingMove.gaps.length === 1 ? 'that feature' : 'those features'}
               {' '}will fail until you switch back.
@@ -573,19 +571,44 @@ export function ConnectedApps() {
                         })}
                     </div>
 
-                    {orderedGroups.length > 1 && (
+                    {(orderedGroups.length > 1 || hasKeys) && (
                       <label className="app-group-field">
                         <span>Group</span>
                         <select
                           aria-label={`Group for ${session.appOrigin}`}
-                          value={group.id}
-                          onChange={(e) => requestMove(e.target.value, session.appOrigin)}
+                          value={choosingFor === session.appOrigin ? '' : group.id}
+                          onChange={(e) => {
+                            clearError();
+                            setChoosingFor(e.target.value ? null : session.appOrigin);
+                            if (e.target.value) void requestMove(e.target.value, session.appOrigin);
+                          }}
                         >
                           {orderedGroups.map((g) => (
                             <option key={g.id} value={g.id}>{g.name}</option>
                           ))}
+                          {hasKeys && <option value="">A key and model…</option>}
                         </select>
                       </label>
+                    )}
+                    {choosingFor === session.appOrigin && (
+                      <AnswerForm
+                        group={group}
+                        asked={session.providers.map((p) => p.providerId)}
+                        credentials={credentials}
+                        error={error}
+                        onSave={async (answer, keyLabel) => {
+                          const { appOrigin } = session;
+                          await moveOrAsk(appOrigin, keyLabel, answer.model, async () => {
+                            const ok = await answerWith(appOrigin, answer);
+                            if (ok) setChoosingFor(null);
+                            return ok;
+                          });
+                        }}
+                        onCancel={() => {
+                          clearError();
+                          setChoosingFor(null);
+                        }}
+                      />
                     )}
 
                     {/* Token usage & allowance */}
@@ -744,22 +767,8 @@ function GroupForm({
   const matchingCreds = credentials.filter((c) => c.providerId === providerId && !isRetired(c));
   // What is left of a setup token can stay as it is, not be picked.
   const retiredCred = credentials.find((c) => c.id === credentialId && c.providerId === providerId && isRetired(c));
-  // The models offered: what the provider lists for the key this group would
-  // use, and until that is there, or without it, core's own list. Either way
-  // the user can type any other name. The phones do the same.
-  const listKeyModels = useWalletStore((s) => s.listKeyModels);
   const hasKey = matchingCreds.length > 0;
-  const listKey = `${providerId} ${credentialId}`;
-  const [listed, setListed] = useState<{ for: string; models: Array<{ id: string; displayName: string }> } | null>(null);
-  useEffect(() => {
-    if (!hasKey) return;
-    let current = true;
-    void listKeyModels(providerId, credentialId || null).then((models) => {
-      if (current && models) setListed({ for: listKey, models });
-    });
-    return () => { current = false; };
-  }, [hasKey, listKey, providerId, credentialId, listKeyModels]);
-  const suggestedModels = hasKey && listed?.for === listKey ? listed.models : modelsForProvider(providerId);
+  const suggestedModels = useKeyModels(providerId, credentialId, hasKey);
   // Look up the chosen model id in the registry and produce a one-line
   // capability summary for the footer beneath the field. A model that isn't
   // in the registry can still be used; its abilities are not known.
@@ -885,6 +894,41 @@ function GroupForm({
 }
 
 /** A group's backup in one line, also when its key is gone. */
+/** An app's own key and model, on its card. Saved, they become a group with its name. */
+function AnswerForm({ group, asked, credentials, error, onSave, onCancel }: {
+  /** The app's present group. */
+  group: Group;
+  asked: string[];
+  credentials: CredentialMeta[];
+  error: string | null;
+  onSave: (answer: { credentialId: string; model?: string }, keyLabel: string) => void;
+  onCancel: () => void;
+}) {
+  useFormInUse();
+  const [draft, setDraft] = useState(() => groupDraft(group, credentials));
+  const read = readAnswer(draft, undefined, asked, credentials);
+  const { answer } = 'answer' in read ? read : { answer: null };
+  return (
+    <div style={{ marginTop: '8px' }}>
+      <KeyModelFields draft={draft} credentials={credentials} onChange={setDraft} />
+      {'missing' in read && <p className="card-subtitle" role="status" style={{ marginBottom: '8px' }}>{MISSING_ANSWER[read.missing]}</p>}
+      {error && <FormError>{error}</FormError>}
+      <div style={{ display: 'flex', gap: '8px' }}>
+        <button
+          className="btn btn-primary btn-sm"
+          disabled={!answer}
+          onClick={() => {
+            if (answer && 'credentialId' in answer) onSave(answer, credentials.find((c) => c.id === answer.credentialId)?.label ?? '');
+          }}
+        >
+          Save
+        </button>
+        <button className="btn btn-secondary btn-sm" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 function backupLine(backup: GroupBackup, credentials: CredentialMeta[]): string {
   const key = backup.credentialId
     ? credentials.find((c) => c.id === backup.credentialId)

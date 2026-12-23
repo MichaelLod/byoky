@@ -56,7 +56,7 @@ import type {
 // need to import the barrel themselves before calling the resolver.
 import { shouldTranslate, sameFamily } from './translate/index.js';
 import { familyOf } from './translate/families.js';
-import { DEFAULT_MODELS, type ModelFamily } from './models.js';
+import { DEFAULT_MODELS, findModel, type ModelFamily } from './models.js';
 import { isLocalServerProvider } from './proxy-utils.js';
 import { PROVIDERS } from './providers.js';
 
@@ -469,6 +469,27 @@ export function buildNoCredentialMessage(
     return `No API key for ${providerName(req)} found. You have keys for: ${list}. Add one, or assign this app to one of those providers.`;
   }
   return `No API keys in your wallet. Add a key for any provider to get started.`;
+}
+
+/**
+ * What the model an app proposes (ConnectRequest.suggestedModel) means:
+ * `provider/model`, or the name of a model Byoky knows. null for any other.
+ */
+export function readSuggestedModel(suggested: string): { providerId: ProviderId; model: string } | null {
+  const slash = suggested.indexOf('/');
+  const prefix = suggested.slice(0, Math.max(slash, 0));
+  if (Object.prototype.hasOwnProperty.call(PROVIDERS, prefix)) {
+    const model = suggested.slice(slash + 1);
+    return model ? { providerId: prefix, model } : null;
+  }
+  const known = findModel(suggested);
+  return known ? { providerId: known.providerId, model: suggested } : null;
+}
+
+/** Whether apps in `group` are answered by the proposed model. */
+export function groupUsesSuggested(group: Group | undefined, suggested: string): boolean {
+  const wanted = readSuggestedModel(suggested);
+  return !!wanted && group?.providerId === wanted.providerId && group.model === wanted.model;
 }
 
 /** A provider's display name ("Ollama (local)"), or its id when unknown. */

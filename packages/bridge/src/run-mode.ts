@@ -9,9 +9,9 @@
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import { constants } from 'node:os';
-import { PageOpenError, runConnect, type ConnectOptions } from './connect-mode.js';
+import { PageOpenError, runConnect, type ConnectOptions, type ConnectResult } from './connect-mode.js';
 import { startRelay } from './relay.js';
-import { loadOrCreateToken } from './token.js';
+import { loadOrCreateToken, readUsedModels, rememberUsedModel } from './token.js';
 
 export interface Launch {
   /** `undefined` takes a variable away. */
@@ -144,18 +144,24 @@ export interface RunOptions {
   tool: Tool;
   /** The user's arguments, as written. */
   args: string[];
+  /** The model to answer the tool, as `provider/model` or its name; the user confirms it in the wallet. */
+  use?: string;
   /** Tells the user something before the tool starts. */
   say?: (message: string) => void;
   /** For tests. */
-  connect?: (opts: ConnectOptions) => Promise<{ providers: string[] }>;
+  connect?: (opts: ConnectOptions) => Promise<Omit<ConnectResult, 'port'>>;
   stdio?: 'inherit' | 'ignore';
 }
+
+/** What the wallet takes as a proposed model. */
+const MODEL_NAME = /^[\w./:@+-]{1,200}$/;
 
 /** While the tool waits for the user, who may be away from the computer. */
 const AWAY_TIMEOUT_MS = 9 * 60_000;
 
 /** Runs the tool; resolves with the exit code for this command. */
-export async function runTool({ tool, args, say = () => {}, connect = runConnect, stdio = 'inherit' }: RunOptions): Promise<number> {
+export async function runTool({ tool, args, use, say = () => {}, connect = runConnect, stdio = 'inherit' }: RunOptions): Promise<number> {
+  if (use !== undefined && !MODEL_NAME.test(use)) throw new Error(`"${use}" isn't a model's name. Examples: --use gpt-6-luna, --use openrouter/qwen/qwen3-coder`);
   const token = loadOrCreateToken();
   const wallet: ConnectOptions = {
     port: tool.port,
@@ -167,10 +173,18 @@ export async function runTool({ tool, args, say = () => {}, connect = runConnect
     onRetryCommand: 'Send the request again in the tool to be asked again.',
   };
 
-  if (!(await isConnected(tool, token))) {
-    say(`Approve ${tool.name} in your Byoky wallet: a page has opened in your browser (http://127.0.0.1:${tool.handshakePort}).`);
-    const { providers } = await connect({ ...wallet, announce: () => {} });
+  // Connected and approved with this model: nothing to ask. If the user has
+  // changed the tool's model in the wallet since, that stands.
+  const settled = use === undefined || readUsedModels()[tool.id] === use;
+  if (!settled || !(await isConnected(tool, token))) {
+    say(`Approve ${tool.name}${use ? ` with ${use}` : ''} in your Byoky wallet: a page has opened in your browser (http://127.0.0.1:${tool.handshakePort}).`);
+    const { providers, usesSuggestedModel } = await connect({ ...wallet, ...(use ? { suggestedModel: use } : {}), announce: () => {} });
+    if (use && usesSuggestedModel === undefined) {
+      throw new Error('--use needs Byoky 1.3.0 in your browser. Update the extension, or choose the model in the wallet, under Connected Apps, and leave --use out.');
+    }
+    if (usesSuggestedModel) rememberUsedModel(tool.id, use!);
     say(`Connected: ${providers.join(', ')}.`);
+    if (use && !usesSuggestedModel) say(`Your wallet answers ${tool.name} with your choice there, not with ${use}. You can change it under Connected Apps.`);
   }
 
   const key = toolKey(token, tool);

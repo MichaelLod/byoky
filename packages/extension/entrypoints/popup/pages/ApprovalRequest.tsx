@@ -3,6 +3,8 @@ import { useWalletStore } from '../store';
 import {
   PROVIDERS,
   DEFAULT_GROUP_ID,
+  isRetired,
+  readSuggestedModel,
   resolveRoute,
   type Credential,
   type CredentialMeta,
@@ -11,6 +13,7 @@ import {
 } from '@byoky/core';
 import { Raven } from '../components/Raven';
 import { FormError } from '../components/FormError';
+import { AnswerFields, MISSING_ANSWER, answerDraft, answerGroup, readAnswer, type AnswerDraft } from '../components/AnswerFields';
 import { describeOrigin } from '../utils/origin';
 
 /**
@@ -68,6 +71,16 @@ function routeLabel(route: Route): string {
   }
 }
 
+/** What the app proposes, in the wallet's words. */
+function proposalNote(suggested: string, credentials: CredentialMeta[]): string {
+  const wanted = readSuggestedModel(suggested);
+  if (!wanted) return `It asks to be answered by "${suggested}", a model Byoky doesn't know. If you want that, choose a key for it here.`;
+  const provider = providerName(wanted.providerId);
+  return credentials.some((c) => c.providerId === wanted.providerId && !isRetired(c))
+    ? `It asks to be answered by ${wanted.model} (${provider}). That is up to you.`
+    : `It asks to be answered by ${wanted.model} (${provider}), and you have no key for ${provider}.`;
+}
+
 export function ApprovalRequest() {
   const { pendingApprovals, error, navigate } = useWalletStore();
 
@@ -102,6 +115,8 @@ export function ApprovalRequest() {
 function ApprovalCard({ approval, queued }: { approval: PendingApproval; queued: number }) {
   const { credentials, groups, appGroups, error, approveConnect, rejectConnect } = useWalletStore();
   const [trust, setTrust] = useState(false);
+  // null until the user touches it.
+  const [draft, setDraft] = useState<AnswerDraft | null>(null);
   // Host and port, since trust is granted per full origin.
   const origin = describeOrigin(approval.appOrigin);
 
@@ -116,6 +131,11 @@ function ApprovalCard({ approval, queued }: { approval: PendingApproval; queued:
   const group =
     groups.find((g) => g.id === (appGroups[approval.appOrigin] ?? DEFAULT_GROUP_ID)) ??
     groups.find((g) => g.id === DEFAULT_GROUP_ID);
+
+  const asked = requestedProviders.map((p) => p.id);
+  const chosen = draft ?? answerDraft(group, approval.suggestedModel, credentials);
+  const read = readAnswer(chosen, group, asked, credentials);
+  const chosenGroup = answerGroup(chosen, groups, credentials);
 
   return (
     <div className="approval-page">
@@ -145,7 +165,7 @@ function ApprovalCard({ approval, queued }: { approval: PendingApproval; queued:
           {requestedProviders.map((p, i) => {
             // An app asking for a provider you hold no key for may still be
             // served, and billed, on another key: say which.
-            const route = routeFor(p.id, group, credentials);
+            const route = routeFor(p.id, chosenGroup, credentials);
             const tone = route.kind === 'direct' ? 'ready' : route.kind === 'none' ? 'missing' : 'routed';
             return (
               <div key={`${i}:${p.id}`} className="approval-provider-row">
@@ -159,6 +179,20 @@ function ApprovalCard({ approval, queued }: { approval: PendingApproval; queued:
           })}
         </div>
       </div>
+
+      {(credentials.some((c) => !isRetired(c)) || groups.length > 1) && (
+        <div className="approval-section">
+          {approval.suggestedModel !== undefined && (
+            <p className="approval-trust-note">{proposalNote(approval.suggestedModel, credentials)}</p>
+          )}
+          <AnswerFields draft={chosen} groups={groups} credentials={credentials} onChange={setDraft} />
+          {'missing' in read && (
+            <p className="approval-trust-note" role="status">
+              {MISSING_ANSWER[read.missing]}
+            </p>
+          )}
+        </div>
+      )}
 
       {origin.insecure ? (
         // The background refuses to trust these too.
@@ -186,7 +220,8 @@ function ApprovalCard({ approval, queued }: { approval: PendingApproval; queued:
         </button>
         <button
           className="btn btn-primary"
-          onClick={() => approveConnect(approval.id, trust && !origin.insecure)}
+          disabled={'missing' in read}
+          onClick={() => { if ('answer' in read) void approveConnect(approval.id, trust && !origin.insecure, read.answer); }}
         >
           Approve
         </button>

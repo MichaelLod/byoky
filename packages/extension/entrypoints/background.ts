@@ -42,6 +42,7 @@ import {
   buildNoCredentialMessage,
   isRetired,
   isRouteRetired,
+  groupUsesSuggested,
   modelListRequest,
   parseModelsList,
   chatModels,
@@ -57,7 +58,8 @@ import {
 import { exportVaultFile, importVaultFile } from '../lib/vault-file';
 import { KEYLESS_PROVIDERS, openCredentialSecret, upgradeWallet } from '../lib/wallet-upgrade';
 import { SETUP_TOKEN_REFUSED, deleteSetupTokens, isSetupToken } from '../lib/setup-tokens';
-import { isProviderIdList, parseProviderRequirements } from '../lib/connect-request';
+import { isProviderIdList, parseProviderRequirements, parseSuggestedModel, type AppAnswer } from '../lib/connect-request';
+import { localToolName } from '../lib/local-tools';
 import { isExtensionPageUrl, isInsecureOrigin } from '../lib/origin';
 import { MAX_BINARY_CHUNK_BYTES, bytesToBase64 } from '../lib/binary-body';
 import {
@@ -1193,7 +1195,7 @@ export default defineBackground(() => {
     return undefined;
   }
 
-  function buildSessionResponse(session: Session, requestId: string) {
+  function buildSessionResponse(session: Session, requestId: string, usesSuggestedModel?: boolean) {
     const providerMap: ConnectResponse['providers'] = {};
     // Approved but without a usable key: reported as unavailable.
     for (const id of session.requestedProviders) {
@@ -1209,8 +1211,16 @@ export default defineBackground(() => {
         sessionKey: session.sessionKey,
         proxyUrl: 'extension-proxy',
         providers: providerMap,
+        ...(usesSuggestedModel === undefined ? {} : { usesSuggestedModel }),
       } as ConnectResponse,
     };
+  }
+
+  /** Whether `origin`'s group has the model it proposes; undefined without a proposal. Leaves an app it doesn't know unassigned. */
+  async function usesSuggested(origin: string, suggestedModel: string | undefined): Promise<boolean | undefined> {
+    if (suggestedModel === undefined) return undefined;
+    const routing = (await readWalletState())?.routing;
+    return groupUsesSuggested(routing?.groups.find((g) => Object.hasOwn(routing.appGroups, origin) && g.id === routing.appGroups[origin]), suggestedModel);
   }
 
   /**
@@ -1244,7 +1254,8 @@ export default defineBackground(() => {
     const providers = raw && typeof raw === 'object' && !Array.isArray(raw)
       ? parseProviderRequirements((raw as ConnectRequest).providers)
       : null;
-    if (!providers) return refuse('INVALID_REQUEST', 'Invalid connect request');
+    const suggestedModel = providers ? parseSuggestedModel((raw as ConnectRequest).suggestedModel) : null;
+    if (!providers || suggestedModel === null) return refuse('INVALID_REQUEST', 'Invalid connect request');
     const request: ConnectRequest = { providers, reconnectOnly: (raw as ConnectRequest).reconnectOnly === true };
 
     // Cheap path: reuse an active session for this origin when it covers
@@ -1252,8 +1263,12 @@ export default defineBackground(() => {
     // load calls connect(), and reusing the same approval shouldn't burn
     // budget. A silent reconnect probe takes the session as it is.
     const existing = findActiveSession(origin);
-    if (existing && (request.reconnectOnly || sessionCovers(existing, providers))) {
-      return buildSessionResponse(existing, message.id);
+    if (existing && request.reconnectOnly) return buildSessionResponse(existing, message.id);
+    if (existing && sessionCovers(existing, providers)) {
+      // A model it proposes is asked about once per session. After that the
+      // user's choice stands, whatever it was.
+      const uses = await usesSuggested(origin, suggestedModel);
+      if (uses !== false || existing.answeredSuggestion === suggestedModel) return buildSessionResponse(existing, message.id, uses);
     }
 
     // Silent reconnect probe with no session is also cheap — answer NO_SESSION
@@ -1334,6 +1349,7 @@ export default defineBackground(() => {
       id: crypto.randomUUID(),
       appOrigin: origin,
       providers: requested,
+      ...(suggestedModel === undefined ? {} : { suggestedModel }),
       timestamp: Date.now(),
     };
 
@@ -1367,10 +1383,14 @@ export default defineBackground(() => {
 
       // If already unlocked, check trusted sites and either auto-approve or notify for approval
       if (masterPassword) {
-        getTrustState().catch(() => emptyTrustState()).then((trust) => {
+        Promise.all([
+          getTrustState().catch(() => emptyTrustState()),
+          usesSuggested(origin, suggestedModel).catch(() => false),
+        ]).then(([trust, uses]) => {
           const entry = pendingApprovals.get(approval.id);
           if (!entry) return;
-          const trustedSite = silentTrustFor(trust, origin);
+          // A trusted site connects without asking, but not to another model.
+          const trustedSite = uses === false ? undefined : silentTrustFor(trust, origin);
           if (trustedSite) {
             // Scope to the providers the user originally approved for this trusted site
             const scopedProviders = scopeProvidersForTrust(
@@ -1473,10 +1493,17 @@ export default defineBackground(() => {
   ): Promise<void> {
     settlingApprovals.add(entry);
     syncApprovalHold();
+    const { appOrigin, suggestedModel } = entry.approval;
     let session: Session;
+    let uses: boolean | undefined;
     try {
       await before?.();
-      session = await createSession(entry.approval.appOrigin, providers);
+      session = await createSession(appOrigin, providers);
+      uses = await usesSuggested(appOrigin, suggestedModel);
+      if (suggestedModel !== undefined) {
+        session.answeredSuggestion = suggestedModel;
+        persistSessions();
+      }
     } catch {
       settlingApprovals.delete(entry);
       syncApprovalHold();
@@ -1485,7 +1512,7 @@ export default defineBackground(() => {
     }
     settlingApprovals.delete(entry);
     syncApprovalHold();
-    entry.resolve(buildSessionResponse(session, entry.originalMessageId));
+    entry.resolve(buildSessionResponse(session, entry.originalMessageId, uses));
     // Each waiter runs again: one the session covers reuses it at once, one
     // asking for more providers is queued for those.
     for (const w of entry.waiters) {
@@ -1892,14 +1919,22 @@ export default defineBackground(() => {
         };
 
       case 'approveConnect': {
-        const { approvalId, trust } = message.payload as {
+        const { approvalId, trust, answer } = message.payload as {
           approvalId: string;
           trust: boolean;
+          answer?: AppAnswer;
         };
         // Approvals wait out a locked wallet; trusting a site needs the key.
         if (!masterPassword) return { success: false, error: 'Wallet is locked' };
         const pending = pendingApprovals.get(approvalId);
         if (!pending) return { success: false, error: 'Approval not found' };
+        // Before the session, which is made with the app's group; and while
+        // the request still waits, so the user can choose again if it fails.
+        if (answer) {
+          const { error } = await answerWith(pending.approval.appOrigin, answer);
+          if (error) return { success: false, error };
+          if (pendingApprovals.get(approvalId) !== pending) return { success: false, error: 'Approval not found' };
+        }
 
         pendingApprovals.delete(approvalId);
         await settleApproval(pending, pending.approval.providers, async () => {
@@ -2099,6 +2134,13 @@ export default defineBackground(() => {
         if (result.error) return { error: result.error };
         refreshSessionProviders();
         return { success: true };
+      }
+
+      // What answers an app: one of the user's groups, or a key and model.
+      case 'answerWith': {
+        const { origin, answer } = message.payload as { origin: string; answer: AppAnswer };
+        const { error } = await answerWith(origin, answer);
+        return error ? { error } : { success: true };
       }
 
       default:
@@ -3324,7 +3366,10 @@ export default defineBackground(() => {
     const trust = await getTrustState();
 
     for (const [id, entry] of pendingApprovals) {
-      const trustedSite = silentTrustFor(trust, entry.approval.appOrigin);
+      const { appOrigin, suggestedModel } = entry.approval;
+      if (await usesSuggested(appOrigin, suggestedModel).catch(() => false) === false) continue;
+      if (pendingApprovals.get(id) !== entry) continue;
+      const trustedSite = silentTrustFor(trust, appOrigin);
       if (trustedSite) {
         const scopedProviders = scopeProvidersForTrust(
           entry.approval.providers,
@@ -3954,6 +3999,54 @@ export default defineBackground(() => {
       return { routing: { ...routing, groups: routing.groups.filter((g) => g.id !== id), appGroups }, result: { success: true } };
     });
     return changed ? changed.result : { error: noWalletKeyError() };
+  }
+
+  /**
+   * Have `origin` answered by one of the groups, or by a key and model. The
+   * latter becomes a group with the app's name; one the app has to itself is
+   * changed instead, so trying models doesn't leave a group for each.
+   */
+  async function answerWith(origin: string, answer: AppAnswer): Promise<{ error?: string }> {
+    const result = 'groupId' in answer ? await setAppGroup(origin, answer.groupId) : await answerWithKey(origin, answer.credentialId, answer.model?.trim() || undefined);
+    if (!result.error) await refreshSessionProviders();
+    return result.error ? { error: result.error } : {};
+  }
+
+  async function answerWithKey(origin: string, credentialId: string, model: string | undefined): Promise<{ error?: string }> {
+    const cred = (await getStoredCredentials()).find((c) => c.id === credentialId);
+    if (!cred || isRetired(cred)) return { error: 'Credential not found' };
+    if (model && model.length > 200) return { error: 'Model names have at most 200 characters' };
+    const { providerId } = cred;
+    const name = appName(origin);
+    const changed = await changeRoutingState((routing) => {
+      const own = routing.groups.find((g) => g.id !== DEFAULT_GROUP_ID && Object.hasOwn(routing.appGroups, origin) && g.id === routing.appGroups[origin]
+        && g.name.replace(/ \d+$/, '') === name
+        && Object.entries(routing.appGroups).every(([app, id]) => app === origin || id !== g.id));
+      const pick = { providerId, credentialId, ...(model ? { model } : {}) };
+      if (own) {
+        const { model: _model, backup, ...rest } = own;
+        // A key can't step in for itself.
+        const kept = backup && backup.credentialId !== credentialId ? { backup } : {};
+        const next: Group = { ...rest, ...pick, ...kept };
+        return { routing: { ...routing, groups: routing.groups.map((g) => (g === own ? next : g)) }, result: true };
+      }
+      const taken = new Set(routing.groups.map((g) => g.name.toLowerCase()));
+      let free = name;
+      for (let n = 2; taken.has(free.toLowerCase()); n++) free = `${name} ${n}`;
+      const group: Group = { id: crypto.randomUUID(), name: free, ...pick, createdAt: Date.now() };
+      return { routing: { ...routing, groups: [...routing.groups, group], appGroups: { ...routing.appGroups, [origin]: group.id } }, result: true };
+    });
+    return changed ? {} : { error: noWalletKeyError() };
+  }
+
+  /** An app's name for its group: the tool's, or its address without the scheme. */
+  function appName(origin: string): string {
+    try {
+      const url = new URL(origin);
+      return (localToolName(url) ?? url.host).slice(0, 180) || origin.slice(0, 180);
+    } catch {
+      return origin.slice(0, 180);
+    }
   }
 
   async function setAppGroup(origin: string, groupId: string): Promise<{ success?: boolean; error?: string }> {

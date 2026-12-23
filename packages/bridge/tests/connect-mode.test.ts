@@ -179,15 +179,17 @@ describe('connect handshake', () => {
 });
 
 describe('connect page in the browser', () => {
+  let result: Awaited<ReturnType<typeof runHandshake>>;
+
   /** One `byoky-bridge connect --providers <providers>` run, approved in the page. */
-  async function connectRun(wallet: FakeWallet, port: number, providers: string[]) {
+  async function connectRun(wallet: FakeWallet, port: number, providers: string[], suggestedModel?: string) {
     const opened: string[] = [];
-    const done = runHandshake({ port: 19280, providers, handshakePort: port, openBrowser: (u) => opened.push(u) });
+    const done = runHandshake({ port: 19280, providers, handshakePort: port, suggestedModel, openBrowser: (u) => opened.push(u) });
     await expect.poll(() => opened.length).toBe(1);
     const page = openLoginPage((await send(port, '/')).body, port, wallet);
     page.click();
     try {
-      await done;
+      result = await done;
       return page.status();
     } finally {
       page.close();
@@ -209,6 +211,24 @@ describe('connect page in the browser', () => {
       expect(status).toMatch(/^Bridge active on port 19280\. Connected 2 provider\(s\)/);
     },
   );
+
+  it.each<[string, string | undefined, object]>([
+    ['uses it', 'gpt-6-luna', { usesSuggestedModel: true }],
+    ['uses another', 'gpt-5.5', { usesSuggestedModel: false }],
+    ['is too old to say', undefined, {}],
+  ])('proposes a model and tells the CLI whether the wallet %s', async (_name, answersWith, expected) => {
+    const wallet = new FakeWallet({ kind: 'widens-session', keys: ['anthropic', 'openai'], answersWith });
+    await connectRun(wallet, await freePort(), ['anthropic'], 'gpt-6-luna');
+    expect(wallet.proposals).toEqual(['gpt-6-luna']);
+    expect(result).toEqual(expected);
+  });
+
+  it('proposes nothing by itself', async () => {
+    const wallet = new FakeWallet({ kind: 'widens-session', keys: ['anthropic'] });
+    await connectRun(wallet, await freePort(), ['anthropic']);
+    expect(wallet.proposals).toEqual([undefined]);
+    expect(result).toEqual({});
+  });
 
   it('reports a wallet that keeps the old session to the CLI', async () => {
     const port = await freePort();

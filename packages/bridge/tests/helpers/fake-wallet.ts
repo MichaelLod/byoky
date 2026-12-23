@@ -22,6 +22,8 @@ export interface FakeWalletOptions {
   keys: string[];
   /** Drops BYOKY_DISCONNECT, so the session stays. */
   ignoresDisconnect?: boolean;
+  /** Wallets since 1.3.0: the model the user has answer the page, whatever it proposes. */
+  answersWith?: string;
   /** The user's answer to each approval prompt (default: approve). */
   approve?: (providers: string[]) => boolean;
 }
@@ -38,13 +40,22 @@ export class FakeWallet {
   /** The provider ids of every connect. */
   connects: string[][] = [];
   disconnects = 0;
+  /** The model each connect proposed. */
+  proposals: Array<string | undefined> = [];
   /** Session key the bridge proxy was started with. */
   bridgeSessionKey: string | null = null;
   private count = 0;
 
   constructor(private readonly opts: FakeWalletOptions) {}
 
-  async connect(request: { providers?: ProviderRequirement[] }): Promise<ByokySession> {
+  async connect(request: { providers?: ProviderRequirement[]; suggestedModel?: string }): Promise<ByokySession> {
+    this.proposals.push(request.suggestedModel);
+    const session = await this.connectTo(request);
+    const { answersWith } = this.opts;
+    return request.suggestedModel && answersWith ? { ...session, usesSuggestedModel: request.suggestedModel === answersWith } : session;
+  }
+
+  private async connectTo(request: { providers?: ProviderRequirement[] }): Promise<ByokySession> {
     const ids = (request.providers ?? []).map((p) => p.id);
     this.connects.push(ids);
     const existing = this.session;

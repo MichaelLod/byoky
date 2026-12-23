@@ -3,6 +3,8 @@ import {
   resolveRoute,
   resolveBackupRoute,
   isRouteRetired,
+  groupUsesSuggested,
+  readSuggestedModel,
   isBackupStatus,
   limitWaitMs,
   resolveCrossFamilyRoute,
@@ -514,6 +516,32 @@ describe('autoRouteModelFor (F015)', () => {
   it('routes to OpenRouter with its own name for the OpenAI model', () => {
     const decision = resolveAutoCrossFamilyRoute('anthropic', [cred('r', 'openrouter')]);
     expect(decision?.translation.dstModel).toBe('openai/gpt-5.5');
+  });
+});
+
+describe('a model an app proposes', () => {
+  it.each([
+    ['gpt-6-luna', { providerId: 'openai', model: 'gpt-6-luna' }],
+    ['claude-opus-5-5', { providerId: 'anthropic', model: 'claude-opus-5-5' }],
+    ['openai/gpt-7-not-known-yet', { providerId: 'openai', model: 'gpt-7-not-known-yet' }],
+    ['openrouter/anthropic/claude-opus-5.5', { providerId: 'openrouter', model: 'anthropic/claude-opus-5.5' }],
+    ['ollama/qwen3:8b', { providerId: 'ollama', model: 'qwen3:8b' }],
+    ['some-model', null],
+    ['nobody/some-model', null],
+    ['openai/', null],
+    ['constructor/x', null],
+    ['', null],
+  ])('%s', (suggested, expected) => {
+    expect(readSuggestedModel(suggested)).toEqual(expected);
+  });
+
+  it('is in use when the group has its provider and model', () => {
+    const group = (providerId: string, model?: string): Group => ({ id: 'g', name: 'g', providerId, model, createdAt: 0 });
+    expect(groupUsesSuggested(group('openai', 'gpt-6-luna'), 'gpt-6-luna')).toBe(true);
+    expect(groupUsesSuggested(group('openai', 'gpt-6-luna'), 'openai/gpt-6-luna')).toBe(true);
+    expect(groupUsesSuggested(group('openrouter', 'gpt-6-luna'), 'gpt-6-luna')).toBe(false);
+    expect(groupUsesSuggested(group('openai'), 'gpt-6-luna')).toBe(false);
+    expect(groupUsesSuggested(undefined, 'gpt-6-luna')).toBe(false);
   });
 });
 

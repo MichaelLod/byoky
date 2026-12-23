@@ -14,6 +14,7 @@ import {
 } from '@byoky/core';
 import { lockedUntilFrom } from './hooks/useLockoutCountdown';
 import { describeOrigin } from './utils/origin';
+import type { AppAnswer } from '../../lib/connect-request';
 
 type Page =
   | 'setup'
@@ -87,7 +88,8 @@ interface WalletState {
   removeCredential: (id: string) => Promise<void>;
   renameCredential: (id: string, label: string) => Promise<boolean>;
   revokeSession: (sessionId: string) => Promise<void>;
-  approveConnect: (approvalId: string, trust: boolean) => Promise<void>;
+  /** `answer`: what answers the app, when that is to change. */
+  approveConnect: (approvalId: string, trust: boolean, answer?: AppAnswer | null) => Promise<void>;
   rejectConnect: (approvalId: string) => Promise<void>;
   removeTrustedSite: (origin: string) => Promise<void>;
   /**
@@ -105,6 +107,7 @@ interface WalletState {
   updateGroup: (id: string, patch: { name?: string; providerId?: string; credentialId?: string | null; model?: string | null; backup?: GroupBackup | null }) => Promise<boolean>;
   deleteGroup: (id: string) => Promise<boolean>;
   setAppGroup: (origin: string, groupId: string) => Promise<boolean>;
+  answerWith: (origin: string, answer: AppAnswer) => Promise<boolean>;
   resetWallet: () => Promise<void>;
   refreshData: () => Promise<void>;
   /** Only the approval queue, which the background keeps (and reports) while locked. */
@@ -371,10 +374,10 @@ export const useWalletStore = create<WalletState>((set, get) => ({
 
   // Both leave the approval page through refreshData once the queue is
   // empty, unless there is an error to read first.
-  approveConnect: async (approvalId: string, trust: boolean) => {
+  approveConnect: async (approvalId, trust, answer) => {
     set({ error: null });
     const origin = get().pendingApprovals.find((a) => a.id === approvalId)?.appOrigin;
-    const result = await sendInternal('approveConnect', { approvalId, trust });
+    const result = await sendInternal('approveConnect', { approvalId, trust, ...(answer ? { answer } : {}) });
     if (!result?.success) {
       // The background drops a request after two minutes, and the app has
       // already been told it timed out: approving it now connects nothing.
@@ -480,6 +483,17 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   setAppGroup: async (origin, groupId) => {
     set({ error: null });
     const result = await sendInternal('setAppGroup', { origin, groupId });
+    if (result.error) {
+      set({ error: result.error as string });
+      return false;
+    }
+    await get().refreshData();
+    return true;
+  },
+
+  answerWith: async (origin, answer) => {
+    set({ error: null });
+    const result = await sendInternal('answerWith', { origin, answer });
     if (result.error) {
       set({ error: result.error as string });
       return false;

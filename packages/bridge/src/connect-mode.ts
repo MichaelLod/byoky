@@ -41,6 +41,8 @@ export interface ConnectOptions {
   appName?: string;
   /** Whether every provider has to be there; false takes those the wallet has. */
   required?: boolean;
+  /** A model to propose in the wallet: `provider/model`, or its name. */
+  suggestedModel?: string;
   /** Tells the user where the page is. Defaults to printing it. */
   announce?: (url: string) => void;
   /** What the page advises after an error. */
@@ -54,6 +56,8 @@ export interface ConnectOptions {
 export interface ConnectResult {
   providers: string[];
   port: number;
+  /** Whether the proposed model answers now. Wallets before 1.3.0 don't say. */
+  usesSuggestedModel?: boolean;
 }
 
 /**
@@ -103,15 +107,15 @@ const HEALTH_POLL_TIMEOUT_MS = 15_000;
 const HEALTH_POLL_INTERVAL_MS = 250;
 
 export async function runConnect(opts: ConnectOptions): Promise<ConnectResult> {
-  await runHandshake(opts);
+  const { usesSuggestedModel } = await runHandshake(opts);
   // The bridge was asked to listen on opts.port; whatever port the page
   // might claim is not trusted.
   const providers = await pollHealth(opts.port);
-  return { providers, port: opts.port };
+  return { providers, port: opts.port, ...(usesSuggestedModel === undefined ? {} : { usesSuggestedModel }) };
 }
 
 /** Serves the approval page; resolves once the page reports success. */
-export function runHandshake(opts: ConnectOptions): Promise<void> {
+export function runHandshake(opts: ConnectOptions): Promise<Pick<ConnectResult, 'usesSuggestedModel'>> {
   const handshakePort = opts.handshakePort ?? DEFAULT_HANDSHAKE_PORT;
   const timeoutMs = opts.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS;
   const openBrowser = opts.openBrowser ?? openInBrowser;
@@ -120,7 +124,7 @@ export function runHandshake(opts: ConnectOptions): Promise<void> {
 
   return new Promise((resolvePromise, rejectPromise) => {
     let resolved = false;
-    let finalize: (() => void) | null = null;
+    let finalize: ((result: Pick<ConnectResult, 'usesSuggestedModel'>) => void) | null = null;
     let fail: ((err: Error) => void) | null = null;
 
     const server: Server = createServer((req, res) => {
@@ -156,7 +160,7 @@ export function runHandshake(opts: ConnectOptions): Promise<void> {
             res.end();
             return;
           }
-          let data: { nonce?: unknown; error?: unknown } = {};
+          let data: { nonce?: unknown; error?: unknown; usesSuggestedModel?: unknown } = {};
           try { data = JSON.parse(body || '{}'); } catch { /* ignore */ }
           if (typeof data.nonce !== 'string' || !sameSecret(data.nonce, nonce)) {
             res.writeHead(403);
@@ -171,7 +175,7 @@ export function runHandshake(opts: ConnectOptions): Promise<void> {
             fail?.(new Error(cleanPageMessage(data.error) || 'The browser page reported an error'));
             return;
           }
-          finalize?.();
+          finalize?.(typeof data.usesSuggestedModel === 'boolean' ? { usesSuggestedModel: data.usesSuggestedModel } : {});
         });
         return;
       }
@@ -204,9 +208,9 @@ export function runHandshake(opts: ConnectOptions): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // close() waits for every open connection, and the browser keeps the
     // tab's sockets alive, so drop them or the CLI never gets past here.
-    finalize = () => {
+    finalize = (result) => {
       clearTimeout(timer);
-      server.close(() => resolvePromise());
+      server.close(() => resolvePromise(result));
       server.closeAllConnections();
     };
     fail = (err) => {
@@ -299,6 +303,8 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
   const providersJson = JSON.stringify(
     opts.providers.map((id) => ({ id, required: opts.required ?? true })),
   );
+  // `undefined` in the page without one, which leaves it out of the request.
+  const suggestedJson = String(JSON.stringify(opts.suggestedModel)).replace(/</g, '\\u003c');
   const portJson = JSON.stringify(opts.port);
   const nonceJson = JSON.stringify(nonce);
   const app = escapeHtml(opts.appName ?? DEFAULT_APP_NAME);
@@ -495,6 +501,7 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
           // run with other providers; connectCovering then asks it again.
           const session = await window.ByokySDK.connectCovering(byoky, {
             providers: ${providersJson},
+            suggestedModel: ${suggestedJson},
             modal: true,
           }, {
             onRetry: (missing) => setStatus('Your wallet’s earlier session for this page lacks ' + missing.join(', ') + '. Approve the new request in your wallet…'),
@@ -517,7 +524,7 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
           const port = bridgeResult.port || ${portJson};
           setStatus('Bridge active on port ' + port + '. Connected ' + available.length + ' provider(s): ' + available.join(', '), 'success');
           btn.style.display = 'none';
-          await reportDone({});
+          await reportDone({ usesSuggestedModel: session.usesSuggestedModel });
           setTimeout(() => setStatus('Done — you can close this tab.', 'success'), 1200);
         } catch (err) {
           const msg = (err && err.message) ? err.message : String(err);

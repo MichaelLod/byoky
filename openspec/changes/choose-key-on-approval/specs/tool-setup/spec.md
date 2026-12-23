@@ -17,6 +17,14 @@
 - **WHEN** the tool is connected and is started with a different `--use`
 - **THEN** the wallet asks again
 
-#### Scenario: The user picks something else, or the wallet is too old
-- **WHEN** the approval ends with another model than the proposed one
-- **THEN** the command says which one answers before the tool starts
+#### Scenario: The user picks something else
+- **WHEN** the user approves the tool with another choice than the proposed model
+- **THEN** the command says that the wallet's choice answers, and starts the tool
+
+#### Scenario: The wallet is too old
+- **WHEN** the wallet doesn't know proposals
+- **THEN** the command says so and doesn't start the tool
+
+#### Scenario: Locked during a session
+- **WHEN** the wallet locks while the tool runs, and the user has given it another model in the wallet since
+- **THEN** the new approval doesn't propose the first model again

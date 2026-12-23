@@ -71,16 +71,23 @@ if (command === 'install' || command === 'uninstall' || command === 'status') {
   //
   //   byoky-bridge run codex [the tool's own arguments]
   //   byoky-bridge run -- python agent.py
+  //   byoky-bridge run --use gpt-6-luna claude
   const args = process.argv.slice(3);
   const dev = args[0] === '--dev';
   if (dev) args.shift();
+  let use;
+  if (args[0] === '--use') [, use = ''] = args.splice(0, 2);
+  else if (args[0]?.startsWith('--use=')) use = args.shift().slice('--use='.length);
   const [name, ...rest] = args;
   const { TOOLS, anyProgram, runTool } = await import('../dist/run-mode.js');
   const tool = name === '--' ? (rest.length > 0 ? anyProgram(rest.shift()) : undefined) : TOOLS.find((t) => t.id === name);
   if (!tool) {
     if (name && name !== '--') console.error(`Byoky doesn't know the tool "${name}". For any other program: byoky-bridge run -- ${name}\n`);
-    console.error(`Usage: byoky-bridge run <tool> [arguments]
-       byoky-bridge run -- <command> [arguments]
+    console.error(`Usage: byoky-bridge run [--use <model>] <tool> [arguments]
+       byoky-bridge run [--use <model>] -- <command> [arguments]
+
+--use has another model answer the tool, once you have approved it in the
+wallet: gpt-6-luna, or with the provider, openrouter/qwen/qwen3-coder.
 
 Tools:
 ${TOOLS.map((t) => `  ${t.id.padEnd(10)} ${t.name}`).join('\n')}`);
@@ -90,7 +97,7 @@ ${TOOLS.map((t) => `  ${t.id.padEnd(10)} ${t.name}`).join('\n')}`);
     const { ensureRegistered } = await import('../dist/installer.js');
     const registered = ensureRegistered({ dev });
     if (registered.length > 0) console.error(`Registered Byoky's bridge with ${registered.join(', ')}. If the page says it isn't installed, restart the browser once.`);
-    process.exit(await runTool({ tool, args: rest, say: (message) => console.error(message) }));
+    process.exit(await runTool({ tool, args: rest, use, say: (message) => console.error(message) }));
   } catch (e) {
     console.error(`✗ ${(e && e.message) ? e.message : String(e)}`);
     process.exit(1);
@@ -144,6 +151,7 @@ Commands:
   status         Check registration status
   run <tool>     Start codex, claude or opencode with your wallet behind it
   run -- <cmd>   The same for any program that uses an OpenAI, Anthropic or Google SDK
+  run --use <model> <tool>   Have that model answer it: run --use gpt-6-luna claude
   connect        Open browser, approve a session, start the HTTP proxy on :19280
   token          Print the bridge token clients send as their API key
   hermes-setup   Patch ~/.hermes/config.yaml so Hermes Agent routes through the bridge

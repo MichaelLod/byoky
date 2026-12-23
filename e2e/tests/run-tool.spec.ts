@@ -36,6 +36,18 @@ const waitFor = async (name) => { while (!fs.existsSync(dir + '/' + name)) await
 (async () => { await ask(1); await waitFor('go'); await ask(2); process.exit(3); })();
 `;
 
+const CLAUDE = `#!/usr/bin/env node
+const fs = require('node:fs');
+(async () => {
+  const res = await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': process.env.ANTHROPIC_API_KEY },
+    body: JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 64, messages: [{ role: 'user', content: 'Reply with OK.' }] }),
+  });
+  fs.writeFileSync(process.env.BYOKY_E2E_DIR + '/claude-answer', JSON.stringify({ status: res.status, body: await res.json() }));
+})();
+`;
+
 const internal = <T = Record<string, unknown>>(popup: Page, action: string, payload?: Record<string, unknown>) => popup.evaluate(
   async ({ action: a, payload: p }) => (await chrome.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: a, payload: p })) as T,
   { action, payload },
@@ -62,6 +74,7 @@ test.describe('byoky-bridge run', () => {
     fs.mkdirSync(path.join(dir, 'bin'));
     const program = (name: string, text: string) => fs.writeFileSync(path.join(dir, 'bin', name), text, { mode: 0o755 });
     program('codex', CODEX);
+    program('claude', CLAUDE);
     for (const name of ['open', 'xdg-open']) program(name, `#!/bin/sh\necho "$1" >> '${dir}/opened'\n`);
 
     wallet = await launchWallet('run-tool', await startServer(), { bridgeEnv: { HOME: dir } });
@@ -145,5 +158,38 @@ test.describe('byoky-bridge run', () => {
     expect(await exit).toBe(3);
     const { sessions } = await internal<{ sessions: Array<{ appOrigin: string }> }>(wallet.popup, 'getSessions');
     expect(sessions.map((s) => s.appOrigin)).toEqual(['http://127.0.0.1:19285']);
+  });
+
+  // openspec tool-setup: Claude Code answered by another provider's model.
+  test('run --use has another provider\'s model answer Claude Code, chosen in the wallet', async () => {
+    const { popup, fakes } = wallet;
+    const runClaude = (...args: string[]) => {
+      const child = spawn(process.execPath, [bridgeBin(), 'run', ...args], {
+        env: { HOME: dir, BYOKY_E2E_DIR: dir, PATH: `${dir}/bin:${path.dirname(process.execPath)}:/usr/bin:/bin` },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      for (const stream of [child.stdout!, child.stderr!]) stream.on('data', (c: Buffer) => { output += c.toString(); });
+      return new Promise<string>((resolve) => child.once('exit', (code) => resolve(`${output}exit ${code}`)));
+    };
+    const first = runClaude('--use', 'openai/gpt-5.4-mini', 'claude');
+    const { page } = await openPage(3);
+    await popup.bringToFront();
+    await expect(popup.locator('text=It asks to be answered by gpt-5.4-mini (OpenAI)')).toBeVisible({ timeout: 15_000 });
+    await expect(popup.locator('.approval-provider-row')).toContainText('Uses your OpenAI key (translated)');
+    await popup.click('button:has-text("Approve")');
+    expect(await first).toContain('exit 0');
+    await page.close();
+
+    const seen = fakes!.requests.at(-1)!;
+    expect([seen.provider, (seen.body as { model: string }).model]).toEqual(['openai', 'gpt-5.4-mini']);
+    const answer = JSON.parse(fs.readFileSync(path.join(dir, 'claude-answer'), 'utf8'));
+    expect(answer).toMatchObject({ status: 200, body: { type: 'message', content: [{ type: 'text', text: 'OK' }] } });
+    const { groups } = await internal<{ groups: Array<{ name: string; model?: string }> }>(popup, 'getGroups');
+    expect(groups.map((g) => [g.name, g.model])).toContainEqual(['Claude Code', 'gpt-5.4-mini']);
+
+    // The same again starts at once: no page, no question.
+    expect(await runClaude('--use', 'openai/gpt-5.4-mini', 'claude')).toBe('exit 0');
+    expect(opened()).toHaveLength(3);
   });
 });

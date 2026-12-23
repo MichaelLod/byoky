@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import { bg, mount, run, buttonByText, type Mounted } from './helpers/popup-harness';
+import { bg, mount, run, typeInto, buttonByText, type Mounted } from './helpers/popup-harness';
 
 type Store = typeof import('../entrypoints/popup/store');
 let useWalletStore: Store['useWalletStore'];
@@ -316,5 +316,89 @@ describe('approval page never dead-ends (F051)', () => {
     await run(() => buttonByText(view!.container, 'Reject')!.click());
     expect(useWalletStore.getState().error).toBeNull();
     expect(useWalletStore.getState().currentPage).toBe('dashboard');
+  });
+});
+
+describe('choosing what answers the app', () => {
+  const KEYS = [
+    { id: 'c1', providerId: 'anthropic', label: 'Personal', authMethod: 'api_key', createdAt: 1 },
+    { id: 'o1', providerId: 'openai', label: 'GPT', authMethod: 'api_key', createdAt: 2 },
+    { id: 'q1', providerId: 'deepseek', label: 'Deep', authMethod: 'api_key', createdAt: 3 },
+    { id: 't1', providerId: 'openai', label: 'Old', authMethod: 'oauth', createdAt: 0 },
+  ];
+  const GROUPS = [{ id: 'default', name: 'Default', providerId: '', createdAt: 1 }, { id: 'g1', name: 'Cheap', providerId: 'openai', model: 'gpt-6-luna', createdAt: 2 }];
+  const field = (c: HTMLElement, label: string) => {
+    const found = [...c.querySelectorAll('label')].find((l) => l.textContent === label);
+    return found ? document.getElementById(found.htmlFor) as (HTMLInputElement & HTMLSelectElement) : null;
+  };
+  const set = async (c: HTMLElement, label: string, value: string) => { typeInto(field(c, label)!, value); await run(() => {}); };
+  const routes = (c: HTMLElement) => [...c.querySelectorAll('.approval-provider-row')].map((r) => r.textContent);
+  const approveButton = (c: HTMLElement) => buttonByText(c, 'Approve')!;
+
+  async function open(extra: Record<string, unknown> = {}) {
+    bg.state.credentials = KEYS;
+    bg.state.groups = GROUPS;
+    bg.state.approvals = [{ ...approval('a1', 'http://127.0.0.1:19281'), ...extra }];
+    view = await mount(App);
+    return view.container;
+  }
+
+  it('starts with what the app asks for, and sends no choice then', async () => {
+    const c = await open();
+    expect([...field(c, 'Answered by')!.options].map((o) => o.textContent)).toEqual(['What the app asks for', 'Cheap · gpt-6-luna', 'A key and model…']);
+    expect(field(c, 'Answered by')!.value).toBe('default');
+    expect(field(c, 'Key')).toBeNull();
+    await run(() => approveButton(c).click());
+    expect(bg.payloads('approveConnect')).toEqual([{ approvalId: 'a1', trust: false }]);
+  });
+
+  it('shows what a group does before it is approved', async () => {
+    const c = await open();
+    expect(routes(c)).toEqual(['AnthropicKey ready']);
+    await set(c, 'Answered by', 'g1');
+    expect(routes(c)).toEqual(['AnthropicUses your OpenAI key (translated)']);
+    await run(() => approveButton(c).click());
+    expect(bg.payloads('approveConnect')).toEqual([{ approvalId: 'a1', trust: false, answer: { groupId: 'g1' } }]);
+  });
+
+  it('takes a key and a model, and waits for a model where there is no default', async () => {
+    const c = await open();
+    await set(c, 'Answered by', '');
+    expect([...field(c, 'Key')!.options].map((o) => o.value)).toEqual(['c1', 'o1', 'q1']);
+    await set(c, 'Key', 'q1');
+    const needsModel = c.textContent!.includes('Choose a model');
+    expect(approveButton(c).disabled).toBe(needsModel);
+    expect(needsModel).toBe(true);
+    await set(c, 'Model', 'deepseek-chat');
+    expect(c.textContent).not.toContain('Choose a model');
+    await run(() => approveButton(c).click());
+    expect(bg.payloads('approveConnect')).toEqual([{ approvalId: 'a1', trust: false, answer: { credentialId: 'q1', model: 'deepseek-chat' } }]);
+  });
+
+  it('has the model an app proposes chosen, with its key', async () => {
+    const c = await open({ suggestedModel: 'openai/gpt-5.5' });
+    expect(c.textContent).toContain('It asks to be answered by gpt-5.5 (OpenAI). That is up to you.');
+    expect([field(c, 'Answered by')!.value, field(c, 'Key')!.value, field(c, 'Model')!.value]).toEqual(['', 'o1', 'gpt-5.5']);
+    expect(routes(c)).toEqual(['AnthropicUses your OpenAI key (translated)']);
+    await set(c, 'Answered by', 'default');
+    await run(() => approveButton(c).click());
+    expect(bg.payloads('approveConnect')).toEqual([{ approvalId: 'a1', trust: false }]);
+  });
+
+  it.each([
+    ['gemini-4-carbon', 'you have no key for Google Gemini'],
+    ['who-knows', 'a model Byoky doesn\'t know'],
+  ])('says when it can\'t have it: %s', async (suggestedModel, says) => {
+    const c = await open({ suggestedModel });
+    expect(c.textContent).toContain(says);
+    expect(field(c, 'Answered by')!.value).toBe('default');
+  });
+
+  it('isn\'t there for a wallet with neither a key nor a group', async () => {
+    bg.state.credentials = [KEYS[3]];
+    bg.state.groups = [GROUPS[0]];
+    bg.state.approvals = [approval('a1', 'https://a.example')];
+    view = await mount(App);
+    expect(field(view.container, 'Answered by')).toBeNull();
   });
 });

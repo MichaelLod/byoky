@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 const home = mkdtempSync(join(tmpdir(), 'byoky-bridge-token-'));
 process.env.HOME = home;
 if (homedir() !== home) throw new Error('HOME override not visible to os.homedir()');
-const { loadOrCreateToken, TOKEN_FILE } = await import('../src/token.js');
+const { loadOrCreateToken, readUsedModels, rememberUsedModel, TOKEN_FILE } = await import('../src/token.js');
 
 describe('bridge token file', () => {
   it('creates a 32-byte base64url token, 0600 in a 0700 directory', () => {
@@ -35,5 +35,23 @@ describe('bridge token file', () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(readFileSync(TOKEN_FILE, 'utf8').trim()).toBe(token);
     expect(statSync(TOKEN_FILE).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('the models tools were approved with', () => {
+  const file = join(home, '.byoky-bridge', 'run-models.json');
+
+  it('are kept per tool', () => {
+    expect(readUsedModels()).toEqual({});
+    rememberUsedModel('claude', 'gpt-6-luna');
+    rememberUsedModel('codex', 'claude-opus-5-5');
+    rememberUsedModel('claude', 'gpt-5.5');
+    expect(readUsedModels()).toEqual({ claude: 'gpt-5.5', codex: 'claude-opus-5-5' });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it.each(['not json', '[]', 'null', '{"claude": 1}'])('are none when the file holds %s', (text) => {
+    writeFileSync(file, text);
+    expect(readUsedModels()).toEqual({});
   });
 });

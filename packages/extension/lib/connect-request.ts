@@ -7,6 +7,9 @@ import type { ProviderRequirement } from '@byoky/core';
  * malformed list must stop here.
  */
 
+/** What the user has answer an app: one of their groups, or a key with a model. */
+export type AppAnswer = { groupId: string } | { credentialId: string; model?: string };
+
 /** No real request names more providers than the registry has, by far. */
 export const MAX_REQUESTED_PROVIDERS = 32;
 
@@ -34,6 +37,12 @@ export function parseProviderRequirements(raw: unknown): ProviderRequirement[] |
     else byId.set(id, { id, required: required === true });
   }
   return [...byId.values()];
+}
+
+/** The model a connect request proposes: undefined without one, null when it isn't a plain, short name. */
+export function parseSuggestedModel(raw: unknown): string | undefined | null {
+  if (raw === undefined || raw === null) return undefined;
+  return typeof raw === 'string' && /^[\w./:@+-]{1,200}$/.test(raw) ? raw : null;
 }
 
 /** A trusted site's allowed providers as stored: provider-id strings only. */

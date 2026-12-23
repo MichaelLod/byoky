@@ -339,7 +339,9 @@ export class Byoky {
           // re-prompt — better UX than surfacing a raw 401 in the chat.
           if (this.lastConnectRequest && err instanceof ByokyError && err.code === ByokyErrorCode.NO_SESSION) {
             try {
-              const newResponse = await this.sendConnectRequest(this.lastConnectRequest);
+              // Not the proposed model: the user has answered that, and may
+              // have chosen another since.
+              const newResponse = await this.sendConnectRequest({ ...this.lastConnectRequest, suggestedModel: undefined });
               if (ended) return false;
               applyNewResponse(newResponse);
               return true;

@@ -71,3 +71,23 @@ export function loadOrCreateToken(): string {
   if (!token) throw new Error(`Could not create the bridge token at ${TOKEN_FILE}`);
   return token;
 }
+
+/** The model each tool was last approved with by `run --use`, by the tool's id. */
+const USED_MODELS_FILE = join(STORE_DIR, 'run-models.json');
+
+export function readUsedModels(): Record<string, string> {
+  try {
+    const stored = JSON.parse(readFileSync(USED_MODELS_FILE, 'utf8')) as unknown;
+    if (!stored || typeof stored !== 'object') return {};
+    return Object.fromEntries(Object.entries(stored).filter((e): e is [string, string] => typeof e[1] === 'string'));
+  } catch {
+    return {};
+  }
+}
+
+/** Without it the wallet is only asked once more next time, so a failed write doesn't matter. */
+export function rememberUsedModel(tool: string, model: string): void {
+  try {
+    writeFileSync(USED_MODELS_FILE, JSON.stringify({ ...readUsedModels(), [tool]: model }), { mode: 0o600 });
+  } catch { /* asked again */ }
+}

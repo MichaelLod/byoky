@@ -83,6 +83,8 @@ export interface Session {
   requestedProviders: string[];
   createdAt: number;
   expiresAt: number;
+  /** The proposed model (ConnectRequest.suggestedModel) the user has already been asked about. */
+  answeredSuggestion?: string;
 }
 
 export interface SessionProvider {
@@ -156,6 +158,13 @@ export interface ConnectRequest {
   providers?: ProviderRequirement[];
   capabilities?: string[];
   reconnectOnly?: boolean;
+  /**
+   * A model the user asked for in the app or tool, as `provider/model`
+   * ("openai/gpt-6-luna") or just the model's name. The wallet proposes it
+   * in the approval; only the user can accept it, and the app's own requests
+   * stay as they are. Wallets before 1.3.0 ignore it.
+   */
+  suggestedModel?: string;
 }
 
 export interface ProviderRequirement {
@@ -179,6 +188,8 @@ export interface ConnectResponse {
       authMethod: AuthMethod;
     }
   >;
+  /** Whether `suggestedModel` answers this app now. Only when the request named one. */
+  usesSuggestedModel?: boolean;
 }
 
 // --- Proxy ---
@@ -387,6 +398,8 @@ export interface PendingApproval {
   appOrigin: string;
   appName?: string;
   providers: ProviderRequirement[];
+  /** The app's proposal, as it sent it (see ConnectRequest). */
+  suggestedModel?: string;
   timestamp: number;
 }
 

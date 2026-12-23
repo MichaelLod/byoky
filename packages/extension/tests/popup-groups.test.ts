@@ -53,7 +53,7 @@ describe('apps can be moved between groups without drag and drop (F055)', () => 
     const container = await openConnectedApps();
     const select = groupSelect(container)!;
     expect(select.value).toBe('default');
-    expect([...select.options].map((o) => o.textContent)).toEqual(['Default', 'Cheap']);
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Default', 'Cheap', 'A key and model…']);
 
     typeInto(select, 'g1');
     await run(() => {});
@@ -120,10 +120,77 @@ describe('apps can be moved between groups without drag and drop (F055)', () => 
     expect(bg.payloads('setAppGroup')).toEqual([{ origin: ORIGIN, groupId: 'g1' }]);
   });
 
-  it('shows no select while there is only the default group', async () => {
+  it('shows no select while there is only the default group and no key', async () => {
     bg.state.groups = [{ id: 'default', name: 'Default', providerId: '', createdAt: 1 }];
+    bg.state.credentials = [];
     const container = await openConnectedApps();
     expect(groupSelect(container)).toBeNull();
+  });
+
+  describe('a key and model of the app\'s own', () => {
+    const KEYS = [
+      { id: 'o1', providerId: 'openai', label: 'GPT', authMethod: 'api_key', createdAt: 1 },
+      { id: 'd1', providerId: 'groq', label: 'Fast', authMethod: 'api_key', createdAt: 2 },
+      { id: 't1', providerId: 'anthropic', label: 'Claude Max', authMethod: 'oauth', createdAt: 3 },
+    ];
+    const field = (c: HTMLElement, label: string) => {
+      const found = [...c.querySelectorAll('label')].find((l) => l.textContent === label);
+      return found ? document.getElementById(found.htmlFor) as (HTMLInputElement & HTMLSelectElement) : null;
+    };
+    async function choose() {
+      bg.state.credentials = KEYS;
+      const container = await openConnectedApps();
+      typeInto(groupSelect(container)!, '');
+      await run(() => {});
+      return container;
+    }
+
+    it('is chosen on its card', async () => {
+      bg.handlers.answerWith = () => ({ success: true });
+      const c = await choose();
+      expect(bg.payloads('setAppGroup')).toEqual([]);
+      expect([...field(c, 'Key')!.options].map((o) => o.textContent)).toEqual(['GPT · OpenAI', 'Fast · Groq']);
+      typeInto(field(c, 'Model')!, 'gpt-6-luna');
+      await run(() => {});
+      await run(() => buttonByText(c, 'Save')!.click());
+      expect(bg.payloads('answerWith')).toEqual([{ origin: ORIGIN, answer: { credentialId: 'o1', model: 'gpt-6-luna' } }]);
+      expect(field(c, 'Key')).toBeNull();
+    });
+
+    it('starts with what the app has now', async () => {
+      bg.state.groups = [{ id: 'default', name: 'Default', providerId: '', createdAt: 1 }, { id: 'g1', name: 'Fast', providerId: 'groq', model: 'some-model', createdAt: 2 }];
+      bg.state.appGroups = { [ORIGIN]: 'g1' };
+      const c = await choose();
+      expect([field(c, 'Key')!.value, field(c, 'Model')!.value]).toEqual(['d1', 'some-model']);
+    });
+
+    it('asks first when the model lacks a feature the app used', async () => {
+      bg.handlers.answerWith = () => ({ success: true });
+      bg.state.log = [{
+        id: 'l1', sessionId: 's1', appOrigin: ORIGIN, providerId: 'openai', url: 'u', method: 'POST',
+        status: 200, timestamp: Date.now(), usedCapabilities: { vision: true },
+      }];
+      const c = await choose();
+      typeInto(field(c, 'Model')!, 'a-model-nobody-knows');
+      await run(() => {});
+      await run(() => buttonByText(c, 'Save')!.click());
+      expect(c.textContent).toContain('Unknown model.');
+      expect(bg.payloads('answerWith')).toEqual([]);
+      await run(() => buttonByText(c, 'Move anyway')!.click());
+      expect(bg.payloads('answerWith')).toHaveLength(1);
+      expect(field(c, 'Key')).toBeNull();
+    });
+
+    it('keeps the form with the reason when it fails, and goes on Cancel', async () => {
+      bg.handlers.answerWith = () => ({ error: 'Wallet is locked' });
+      const c = await choose();
+      await run(() => buttonByText(c, 'Save')!.click());
+      expect(c.textContent).toContain('Wallet is locked');
+      expect(field(c, 'Key')).not.toBeNull();
+      await run(() => buttonByText(c, 'Cancel')!.click());
+      expect(field(c, 'Key')).toBeNull();
+      expect(groupSelect(c)!.value).toBe('default');
+    });
   });
 
   it('pressing the select does not start dragging the card', async () => {

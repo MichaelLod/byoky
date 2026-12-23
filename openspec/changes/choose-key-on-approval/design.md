@@ -20,7 +20,7 @@ An app's key and model come from its group: a name, a provider, a key, a model a
 
 **A proposal is only a proposal.** `suggestedModel` comes from the page, so any website can send one. It is a model's name, or `provider/model`; the wallet looks for a key of that provider and preselects it. It is never applied without the user: a trusted site that proposes something other than its present route is asked about like a new one. Without a fitting key the approval says so and stays on what the app asks for.
 
-**A session doesn't settle a proposal.** A tool that is connected and now started with another `--use` has to be asked about. So a connect request with a proposal only reuses the session when the app's group has that provider and model already.
+**A proposal is asked about once per session.** A tool that is connected and now started with another `--use` has to be asked about, so a session is only reused for a proposal its group already has. But a website may send the same one on every page load: once the user has answered it, that answer stands until the session ends.
 
 **`run` remembers what was approved** per tool in `~/.byoky-bridge/`, and with the same `--use` and a live connection starts at once, without the page. If the user changes the app's group in the wallet afterwards, the wallet wins; that is said in the README.
 
@@ -28,4 +28,5 @@ An app's key and model come from its group: a name, a provider, a key, a model a
 
 - [One more thing on the approval screen] → one line with an answer in place; the fields only appear when the user wants another key.
 - [Websites propose a dear model] → the approval names key, provider and model, and the estimate and caps work as for any group.
-- [An older extension ignores the proposal] → `run` says so when the wallet didn't answer it, instead of starting on the wrong model.
+- [An older extension ignores the proposal] → its answer doesn't say whether the model is used, and `run` stops instead of starting on the wrong model.
+- [The app learns whether its proposal was taken] → that one bit is needed to tell the user the truth; which other model answers isn't said.
