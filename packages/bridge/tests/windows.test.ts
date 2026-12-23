@@ -132,7 +132,7 @@ describe.runIf(onWindows)('on a real Windows', () => {
   });
 
   // CI's Windows job installs them with npm.
-  it.runIf(process.env.BYOKY_REAL_TOOLS === '1').each(['claude', 'codex', 'opencode'])('%s, as npm installs it, starts without cmd', (name) => {
+  it.runIf(process.env.REAL_TOOLS === '1').each(['claude', 'codex', 'opencode'])('%s, as npm installs it, starts without cmd', (name) => {
     const { file, args, verbatim } = windowsCommand(name, ['--version'])!;
     console.log(`${name}: ${file} ${args.join(' ')}`);
     expect(verbatim).toBeUndefined();
@@ -148,7 +148,7 @@ describe.runIf(onWindows)('on a real Windows', () => {
     expect(value.trim()).toBe('C:\\Users\\Jürgen\\x.json');
     registry.remove(key);
     expect(registry.has(key)).toBe(false);
-  });
+  }, 60_000); // PowerShell can take a while to start.
 
   // The browser starts the wrapper as cmd /c "<path>" <origin>.
   it.runIf(existsSync(resolve(BIN, '../../dist/host.js')))('the wrapper starts the host from a folder with umlauts, spaces and a percent sign', async () => {

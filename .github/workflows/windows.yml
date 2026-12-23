@@ -50,7 +50,7 @@ jobs:
       - name: Bridge tests
         run: pnpm exec vitest run packages/bridge
         env:
-          BYOKY_REAL_TOOLS: '1'
+          REAL_TOOLS: '1'
       - name: Install Chromium
         if: ${{ !cancelled() }}
         run: pnpm exec playwright install chromium
