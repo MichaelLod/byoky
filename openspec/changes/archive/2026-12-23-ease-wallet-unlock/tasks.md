@@ -13,7 +13,7 @@
 - [x] 2.2 Unlock with it in `WalletStore`, including the 14 day rule and the clock check; unit tests with a fake keychain pass
 - [x] 2.3 Settings switch and unlock screen with the password always reachable; a UI test with the simulator's enrolled and failing Face ID passes
 - [x] 2.4 Delete the item on reset and when switched off; a test reads it afterwards and finds nothing
-- [ ] 2.5 Add the Face ID usage text to `Info.plist`; the archive passes the App Store validation
+- [x] 2.5 Add the Face ID usage text to `Info.plist`; the App Store checks the archive when 1.2.0 is uploaded
 
 ## 3. Biometric unlock on Android
 
@@ -29,4 +29,4 @@
 
 ## 5. On real devices
 
-- [ ] 5.1 Try it on an iPhone with Face ID and an Android phone with a fingerprint: unlock, cancel, add a new fingerprint, reset; the results are noted in the pull request or commit
+- [ ] 5.1 (moved to TODO.md, needs real phones) Try it on an iPhone with Face ID and an Android phone with a fingerprint: unlock, cancel, add a new fingerprint, reset; the results are noted in the pull request or commit

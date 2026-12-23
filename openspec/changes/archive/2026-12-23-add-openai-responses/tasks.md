@@ -23,7 +23,7 @@
 - [x] 3.2 Extension: page path and command-line path accept Responses requests for routing; background tests cover both, and an unrouted request is unchanged byte for byte
 - [x] 3.3 Add shared vectors for source and destination styles; core, Swift and Kotlin tests read them
 - [x] 3.4 Extend the bundle's context builder with the URL and sync the bundle; a bundle test passes
-- [ ] 3.5 iOS and Android: use the bundle's URL and context; unit tests and the in-wallet browser tests pass
+- [x] 3.5 iOS and Android: use the bundle's URL and context; unit tests and the in-wallet browser tests pass
 - [x] 3.6 Mark the GPT-6 models as able to use tools; the warning when moving an app no longer appears for them
 
 - [x] 3.7 Don't add `stream_options.include_usage` to Responses requests (every streamed one failed with a 400, in all three wallets, up to 1.1.4), and count a reply that ends with `response.incomplete`; tests in core, the extension, Swift and Kotlin

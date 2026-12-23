@@ -29,4 +29,4 @@
 ## 5. Whole-system check
 
 - [x] 5.1 e2e: an app with a small cap is refused once the fake provider's usage reaches it, and shows what it spent (the next month is covered by the background tests, with a fake clock)
-- [ ] 5.2 Live: ten requests with caching on Anthropic and OpenAI; the sum of the estimates is within 5% of the providers' usage pages, and the result is noted in `design.md`
+- [ ] 5.2 (moved to TODO.md, needs the providers' usage pages) Live: ten requests with caching on Anthropic and OpenAI; the sum of the estimates is within 5% of the providers' usage pages, and the result is noted in `design.md`

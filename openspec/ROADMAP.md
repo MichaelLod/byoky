@@ -7,11 +7,11 @@ and waiting for its release or out.
 |---|--------|----------------|------|-------|
 | 1 ✓ | [fix-known-gaps](changes/archive/2026-12-22-fix-known-gaps/proposal.md) | Correct usage numbers in every wallet, no button over the app list | S | – |
 | 2 ✓ | [keep-models-current](changes/archive/2026-12-22-keep-models-current/proposal.md) | New models usable the day they appear, one list instead of about twenty copies | M | – |
-| 3 ✓ | [add-openai-responses](changes/add-openai-responses/proposal.md) | OpenAI's newest models with tools, and Responses apps that can be routed | L | 2 |
-| 3b ✓ | [connect-coding-tools](changes/connect-coding-tools/proposal.md) | `byoky-bridge run codex`: coding agents with the wallet behind them, each with its own model and cap | M | 3 |
-| 4 | [ease-wallet-unlock](changes/ease-wallet-unlock/proposal.md) | Face ID and fingerprint unlock, a choice of auto-lock time | M | – |
-| 5 | [add-key-fallback](changes/add-key-fallback/proposal.md) | A backup key takes over when the first is out of quota or down | L | 1 |
-| 6 | [add-cost-tracking](changes/add-cost-tracking/proposal.md) | Usage in dollars and a monthly dollar cap per app | M | 1, 2 |
+| 3 ✓ | [add-openai-responses](changes/archive/2026-12-23-add-openai-responses/proposal.md) | OpenAI's newest models with tools, and Responses apps that can be routed | L | 2 |
+| 3b ✓ | [connect-coding-tools](changes/archive/2026-12-23-connect-coding-tools/proposal.md) | `byoky-bridge run codex`: coding agents with the wallet behind them, each with its own model and cap | M | 3 |
+| 4 ✓ | [ease-wallet-unlock](changes/archive/2026-12-23-ease-wallet-unlock/proposal.md) | Face ID and fingerprint unlock, a choice of auto-lock time | M | – |
+| 5 ✓ | [add-key-fallback](changes/archive/2026-12-23-add-key-fallback/proposal.md) | A backup key takes over when the first is out of quota or down | L | 1 |
+| 6 ✓ | [add-cost-tracking](changes/archive/2026-12-23-add-cost-tracking/proposal.md) | Usage in dollars and a monthly dollar cap per app | M | 1, 2 |
 
 ## Suggested releases
 

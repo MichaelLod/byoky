@@ -59,6 +59,17 @@ too.
 
 ---
 
+## Checks that need a person
+
+- **Face ID and fingerprint on real phones** (1.2.0): unlock, cancel, add a
+  new face or finger, reset. The iPhone simulator enforces neither the
+  protection of the stored key nor its loss when a face is added.
+- **Estimated costs against the bill** (1.2.0): ten requests with caching on
+  Anthropic and OpenAI should come within 5% of what their usage pages say.
+  Those pages need the account's own login.
+
+---
+
 ## Gemini 4: two things to look at
 
 - Carbon and Neon have no free tier, so only Hydrogen and Helium were tried
