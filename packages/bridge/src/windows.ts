@@ -67,7 +67,19 @@ function findProgram(command: string, env: NodeJS.ProcessEnv): string | undefine
   return undefined;
 }
 
-/** What a .cmd that npm, pnpm or yarn wrote for a package starts: a script for node, or a program. */
+/** How such a file names its own folder, and what it runs a script with when that is node. */
+const HERE = String.raw`%(?:~dp0|dp0%)\\?`;
+const NODE = String.raw`(?:"%_prog%"|"${HERE}node\.exe"|"?\bnode(?:\.exe)?"?)`;
+const SCRIPT = new RegExp(String.raw`${NODE}\s+"${HERE}([^"%]+\.[cm]?js)"\s+%\*`, 'gi');
+const PROGRAM = new RegExp(String.raw`(?:^|&)\s*@?"${HERE}([^"%]+\.exe)"\s+%\*`, 'gim');
+/** What such a file sets for its own use. */
+const OWN_VARIABLES = new Set(['dp0', '_prog', 'pathext', 'node_path']);
+
+/**
+ * What a .cmd that npm, pnpm or yarn wrote for a package starts: a script
+ * for node, or a program. Null for any that does more: runs the script with
+ * something else than node, gives node options, or sets variables.
+ */
 export function shimTarget(file: string): string | null {
   let text: string;
   try {
@@ -75,9 +87,14 @@ export function shimTarget(file: string): string | null {
   } catch {
     return null;
   }
-  const found = [...text.matchAll(/"%(?:~dp0|dp0%)\\?([^"%]+\.(?:js|cjs|mjs|exe))"\s+%\*/gi)].map((m) => resolve(dirname(file), m[1].replace(/\\/g, '/')));
+  for (const [, name, value] of text.matchAll(/^\s*@?SET\s+"?(\w+)=([^"\r\n]*)/gim)) {
+    if (!OWN_VARIABLES.has(name.toLowerCase())) return null;
+    if (name.toLowerCase() === '_prog' && !/^(?:.*\\)?node(?:\.exe)?$/i.test(value)) return null;
+  }
+  const lines = text.split('\n').filter((line) => line.includes('%*')).length;
+  const found = [...text.matchAll(SCRIPT), ...text.matchAll(PROGRAM)].map((m) => resolve(dirname(file), m[1].replace(/\\/g, '/')));
   const targets = [...new Set(found)];
-  return targets.length === 1 && existsSync(targets[0]) ? targets[0] : null;
+  return found.length === lines && targets.length === 1 && existsSync(targets[0]) ? targets[0] : null;
 }
 
 /** Every character cmd acts on, escaped for one reading. */

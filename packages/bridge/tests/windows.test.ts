@@ -29,6 +29,8 @@ const npmShim = (script: string) => [
   'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"', ') ELSE (', '  SET "_prog=node"', '  SET PATHEXT=%PATHEXT:;.JS;=;%', ')', '',
   `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${script}" %*`, '',
 ].join('\r\n');
+/** As npm writes it for a package whose program is an .exe. */
+const npmExeShim = (exe: string) => ['@ECHO off', 'GOTO start', ':find_dp0', 'SET dp0=%~dp0', 'EXIT /b', ':start', 'SETLOCAL', 'CALL :find_dp0', `"%dp0%\\${exe}"   %*`, ''].join('\r\n');
 /** As pnpm does. */
 const pnpmShim = (script: string) => [
   '@SETLOCAL', '@IF EXIST "%~dp0\\node.exe" (', `  "%~dp0\\node.exe"  "%~dp0\\${script}" %*`, ') ELSE (', '  @SET PATHEXT=%PATHEXT:;.JS;=;%', `  node  "%~dp0\\${script}" %*`, ')', '',
@@ -50,7 +52,7 @@ describe('how a tool is started on Windows', () => {
 
   it('a program in a package directly', () => {
     const program = put('npm/node_modules/opencode/bin/opencode.exe');
-    put('npm/opencode.CMD', npmShim('node_modules\\opencode\\bin\\opencode.exe'));
+    put('npm/opencode.CMD', npmExeShim('node_modules\\opencode\\bin\\opencode.exe'));
     expect(windowsCommand('opencode', [], env('npm'))).toEqual({ file: program, args: [] });
   });
 
@@ -81,10 +83,22 @@ describe('how a tool is started on Windows', () => {
     expect(windowsCommand('codex', [], env('a'))).toBeNull();
   });
 
+  it.each<[string, (shim: string) => string]>([
+    ['runs its script with another program', (s) => s.replace(/node"/g, 'bun"').replace(/node\.exe/g, 'bun.exe')],
+    ['gives node options', (s) => s.replace('"%_prog%"  ', '"%_prog%" --no-warnings ')],
+    ['sets a variable of its own', (s) => `@SET NODE_OPTIONS=--max-old-space-size=4096\r\n${s}`],
+  ])('leaves a .cmd to itself that %s', (_name, change) => {
+    put('t.js');
+    expect(shimTarget(put('plain.cmd', npmShim('t.js')))).toBe(join(dir, 't.js'));
+    const changed = change(npmShim('t.js'));
+    expect(changed).not.toBe(npmShim('t.js'));
+    expect(shimTarget(put('t.cmd', changed))).toBeNull();
+  });
+
   it('doesn\'t guess when a .cmd starts several things, or something gone', () => {
     put('a.js'); put('b.js');
-    expect(shimTarget(put('two.cmd', '"%~dp0\\a.js" %*\r\n"%~dp0\\b.js" %*'))).toBeNull();
-    expect(shimTarget(put('gone.cmd', '"%~dp0\\gone.js" %*'))).toBeNull();
+    expect(shimTarget(put('two.cmd', 'node "%~dp0\\a.js" %*\r\nnode "%~dp0\\b.js" %*'))).toBeNull();
+    expect(shimTarget(put('gone.cmd', 'node "%~dp0\\gone.js" %*'))).toBeNull();
     expect(shimTarget(join(dir, 'none.cmd'))).toBeNull();
   });
 });
@@ -110,6 +124,20 @@ describe.runIf(onWindows)('on a real Windows', () => {
     put('other/t.cmd', `@echo off\r\nset SCRIPT=%~dp0print.js\r\n"${process.execPath}" "%SCRIPT%" %*\r\n`);
     expect(run('t', 'other')).toEqual(HARD);
   });
+
+  it('so does one whose .cmd gives node options', () => {
+    put('opts/t.js', PRINT);
+    put('opts/t.cmd', npmShim('t.js').replace('"%_prog%"  ', '"%_prog%" --no-warnings '));
+    expect(run('t', 'opts')).toEqual(HARD);
+  });
+
+  // CI's Windows job installs them with npm.
+  it.runIf(process.env.BYOKY_REAL_TOOLS === '1').each(['claude', 'codex', 'opencode'])('%s, as npm installs it, starts without cmd', (name) => {
+    const { file, args, verbatim } = windowsCommand(name, ['--version'])!;
+    console.log(`${name}: ${file} ${args.join(' ')}`);
+    expect(verbatim).toBeUndefined();
+    expect(execFileSync(file, args, { encoding: 'utf8' })).toMatch(/\d+\.\d+/);
+  }, 60_000);
 
   it('the registry takes, shows and drops a key', () => {
     const key = `HKCU\\Software\\ByokyTest\\${Date.now()}`;

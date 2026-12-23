@@ -44,8 +44,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build
         run: pnpm build:e2e
+      # The tools `run` knows, to see that it starts them as npm installs them.
+      - name: Install the coding tools
+        run: npm install -g @anthropic-ai/claude-code @openai/codex opencode-ai
       - name: Bridge tests
         run: pnpm exec vitest run packages/bridge
+        env:
+          BYOKY_REAL_TOOLS: '1'
       - name: Install Chromium
         if: ${{ !cancelled() }}
         run: pnpm exec playwright install chromium
