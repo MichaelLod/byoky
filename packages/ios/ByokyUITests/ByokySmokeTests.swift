@@ -8,11 +8,22 @@ extension XCUIElement {
         for _ in 0..<3 {
             tap()
             if waitForKeyboardFocus() {
+                // A password field doesn't tell what is in it, and Return can
+                // take the field away.
+                let readable = elementType != .secureTextField && !text.hasSuffix("\n")
                 typeText(text)
+                if readable { waitForText(text, file: file, line: line) }
                 return
             }
         }
         XCTFail("\(self) never got the keyboard", file: file, line: line)
+    }
+
+    /// typeText returns before a stalled simulator has put all of it in the
+    /// field: a Save tapped then saved "Co" for "Coding".
+    private func waitForText(_ text: String, file: StaticString, line: UInt) {
+        let arrived = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ENDSWITH %@", text), object: self)
+        XCTAssertEqual(XCTWaiter().wait(for: [arrived], timeout: 15), .completed, "only \(value ?? "nothing") of \(text) arrived", file: file, line: line)
     }
 
     func waitForKeyboardFocus(timeout: TimeInterval = 5) -> Bool {
