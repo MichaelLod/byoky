@@ -485,6 +485,14 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
     gemini: "gemini-3.6-flash",
     cohere: "command-a-03-2025"
   };
+  function priceFor(model, at, promptTokens = 0) {
+    const day = at.toISOString().slice(0, 10);
+    const rows = (getModel(model)?.prices ?? []).filter(
+      (p) => (p.from ?? "") <= day && promptTokens > (p.abovePromptTokens ?? -1)
+    );
+    const newest = rows.reduce((d, p) => (p.from ?? "") > d ? p.from : d, "");
+    return rows.filter((p) => (p.from ?? "") === newest).sort((a, b) => (b.abovePromptTokens ?? -1) - (a.abovePromptTokens ?? -1))[0];
+  }
   function getModel(id) {
     return MODELS.find((m) => m.id === id);
   }
@@ -585,6 +593,9 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
 
   // src/proxy-utils.ts
   var LOCAL_HTTP_PROVIDERS = /* @__PURE__ */ new Set(["ollama", "lm_studio"]);
+  function isLocalServerProvider(providerId) {
+    return LOCAL_HTTP_PROVIDERS.has(providerId);
+  }
   function isLoopbackHost(hostname) {
     return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
   }
@@ -6708,6 +6719,23 @@ data: ${JSON.stringify(data)}
   }
   var MAX_LIMIT_WAIT_MS = 60 * 6e4;
 
+  // src/cost.ts
+  function pricedModel(model, providerId) {
+    const undated = (id) => id.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
+    const entry = getModel(model) ?? MODELS.find((m) => undated(m.id) === undated(model));
+    return entry?.providerId === providerId && entry.prices ? entry : void 0;
+  }
+  function costOf(usage, call, at) {
+    if (isLocalServerProvider(call.providerId)) return { microDollars: 0, covered: "local" };
+    if (call.authMethod === "oauth") return { microDollars: 0, covered: "subscription" };
+    const entry = call.model ? pricedModel(call.model, call.providerId) : void 0;
+    const price = entry && priceFor(entry.id, at, usage.inputTokens);
+    if (!price) return null;
+    const { cacheReadTokens: read = 0, cacheWriteTokens: write = 0, cacheWriteLongTokens: long = 0 } = usage;
+    const cost = (usage.inputTokens - read - write - long) * price.input + read * price.cacheRead + write * (price.cacheWrite ?? price.input) + long * (price.cacheWriteLong ?? price.cacheWrite ?? price.input) + usage.outputTokens * price.output;
+    return { microDollars: Math.ceil(Number(cost.toFixed(6))) };
+  }
+
   // src/translate/mobile-entry.ts
   var urlImpl = installURLFallback() ? "fallback" : "native";
   var streams = /* @__PURE__ */ new Map();
@@ -6860,6 +6888,10 @@ data: ${JSON.stringify(data)}
     },
     autoRouteModelFor(providerId) {
       return autoRouteModelFor(providerId) ?? null;
+    },
+    costOf(usageJson, providerId, model, authMethod, atMs) {
+      const cost = costOf(JSON.parse(usageJson), { providerId, model: model ?? void 0, authMethod }, new Date(atMs));
+      return cost && JSON.stringify(cost);
     },
     rewriteRequestModel(dstProviderId, url, body, model) {
       return orRefusal(() => rewriteRequestModel({ dstProviderId, dstModel: model, url }, body));
