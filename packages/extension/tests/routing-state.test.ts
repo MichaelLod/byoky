@@ -96,7 +96,7 @@ describe('a group\'s backup', () => {
     }
   });
 
-  // What versions before 1.3.0 signed: six fields per group.
+  // What versions before 1.2.0 signed: six fields per group.
   it('leaves the signature of a wallet without one as it was', async () => {
     const mac = await signMac(key, JSON.stringify([
       'byoky:routing:1', 3,
@@ -134,7 +134,7 @@ describe('dollar caps and spending', () => {
     expect(await readUsageState({ ...stored, [SPEND_KEY]: { '2026-12': { [APP]: 1 } } }, key)).toEqual({ totals: TOTALS, spend: { '2026-12': { [APP]: 1 } }, intact: false, epoch: 0 });
   });
 
-  // What versions before 1.3.0 signed.
+  // What versions before 1.2.0 signed.
   it('leaves the signature of a wallet without spending as it was', async () => {
     const mac = await signMac(key, JSON.stringify(['byoky:usage:1', 3, [[APP, [['anthropic', 10], ['openai', 400]]], [OTHER, [['groq', 5]]]]]));
     expect((await signUsageState(TOTALS, key, 3))[USAGE_MAC_KEY]).toBe(mac);
