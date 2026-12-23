@@ -1,18 +1,23 @@
 package com.byoky.app.data
 
 /**
- * When the unlocked wallet should lock itself: after [timeoutMs] without
+ * When the unlocked wallet should lock itself: after the timeout without
  * interaction or wallet activity while the app is in the foreground, and
- * after [timeoutMs] in the background whatever happens there (a page left
+ * after the timeout in the background whatever happens there (a page left
  * running in the background can't keep the wallet open).
  *
  * [now] must be a monotonic clock (`SystemClock.elapsedRealtime`), so
  * changing the system time can't stretch or skip the timeout. Thread-safe;
  * pure, unit-tested.
  */
-class AutoLockTimer(private val timeoutMs: Long, private val now: () -> Long) {
+class AutoLockTimer(private var timeoutMs: Long, private val now: () -> Long) {
     private var lastActivity = now()
     private var backgroundSince: Long? = null
+
+    /** The user chose another time. What has passed already counts toward it. */
+    @Synchronized fun setTimeout(ms: Long) {
+        timeoutMs = ms
+    }
 
     /** The wallet was just unlocked: start counting from now. */
     @Synchronized fun reset() {

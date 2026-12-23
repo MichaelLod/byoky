@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -13,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -20,13 +22,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.byoky.app.data.UnlockResult
 import com.byoky.app.data.WalletStore
+import com.byoky.app.ui.components.BiometricResult
 import com.byoky.app.ui.components.BracketAction
 import com.byoky.app.ui.components.BrandMark
 import com.byoky.app.ui.components.CapsText
 import com.byoky.app.ui.components.DialogButton
+import com.byoky.app.ui.components.GhostButton
 import com.byoky.app.ui.components.Muninn
 import com.byoky.app.ui.components.PrimaryButton
 import com.byoky.app.ui.components.RavenMood
@@ -35,7 +41,9 @@ import com.byoky.app.ui.components.RetroTextField
 import com.byoky.app.ui.components.SecureWindow
 import com.byoky.app.ui.components.StatusLine
 import com.byoky.app.ui.components.StatusPill
+import com.byoky.app.ui.components.findActivity
 import com.byoky.app.ui.components.rememberRavenGaze
+import com.byoky.app.ui.components.showBiometricPrompt
 import com.byoky.app.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -51,6 +59,11 @@ fun UnlockScreen(wallet: WalletStore) {
     var showResetDialog by remember { mutableStateOf(false) }
     var unlocking by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val biometricUnlock by wallet.biometricUnlock.collectAsState()
+    val biometricProblem by wallet.biometricProblem.collectAsState()
+    val biometricNotice by wallet.biometricNotice.collectAsState()
+    var prompting by remember { mutableStateOf(false) }
+    val activity = LocalContext.current.findActivity() as? FragmentActivity
 
     val shakeAnim = remember { Animatable(0f) }
 
@@ -113,6 +126,40 @@ fun UnlockScreen(wallet: WalletStore) {
         }
     }
 
+    /**
+     * The system's prompt. Whatever goes wrong there leaves the password
+     * field, and costs no attempt; wallet.biometricNotice says why.
+     */
+    fun unlockWithBiometrics() {
+        if (activity == null || lockoutRemaining > 0 || unlocking || prompting) return
+        prompting = true
+        error = null
+        scope.launch {
+            try {
+                val cipher = wallet.biometricCipher() ?: return@launch
+                when (val result = activity.showBiometricPrompt(cipher)) {
+                    is BiometricResult.Unlocked -> {
+                        unlocking = true
+                        wallet.unlockWithBiometrics(result.cipher)
+                    }
+                    BiometricResult.NotRecognized -> wallet.biometricsNotRecognized()
+                    BiometricResult.Cancelled -> {}
+                }
+            } finally {
+                unlocking = false
+                prompting = false
+            }
+        }
+    }
+
+    LifecycleResumeEffect(Unit) {
+        scope.launch {
+            wallet.refreshBiometrics()
+            if (wallet.takeBiometricPromptDue()) unlockWithBiometrics()
+        }
+        onPauseOrDispose { }
+    }
+
     LockScreenFrame(
         gaze = gaze,
         header = {
@@ -157,6 +204,19 @@ fun UnlockScreen(wallet: WalletStore) {
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 8.dp),
         )
+
+        // Why the password is needed although the fingerprint is (or was) on.
+        biometricNotice?.let {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                it.message,
+                color = Amber,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
 
         Spacer(Modifier.height(28.dp))
 
@@ -217,6 +277,19 @@ fun UnlockScreen(wallet: WalletStore) {
                 .fillMaxWidth()
                 .height(52.dp),
         )
+
+        if (biometricUnlock && biometricProblem == null) {
+            Spacer(Modifier.height(10.dp))
+            GhostButton(
+                "Use fingerprint or face",
+                onClick = { unlockWithBiometrics() },
+                enabled = lockoutRemaining <= 0 && !unlocking && !prompting,
+                icon = Icons.Filled.Fingerprint,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            )
+        }
 
         Spacer(Modifier.height(4.dp))
 

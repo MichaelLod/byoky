@@ -134,6 +134,12 @@ dependencies {
     // Security / Crypto
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
+    // Fingerprint and face unlock. 1.4 needs a newer Android Gradle Plugin.
+    implementation("androidx.biometric:biometric:1.1.0")
+    // For the FragmentActivity its prompt attaches to. The 1.2.5 it brings
+    // rejects the request codes of the activity result API (file pickers).
+    implementation("androidx.fragment:fragment:1.8.5")
+
     // Networking
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 

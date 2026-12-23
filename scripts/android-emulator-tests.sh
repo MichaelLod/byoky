@@ -5,6 +5,10 @@
 # start an emulator first, and set ANDROID_SERIAL when more than one device
 # is connected (gradle and Maestro both use it).
 #
+# The biometric tests need a fingerprint: scripts/android-fingerprint.sh sets
+# a PIN and enrolls one for them, touches the sensor when they ask for it,
+# and removes the PIN afterwards. Use an emulator without a screen lock.
+#
 # Usage: scripts/android-emulator-tests.sh [output dir]
 # The output dir (default build/android-emulator-tests) gets Maestro's JUnit
 # report and its screenshots and logs; gradle's reports stay in
@@ -14,7 +18,24 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$(mkdir -p "${1:-$ROOT/build/android-emulator-tests}" && cd "${1:-$ROOT/build/android-emulator-tests}" && pwd)"
 cd "$ROOT/packages/android"
 
-./gradlew :app:connectedDebugAndroidTest --console=plain
+"$ROOT/scripts/android-fingerprint.sh" enroll
+"$ROOT/scripts/android-fingerprint.sh" serve &
+SENSOR=$!
+remove_fingerprint() {
+  trap - EXIT
+  # Its children too: the log reader would go on by itself.
+  pkill -P "$SENSOR" 2>/dev/null || true
+  kill "$SENSOR" 2>/dev/null || true
+  "$ROOT/scripts/android-fingerprint.sh" clear
+}
+trap remove_fingerprint EXIT
+
+# fingerprint=required: without one those tests fail instead of skipping.
+./gradlew :app:connectedDebugAndroidTest --console=plain \
+  -Pandroid.testInstrumentationRunnerArguments.fingerprint=required
+
+# The Maestro flows start from a phone without a screen lock.
+remove_fingerprint
 
 # connectedDebugAndroidTest uninstalls the app when it's done; the flows
 # launch the installed one.

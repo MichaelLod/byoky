@@ -150,7 +150,8 @@ object VaultPrefs {
     }
 
     /**
-     * Keep a copy of the unreadable vault, delete it and its Keystore key,
+     * Keep a copy of the unreadable vault, delete it, its Keystore key and
+     * the one for fingerprint unlock (whose sealed password was in it),
      * clear the plain state that belonged to it and raise the notice.
      */
     private fun setAside(context: Context) {
@@ -160,7 +161,9 @@ object VaultPrefs {
             try { vault.copyTo(File(dir, "$FILE.unreadable.xml"), overwrite = true) } catch (_: IOException) {}
         }
         context.deleteSharedPreferences(FILE)
-        try { androidKeyStore().deleteEntry(MasterKey.DEFAULT_MASTER_KEY_ALIAS) } catch (_: Exception) {}
+        for (alias in listOf(MasterKey.DEFAULT_MASTER_KEY_ALIAS, KeystoreSecretBox.ALIAS)) {
+            try { androidKeyStore().deleteEntry(alias) } catch (_: Exception) {}
+        }
         context.getSharedPreferences(PLAIN_STATE_FILE, Context.MODE_PRIVATE).edit()
             .clear()
             .putBoolean(RESET_NOTICE_FLAG, true)

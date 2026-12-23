@@ -9,12 +9,14 @@ on:
     paths:
       - 'packages/android/**'
       - 'scripts/android-emulator-tests.sh'
+      - 'scripts/android-fingerprint.sh'
       - '.github/workflows/android-emulator.yml'
   pull_request:
     branches: [main, 'release/**']
     paths:
       - 'packages/android/**'
       - 'scripts/android-emulator-tests.sh'
+      - 'scripts/android-fingerprint.sh'
       - '.github/workflows/android-emulator.yml'
   schedule:
     - cron: '47 3 * * *'

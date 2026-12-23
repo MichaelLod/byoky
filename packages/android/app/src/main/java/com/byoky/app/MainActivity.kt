@@ -2,12 +2,12 @@ package com.byoky.app
 
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -17,7 +17,8 @@ import com.byoky.app.ui.screens.VaultUnavailableScreen
 import com.byoky.app.ui.theme.ByokyTheme
 import com.byoky.app.ui.theme.Void
 
-class MainActivity : ComponentActivity() {
+/** A FragmentActivity because the biometric prompt attaches to one. */
+class MainActivity : FragmentActivity() {
     private lateinit var lifecycleObserver: DefaultLifecycleObserver
 
     /** Null while the Keystore won't open the wallet (VaultUnavailableScreen). */

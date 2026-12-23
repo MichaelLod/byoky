@@ -11,6 +11,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebViewDatabase
+import androidx.biometric.BiometricManager
 import com.byoky.app.crypto.CryptoService
 import com.byoky.app.proxy.TranslationEngine
 import kotlinx.coroutines.CoroutineScope
@@ -31,8 +32,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
 
 enum class WalletStatus { UNINITIALIZED, LOCKED, UNLOCKED }
 
@@ -42,7 +46,13 @@ sealed class UnlockResult {
     data class LockedOut(val secondsRemaining: Int) : UnlockResult()
 }
 
-class WalletStore(context: Context) {
+class WalletStore(
+    context: Context,
+    /** Where the password for fingerprint unlock is sealed; tests use a fake. */
+    biometricBox: BiometricUnlock.SecretBox = KeystoreSecretBox(),
+    /** Where the 14 day rule reads the time. */
+    wallClock: () -> Long = System::currentTimeMillis,
+) {
     /** App context, retained for lazy access to TranslationEngine when logging
      *  requests (capability fingerprint detection runs through the JS bridge). */
     private val appContext: Context = context.applicationContext
@@ -143,8 +153,45 @@ class WalletStore(context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val autoLock = AutoLockTimer(AUTO_LOCK_TIMEOUT_MS) { SystemClock.elapsedRealtime() }
+    private val _autoLockTime = MutableStateFlow(storedAutoLockTime())
+    /** How long the wallet stays open unused; the user's choice. */
+    val autoLockTime: StateFlow<AutoLockTime> = _autoLockTime.asStateFlow()
+
+    private val autoLock = AutoLockTimer(_autoLockTime.value.millis) { SystemClock.elapsedRealtime() }
     @Volatile private var idleWatch: Job? = null
+
+    private val biometric = BiometricUnlock(
+        store = object : BiometricUnlock.Store {
+            override fun read(key: String) = prefs.getString(key, null)
+            override fun write(values: Map<String, String?>) {
+                val editor = prefs.edit()
+                values.forEach { (key, value) -> if (value == null) editor.remove(key) else editor.putString(key, value) }
+                editor.apply()
+            }
+        },
+        box = biometricBox,
+        now = wallClock,
+    )
+
+    /** Whether the user turned on unlocking with a fingerprint or face. */
+    val biometricUnlock: StateFlow<Boolean> = biometric.enabled
+
+    /** Why the lock screen wants the master password, or, once unlocked, why that was turned off. */
+    val biometricNotice: StateFlow<BiometricNotice?> = biometric.notice
+
+    private val _biometricProblem = MutableStateFlow<String?>(null)
+    /** Why this phone can't unlock Byoky with biometrics now, or null. See [refreshBiometrics]. */
+    val biometricProblem: StateFlow<String?> = _biometricProblem.asStateFlow()
+
+    /**
+     * Whether the lock screen shows the prompt by itself: after a launch or
+     * a return to the app, not when the user has just locked the wallet or
+     * it locked itself in the foreground, with nobody there.
+     */
+    @Volatile private var biometricPromptDue = true
+
+    /** From leaving the app until [checkAutoLock] on return. */
+    @Volatile private var inBackground = false
 
     private val throttle = UnlockThrottle(
         store = object : UnlockThrottle.Store {
@@ -194,7 +241,10 @@ class WalletStore(context: Context) {
      */
     suspend fun createPassword(password: String) = withContext(Dispatchers.Default) {
         val hash = CryptoService.hashPassword(password)
-        prefs.edit().putString("password_hash", hash).apply()
+        // Nothing of an earlier wallet carries over.
+        biometric.forget()
+        prefs.edit().putString("password_hash", hash).remove(AUTO_LOCK_KEY).apply()
+        applyAutoLockTime(AutoLockTime.DEFAULT)
         masterPassword = password
         awaitLaunchCleanup()
         loadGroups()
@@ -211,7 +261,8 @@ class WalletStore(context: Context) {
      * once everything is loaded, so the main screen never shows a half-empty
      * wallet.
      */
-    suspend fun unlock(password: String): UnlockResult = withContext(Dispatchers.Default) { unlockBlocking(password) }
+    suspend fun unlock(password: String): UnlockResult =
+        withContext(Dispatchers.Default) { unlockBlocking(password, checkTypedPassword(password)) }
 
     /**
      * Re-check the master password right before a sensitive action (export;
@@ -220,7 +271,14 @@ class WalletStore(context: Context) {
      * can't be used to guess the password. PBKDF2 runs on Dispatchers.Default.
      */
     suspend fun confirmMasterPassword(password: String): UnlockResult = withContext(Dispatchers.Default) {
-        checkPassword(password)
+        checkTypedPassword(password)
+    }
+
+    /** [checkPassword] for one the user typed, which starts fingerprint unlock's 14 days over. */
+    private fun checkTypedPassword(password: String): UnlockResult {
+        val result = checkPassword(password)
+        if (result == UnlockResult.Success) walletFingerprint()?.let { biometric.passwordTyped(password, it) }
+        return result
     }
 
     /** The password check shared by unlock and re-confirmation, with brute-force protection. */
@@ -242,8 +300,8 @@ class WalletStore(context: Context) {
         return UnlockResult.Success
     }
 
-    private fun unlockBlocking(password: String): UnlockResult {
-        val result = checkPassword(password)
+    /** The rest of an unlock, once [password] was checked with [result]. */
+    private fun unlockBlocking(password: String, result: UnlockResult): UnlockResult {
         if (result != UnlockResult.Success) return result
 
         masterPassword = password
@@ -281,6 +339,9 @@ class WalletStore(context: Context) {
         idleWatch?.cancel()
         idleWatch = null
         masterPassword = null
+        // Before the status, which brings the lock screen up.
+        biometric.locked()
+        biometricPromptDue = inBackground
         secretCache.clear()
         _credentials.value = emptyList()
         _sessions.value = emptyList()
@@ -292,6 +353,81 @@ class WalletStore(context: Context) {
         _groups.value = emptyList()
         _appGroups.value = emptyMap()
         _installedApps.value = emptyList()
+    }
+
+    // MARK: - Biometric unlock
+    //
+    // Opt-in, and only ever a way past the lock screen: exports, address
+    // changes and a longer auto-lock time check the master password itself.
+
+    /**
+     * Look at the phone's biometrics and the key again: on the lock screen,
+     * in Settings, and before each use. Turns fingerprint unlock off, with
+     * the reason, once the key no longer works.
+     */
+    suspend fun refreshBiometrics() = withContext(Dispatchers.Default) {
+        _biometricProblem.value = biometricProblemNow()
+        biometric.openingCipher()
+        Unit
+    }
+
+    private fun biometricProblemNow(): String? = try {
+        val manager = BiometricManager.from(appContext)
+        BiometricUnlock.problem(
+            strong = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG),
+            weak = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK),
+        )
+    } catch (_: Exception) {
+        BiometricUnlock.problem(BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE, BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE)
+    }
+
+    /**
+     * Turn fingerprint unlock on. Takes the master password; wrong ones
+     * count toward the unlock lockout. Throws, and it stays off, when the
+     * phone's Keystore won't make the key.
+     */
+    suspend fun enableBiometricUnlock(password: String): UnlockResult = withContext(Dispatchers.Default) {
+        val result = checkTypedPassword(password)
+        if (result == UnlockResult.Success) {
+            val wallet = walletFingerprint()
+            // Locked or reset during the check.
+            check(isUnlocked && wallet != null) { "Wallet locked" }
+            biometric.enable(password, wallet)
+        }
+        result
+    }
+
+    /** Turn it off and delete the key and what it sealed. */
+    suspend fun disableBiometricUnlock() = withContext(Dispatchers.Default) { biometric.forget() }
+
+    /** The lock screen shows the prompt by itself once per launch or return. */
+    fun takeBiometricPromptDue(): Boolean = biometricPromptDue.also { biometricPromptDue = false }
+
+    /** The cipher for the prompt to unlock, or null when only the password will do now. */
+    suspend fun biometricCipher(): Cipher? = withContext(Dispatchers.Default) {
+        if (_status.value != WalletStatus.LOCKED || throttle.remainingMs() > 0) null else biometric.openingCipher()
+    }
+
+    /**
+     * Unlock with the password that [cipher], which the prompt has unlocked,
+     * releases. From there it is the normal unlock, lockout included. Null
+     * when the password has to be typed; [biometricNotice] says why.
+     */
+    suspend fun unlockWithBiometrics(cipher: Cipher): UnlockResult? = withContext(Dispatchers.Default) {
+        val wallet = walletFingerprint()
+        if (_status.value != WalletStatus.LOCKED || wallet == null) return@withContext null
+        when (val released = biometric.release(cipher, wallet)) {
+            is BiometricUnlock.Release.Password -> unlockBlocking(released.value, checkPassword(released.value))
+            BiometricUnlock.Release.Refused -> null
+        }
+    }
+
+    /** The prompt gave up after failed tries; no password attempt is counted. */
+    fun biometricsNotRecognized() = biometric.notRecognized()
+
+    /** Identifies the wallet a sealed password belongs to: its password hash, salted per wallet. */
+    private fun walletFingerprint(): String? = prefs.getString("password_hash", null)?.let {
+        Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(it.toByteArray()))
     }
 
     // MARK: - Brute-Force Protection
@@ -318,11 +454,47 @@ class WalletStore(context: Context) {
      */
     fun noteActivity() = autoLock.noteActivity()
 
-    fun recordBackgroundTime() = autoLock.enterBackground()
+    fun recordBackgroundTime() {
+        inBackground = true
+        biometricPromptDue = true
+        autoLock.enterBackground()
+    }
 
     /** Back in the foreground: lock if the app was away longer than the timeout. */
     fun checkAutoLock() {
         if (autoLock.enterForeground() && isUnlocked) lock()
+        inBackground = false
+    }
+
+    /**
+     * Change how long the wallet stays open unused. A longer time takes the
+     * master password, like an export: an unlocked phone alone must not be
+     * enough to keep it open for longer. A shorter one doesn't.
+     */
+    suspend fun setAutoLockTime(time: AutoLockTime, password: String? = null): UnlockResult = withContext(Dispatchers.Default) {
+        check(isUnlocked) { "Wallet locked" }
+        if (time > _autoLockTime.value) {
+            // Nothing typed is no guess either.
+            if (password.isNullOrEmpty()) return@withContext UnlockResult.WrongPassword
+            val result = checkTypedPassword(password)
+            if (result != UnlockResult.Success) return@withContext result
+            check(isUnlocked) { "Wallet locked" }
+        }
+        prefs.edit().putInt(AUTO_LOCK_KEY, time.minutes).apply()
+        applyAutoLockTime(time)
+        UnlockResult.Success
+    }
+
+    private fun applyAutoLockTime(time: AutoLockTime) {
+        _autoLockTime.value = time
+        autoLock.setTimeout(time.millis)
+    }
+
+    private fun storedAutoLockTime(): AutoLockTime = try {
+        AutoLockTime.fromStored(prefs.getInt(AUTO_LOCK_KEY, AutoLockTime.DEFAULT.minutes))
+    } catch (_: Exception) {
+        // Not a number, or not decryptable.
+        AutoLockTime.DEFAULT
     }
 
     /** Locks the wallet once the idle (or background) timeout passes, also while the app is open. */
@@ -411,7 +583,7 @@ class WalletStore(context: Context) {
     suspend fun updateCredentialEndpoint(credentialId: String, newBaseUrl: String, password: String): UnlockResult =
         withContext(Dispatchers.Default) {
             withCredentialEndpoint(_credentials.value, credentialId, newBaseUrl)
-            val result = checkPassword(password)
+            val result = checkTypedPassword(password)
             if (result == UnlockResult.Success) {
                 _credentials.update { withCredentialEndpoint(it, credentialId, newBaseUrl) }
                 saveCredentials()
@@ -613,7 +785,10 @@ class WalletStore(context: Context) {
         editor.remove("tokenAllowances")
         editor.remove("groups")
         editor.remove("appGroups")
+        editor.remove(AUTO_LOCK_KEY)
         editor.apply()
+        applyAutoLockTime(AutoLockTime.DEFAULT)
+        biometric.forget()
 
         // Clear in-memory state
         _credentials.value = emptyList()
@@ -1473,8 +1648,7 @@ class WalletStore(context: Context) {
         private const val LEGACY_LOCKOUT_END_KEY = "lockoutEndTime"
         private const val MAX_LOG_ENTRIES = 500
 
-        /** Lock after this long without interaction or wallet activity (or in the background). */
-        private const val AUTO_LOCK_TIMEOUT_MS = 15 * 60 * 1000L
+        private const val AUTO_LOCK_KEY = "autoLockMinutes"
         private const val IDLE_CHECK_INTERVAL_MS = 10_000L
         private const val SITE_DATA_CLEANER_TIMEOUT_MS = 30_000L
 

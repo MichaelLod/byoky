@@ -72,6 +72,8 @@ fun SettingsScreen(wallet: WalletStore, onBack: () -> Unit) {
                     title = "Lock Wallet",
                     onClick = { wallet.lock() },
                 )
+                AutoLockSetting(wallet)
+                BiometricSetting(wallet)
 
                 Spacer(Modifier.height(8.dp))
 
