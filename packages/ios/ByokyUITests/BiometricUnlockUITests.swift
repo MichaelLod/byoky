@@ -63,10 +63,14 @@ final class BiometricUnlockUITests: XCTestCase {
         XCTFail("\(next) didn't show after the prompt", file: file, line: line)
     }
 
-    private func value(_ element: XCUIElement, becomes value: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval) -> Bool {
         let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
-        XCTAssertEqual(XCTWaiter().wait(for: [matches], timeout: 10), .completed,
-                       "\(element) is \(String(describing: element.value))", file: file, line: line)
+        return XCTWaiter().wait(for: [matches], timeout: timeout) == .completed
+    }
+
+    private func value(_ element: XCUIElement, becomes value: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(waitForValue(element, value, timeout: 10),
+                      "\(element) is \(String(describing: element.value))", file: file, line: line)
     }
 
     /// The row's own switch; a tap on the middle of the row does nothing.
@@ -78,11 +82,12 @@ final class BiometricUnlockUITests: XCTestCase {
     private func turnOnAndLock() {
         openPasswordSheet()
         passwordField.tapAndType(password)
-        let submit = app.buttons["confirmPassword.submit"]
-        submit.tap()
-        for _ in 0..<15 where submit.exists {
+        app.buttons["confirmPassword.submit"].tap()
+        // Until the switch is on, not until the sheet is gone: XCTest can
+        // lose sight of the sheet while the system's prompt is over it.
+        for _ in 0..<15 {
             SimulatedBiometrics.show(enrolled: true)
-            if submit.waitForNonExistence(timeout: 1.5) { break }
+            if waitForValue(toggle, "1", timeout: 1.5) { break }
         }
         value(toggle, becomes: "1")
         app.buttons["settings.lock"].tap(toShow: unlockButton)
