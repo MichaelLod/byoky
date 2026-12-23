@@ -61,8 +61,8 @@ export default function HermesAgentTutorial() {
           </div>
           <p className="oc-note oc-note-muted">
             The iOS and Android wallets can&apos;t host Hermes — the{' '}
-            <code>hermes</code> CLI and the Byoky Bridge need a desktop OS (macOS
-            or Linux; the bridge doesn&apos;t support Windows yet) and the
+            <code>hermes</code> CLI and the Byoky Bridge need a computer (macOS
+            or Linux; Hermes itself doesn&apos;t run on Windows) and the
             browser extension. The mobile wallets serve web apps on the
             phone itself.
           </p>

@@ -1612,7 +1612,7 @@ byoky-bridge run --use gpt-6-luna claude   # Claude Code, answered by GPT-6 Luna
 
       <h3>Set a tool up yourself</h3>
       <Code lang="bash">{`npm install -g @byoky/bridge
-byoky-bridge install   # register native messaging host (macOS, Linux)
+byoky-bridge install   # register native messaging host
 byoky-bridge connect   # approve a session, start the proxy on 127.0.0.1:19280
 
 # more than one provider:

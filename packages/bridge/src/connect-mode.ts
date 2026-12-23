@@ -75,7 +75,7 @@ const DEFAULT_APP_NAME = 'your command-line tool';
  * What `byoky-bridge connect` prints once the bridge listens: set up by the
  * providers the wallet granted, which can be fewer than those requested.
  */
-export function formatConnectSummary(requested: string[], result: ConnectResult): string {
+export function formatConnectSummary(requested: string[], result: ConnectResult, os: string = platform()): string {
   const granted = result.providers;
   const missing = requested.filter((p) => !granted.includes(p));
   const lines = [
@@ -88,8 +88,9 @@ export function formatConnectSummary(requested: string[], result: ConnectResult)
   if (granted.includes('anthropic')) {
     lines.push(
       '\nRun Claude Code (or let `byoky-bridge run claude` do all of this):',
-      `  export ANTHROPIC_BASE_URL=http://127.0.0.1:${result.port}/anthropic`,
-      '  export ANTHROPIC_API_KEY=$(byoky-bridge token)',
+      ...(os === 'win32'
+        ? [`  $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:${result.port}/anthropic"`, '  $env:ANTHROPIC_API_KEY = byoky-bridge token']
+        : [`  export ANTHROPIC_BASE_URL=http://127.0.0.1:${result.port}/anthropic`, '  export ANTHROPIC_API_KEY=$(byoky-bridge token)']),
       '  claude',
       '\nNote: use ANTHROPIC_API_KEY (not AUTH_TOKEN) — Claude Code\'s first-run',
       'wizard checks API_KEY to skip the OAuth login prompt. The bridge checks',

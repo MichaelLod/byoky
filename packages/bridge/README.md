@@ -13,7 +13,7 @@ npm install -g @byoky/bridge
 byoky-bridge install
 ```
 
-`byoky-bridge install` registers the native messaging host with each of Chrome, Chromium, Brave, Edge, Vivaldi and Firefox that is installed, on macOS and Linux. Start a browser once before installing, and run it again after adding a browser. `byoky-bridge uninstall` removes the registrations again. Windows isn't supported yet.
+`byoky-bridge install` registers the native messaging host with each of Chrome, Chromium, Brave, Edge, Vivaldi and Firefox that is installed, on macOS, Linux and Windows (since 1.3.0; no administrator rights needed). Start a browser once before installing, and run it again after adding a browser. `byoky-bridge uninstall` removes the registrations again.
 
 Only the Chrome Web Store extension (and Firefox's `byoky@byoky.com`) may launch the bridge. For an unpacked build of this repo, add `--dev`; for any other ID, pass it:
 
@@ -66,6 +66,14 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:19280/anthropic
 export ANTHROPIC_API_KEY=$(byoky-bridge token)
 # Use ANTHROPIC_API_KEY, not ANTHROPIC_AUTH_TOKEN — API_KEY is what Claude Code's
 # first-run wizard checks to skip the OAuth login prompt.
+claude
+```
+
+In PowerShell:
+
+```powershell
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:19280/anthropic"
+$env:ANTHROPIC_API_KEY = byoky-bridge token
 claude
 ```
 

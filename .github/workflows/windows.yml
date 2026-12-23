@@ -45,13 +45,16 @@ jobs:
       - name: Build
         run: pnpm build:e2e
       - name: Bridge tests
-        run: npx vitest run packages/bridge
+        run: pnpm exec vitest run packages/bridge
       - name: Install Chromium
+        if: ${{ !cancelled() }}
         run: pnpm exec playwright install chromium
       - name: End to end
-        run: npx playwright test --config e2e/playwright.config.ts run-tool bridge-fake
+        if: ${{ !cancelled() }}
+        run: pnpm exec playwright test --config e2e/playwright.config.ts run-tool bridge-fake
       # As a user does it: with the browsers this computer has.
       - name: Install, check and remove it
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Google\Chrome\User Data" | Out-Null

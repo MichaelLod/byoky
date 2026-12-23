@@ -39,7 +39,7 @@ export default function CodingToolsGuide() {
         <div className="oc-version-hint" role="note">
           <span>
             Needs the Byoky extension <strong>1.2.0</strong> or later in a desktop browser,{' '}
-            <code>@byoky/bridge</code> 1.2.0 or later (1.3.0 of both for <code>--use</code>), and Node.js 22, on macOS or Linux.
+            <code>@byoky/bridge</code> 1.2.0 or later (1.3.0 of both for <code>--use</code> and on Windows), and Node.js 22, on macOS, Linux or Windows.
           </span>
         </div>
 
