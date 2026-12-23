@@ -166,6 +166,20 @@ export function isChatCompletionsEndpoint(family: ModelFamily, url: string): boo
 }
 
 /**
+ * `base` with `path` after it. A server's address is often saved with the
+ * start of the path in it (LM Studio shows `http://localhost:1234/v1`), which
+ * then isn't put there twice.
+ */
+function joinWithoutRepeat(base: string, path: string): string {
+  const start = base.indexOf('/', base.indexOf('://') + 3);
+  const own = start === -1 ? '' : base.slice(start);
+  for (let end = path.lastIndexOf('/'); end > 0; end = path.lastIndexOf('/', end - 1)) {
+    if (own.endsWith(path.slice(0, end))) return `${base}${path.slice(end)}`;
+  }
+  return `${base}${path}`;
+}
+
+/**
  * Rewrite a proxy request URL to target the destination provider's canonical
  * chat endpoint. The source URL was constructed by the SDK against the source
  * provider's base URL; we replace it with a destination URL built from the
@@ -201,7 +215,8 @@ export function rewriteProxyUrl(
   const responses = dialect === 'openai-responses' && family === 'openai';
   if (provider.chatPath) {
     // The same prefix for both of OpenAI's APIs: /openai/v1/responses on Azure.
-    return `${base}${responses ? provider.chatPath.replace(/chat\/completions$/, 'responses') : provider.chatPath}`;
+    const path = responses ? provider.chatPath.replace(/chat\/completions$/, 'responses') : provider.chatPath;
+    return provider.requiresCustomBaseUrl ? joinWithoutRepeat(base, path) : `${base}${path}`;
   }
   return getAdapter(responses ? dialect : family).buildChatUrl(base, model, stream);
 }

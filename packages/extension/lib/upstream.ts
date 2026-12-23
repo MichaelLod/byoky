@@ -19,7 +19,8 @@ import {
   isModelPinnableRequest,
   limitWaitMs,
   needsTranslation,
-  parseModel,
+  requestPricing,
+  requestedModel,
   resolveProviderBaseUrl,
   rewriteProxyUrl,
   rewriteRequestModel,
@@ -149,30 +150,22 @@ export function prepareUpstream(
     }
   }
   if (fitToModel && !translation && body && !req.bodyEncoding) body = fitRequestToModel({ providerId, url: req.url }, body);
+  const sent = { method: req.method, url, body, bodyEncoding: req.bodyEncoding };
+  // An encoded body, or an oddly escaped URL, must not carry the app's own
+  // model past the group's.
+  if (pinnedModel && req.method.toUpperCase() === 'POST' && isModelPinnableRequest(req.url) && requestedModel(sent) !== pinnedModel) {
+    throw new UpstreamRefusal(400, 'ROUTING_UNSUPPORTED', `This app is set to use ${pinnedModel}, and its request can't be changed to that model`);
+  }
 
   return {
     route,
     credential,
     providerId,
-    call: calledWith(route, credential, req),
+    call: { providerId, authMethod: credential.authMethod, ...requestPricing(sent) },
     ...(translation ? { translation } : {}),
     appUrl,
-    url,
-    method: req.method,
+    ...sent,
     headers: buildHeaders(providerId, req.headers, apiKey, credential.authMethod),
-    body,
-    bodyEncoding: req.bodyEncoding,
-  };
-}
-
-/** Whom `route` calls for `req` and with which model: what the price and a provider's limit go by. */
-export function calledWith(route: SessionRoute, credential: Pick<Credential, 'authMethod'>, req: Pick<AppRequest, 'providerId' | 'url' | 'body' | 'bodyEncoding'>): PricedCall {
-  // Embeddings, audio and the like keep the app's model (rewriteRequestModel).
-  const pinned = isModelPinnableRequest(req.url) ? routedModel(route) : undefined;
-  return {
-    providerId: route.translation?.dstProviderId ?? route.swap?.dstProviderId ?? req.providerId,
-    model: pinned ?? loggedModel(req),
-    authMethod: credential.authMethod,
   };
 }
 
@@ -230,6 +223,8 @@ export async function fetchWithBackup(
   prepareBackup: () => Promise<Upstream | null>,
   limited: LimitedKeys,
   signal: AbortSignal,
+  /** The backup's call is about to go out: from here on, the request is that one. */
+  onBackup: (upstream: Upstream) => void,
 ): Promise<{ upstream: Upstream; response: Response; backupFor?: BackupReason }> {
   let backupTried = false;
   const tryBackup = async (status: number) => {
@@ -237,6 +232,7 @@ export async function fetchWithBackup(
     backupTried = true;
     const upstream = await prepareBackup().catch(() => null);
     if (!upstream || limited.has(upstream) || signal.aborted) return null;
+    onBackup(upstream);
     const response = await fetchUpstream(upstream, signal).catch((err: unknown) => {
       // The app hung up while the backup worked: that is its request now.
       if (signal.aborted) throw err;
@@ -289,7 +285,7 @@ function buildTranslationContext(
     ...translation,
     url: requestUrl,
     body: requestBody,
-    srcModel: (requestBody ? parseModel(requestBody) : undefined) ?? modelFromUrl(requestUrl),
+    srcModel: requestedModel({ url: requestUrl ?? '', body: requestBody }),
     isStreaming: detectStreamingRequest(requestBody, requestUrl),
     requestId,
   });
@@ -309,7 +305,7 @@ export function effectiveTranslation(
 ): SessionTranslation | undefined {
   if (!sp || sp.translation || req.bodyEncoding) return sp?.translation;
   const dstProviderId = sp.swap?.dstProviderId ?? req.providerId;
-  const dstModel = sp.swap ? sp.swap.dstModel ?? parseModel(req.body) : sp.modelOverride;
+  const dstModel = sp.swap ? sp.swap.dstModel ?? requestedModel(req) : sp.modelOverride;
   if (!dstModel) return undefined;
   const routed = { srcProviderId: req.providerId, dstProviderId, dstModel };
   return needsTranslation({ ...routed, url: req.url, body: req.body }) ? routed : undefined;
@@ -318,25 +314,6 @@ export function effectiveTranslation(
 /** The API a translated request goes out on, for its URL. */
 function destinationDialect(translation: SessionTranslation, req: Pick<ProxyRequest, 'url' | 'body'>) {
   return dialectForDestination({ ...translation, ...req }) ?? undefined;
-}
-
-/**
- * The model a request names, for the log: its body's, or for Gemini, which
- * names it in the path, its URL's (F066). An encoded (binary) body has none.
- */
-export function loggedModel(req: Pick<ProxyRequest, 'url' | 'body' | 'bodyEncoding'>): string | undefined {
-  return (req.bodyEncoding ? undefined : parseModel(req.body)) ?? modelFromUrl(req.url);
-}
-
-/** Gemini puts the model in the path: /v1beta/models/{model}:generateContent. */
-function modelFromUrl(url: string | undefined): string | undefined {
-  if (!url) return undefined;
-  try {
-    const match = /\/models\/([^/:]+):/.exec(new URL(url).pathname);
-    return match ? decodeURIComponent(match[1]) : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /**

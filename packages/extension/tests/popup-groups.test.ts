@@ -320,6 +320,30 @@ describe('a group\'s backup', () => {
     expect(saved().backup).toEqual({ providerId: 'openai', credentialId: 'o1' });
   });
 
+  it('asks about it again when a group with a backup moves to this device', async () => {
+    const c = await editGroup({ providerId: 'anthropic', credentialId: 'a1', backup: { providerId: 'openai', credentialId: 'o1' } });
+    typeInto(field(c, 'Provider')!, 'ollama');
+    await run(() => {});
+    expect(c.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+    expect(save(c).disabled).toBe(true);
+  });
+
+  it('keeps the answer for a group that was local when it was saved', async () => {
+    const c = await editGroup({ providerId: 'ollama', model: 'llama3.3', backup: { providerId: 'openai', credentialId: 'o1' } });
+    expect(c.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true);
+    expect(save(c).disabled).toBe(false);
+  });
+
+  it('names the model another key of the same provider will use', async () => {
+    const c = await editGroup({ providerId: 'anthropic', credentialId: 'a1', model: 'claude-opus-5-6' });
+    typeInto(field(c, 'Backup key')!, 'a2');
+    await run(() => {});
+    expect(c.textContent).toContain('Leave empty for claude-opus-5-6.');
+    typeInto(field(c, 'Default model')!, '');
+    await run(() => {});
+    expect(c.textContent).toContain('Leave empty for the model the app asks for.');
+  });
+
   it('is left alone by other edits, and removed on request', async () => {
     const backup = { providerId: 'openai', credentialId: 'o1', model: 'gpt-5.5' };
     const c = await editGroup({ providerId: 'anthropic', credentialId: 'a1', backup });

@@ -62,6 +62,9 @@ export interface ConnectResult {
  */
 export const DEFAULT_HANDSHAKE_PORT = 19281;
 
+/** The approval page's port is taken, most likely by another one that is open. */
+export class PageOpenError extends Error {}
+
 const DEFAULT_APP_NAME = 'your command-line tool';
 
 /**
@@ -216,7 +219,7 @@ export function runHandshake(opts: ConnectOptions): Promise<void> {
       resolved = true;
       clearTimeout(timer);
       rejectPromise(err.code === 'EADDRINUSE'
-        ? new Error(`Port ${handshakePort} is already in use — another \`byoky-bridge connect\` may be running. Finish or close it and try again.`)
+        ? new PageOpenError(`Port ${handshakePort} is already in use — another \`byoky-bridge connect\` may be running. Finish or close it and try again.`)
         : err);
     });
 

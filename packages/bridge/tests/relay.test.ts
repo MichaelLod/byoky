@@ -152,6 +152,15 @@ describe('relay: the wallet locked while the tool runs', () => {
     expect(reconnect).toHaveBeenCalledTimes(2);
   });
 
+  it('doesn\'t call a broken connection a login problem, nor send the request again', async () => {
+    const b = await bridge((req) => { req.socket.destroy(); });
+    const { port } = await relay({ bridgePort: b.port });
+    const res = await post(port);
+    expect([res.status, res.headers.get('x-should-retry')]).toEqual([502, 'false']);
+    expect((await res.json() as { error: { code: string } }).error.code).toBe('bridge_interrupted');
+    expect(b.requests).toHaveLength(1);
+  });
+
   it('gives up on a session that ends again at once', async () => {
     const b = await bridge(EXPIRED);
     const { port } = await relay({ bridgePort: b.port, reconnect: async () => {} });

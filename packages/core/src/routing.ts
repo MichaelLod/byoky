@@ -197,7 +197,8 @@ export function resolveRoute(
 /**
  * The route a request takes when its group's own key can't serve it, or null
  * without a usable backup. The backup is decided by the same rules as a group
- * of its own. One that leads to the same key and model is no backup.
+ * of its own; another key of the group's provider that names no model gets the
+ * group's. One that leads to the same key and model is no backup.
  */
 export function resolveBackupRoute(
   requestedProviderId: ProviderId,
@@ -208,7 +209,8 @@ export function resolveBackupRoute(
   const first = resolveRoute(requestedProviderId, group, credentials);
   // A group whose own key is gone is shown as broken, not papered over.
   if (!first) return null;
-  const { providerId, credentialId, model } = group.backup;
+  const { providerId, credentialId } = group.backup;
+  const model = group.backup.model ?? (providerId === group.providerId ? group.model : undefined);
   const backup = resolveRoute(requestedProviderId, { ...group, providerId, credentialId, model, backup: undefined }, credentials);
   if (!backup) return null;
   return backup.credential.id === first.credential.id && routedModel(backup) === routedModel(first) ? null : backup;

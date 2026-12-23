@@ -677,10 +677,25 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
       return null;
     }
   }
+  function decodedPath(url) {
+    try {
+      return decodeURIComponent(new URL(url).pathname);
+    } catch {
+      return null;
+    }
+  }
+  function isGenerationUrl(url) {
+    const path = decodedPath(url);
+    if (path === null) return false;
+    if (/:(stream)?[Gg]enerateContent$/.test(path)) return true;
+    const segments = path.toLowerCase().split("/").filter((s) => s.length > 0);
+    return GENERATION_PATH_SUFFIXES.some((suffix) => endsWithSegments(segments, suffix));
+  }
   var GENERATION_PATH_SUFFIXES = [
     "chat/completions",
     "completions",
     "responses",
+    "responses/compact",
     "messages",
     "chat",
     "complete",
@@ -688,17 +703,32 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
   ].map((s) => s.split("/"));
   var TOKEN_COUNT_PATH_SUFFIXES = ["messages/count_tokens", "responses/input_tokens"].map((s) => s.split("/"));
   function isModelPinnableRequest(url) {
-    let path;
-    try {
-      path = new URL(url).pathname;
-    } catch {
-      return false;
-    }
-    const last = path.slice(path.lastIndexOf("/") + 1);
-    if (/:(?:stream)?[Gg]enerateContent$|:countTokens$/.test(last)) return true;
-    const segments = path.toLowerCase().split("/").filter((s) => s.length > 0);
+    const segments = (decodedPath(url) ?? "").toLowerCase().split("/").filter((s) => s.length > 0);
     if (endsWithSegments(segments, ["fim", "completions"])) return false;
-    return [...GENERATION_PATH_SUFFIXES, ...TOKEN_COUNT_PATH_SUFFIXES].some((suffix) => endsWithSegments(segments, suffix));
+    return isGenerationUrl(url) || isTokenCountUrl(url);
+  }
+  function isTokenCountUrl(url) {
+    const path = decodedPath(url) ?? "";
+    if (/:countTokens$/.test(path)) return true;
+    const segments = path.toLowerCase().split("/").filter((s) => s.length > 0);
+    return TOKEN_COUNT_PATH_SUFFIXES.some((suffix) => endsWithSegments(segments, suffix));
+  }
+  function isFreeRequest(method, url) {
+    if (method.toUpperCase() === "POST") return isTokenCountUrl(url);
+    if (method.toUpperCase() !== "GET") return false;
+    const segments = (decodedPath(url) ?? "").toLowerCase().split("/").filter((s) => s.length > 0);
+    return segments.at(-1) === "models" || segments.at(-2) === "models";
+  }
+  function requestedModel({ url, body, bodyEncoding }) {
+    const inPath = /\/([^/:]+):[A-Za-z]+$/.exec(decodedPath(url) ?? "");
+    if (inPath) return inPath[1];
+    if (!body || bodyEncoding) return void 0;
+    try {
+      const { model } = JSON.parse(body);
+      return typeof model === "string" && model ? model : void 0;
+    } catch {
+      return void 0;
+    }
   }
   var POST_PATH_SUFFIXES = [
     "chat/completions",
@@ -1046,6 +1076,14 @@ ${systemText}
     if (family === "openai" && hasAdapter("openai-responses") && getAdapter("openai-responses").matchesChatEndpoint(url)) return true;
     return getAdapter(family).matchesChatEndpoint(url);
   }
+  function joinWithoutRepeat(base, path) {
+    const start = base.indexOf("/", base.indexOf("://") + 3);
+    const own2 = start === -1 ? "" : base.slice(start);
+    for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+      if (own2.endsWith(path.slice(0, end))) return `${base}${path.slice(end)}`;
+    }
+    return `${base}${path}`;
+  }
   function rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl, dialect) {
     const provider = PROVIDERS[dstProviderId];
     if (!provider) return null;
@@ -1056,7 +1094,8 @@ ${systemText}
     const base = rawBase.replace(/\/$/, "");
     const responses = dialect === "openai-responses" && family === "openai";
     if (provider.chatPath) {
-      return `${base}${responses ? provider.chatPath.replace(/chat\/completions$/, "responses") : provider.chatPath}`;
+      const path = responses ? provider.chatPath.replace(/chat\/completions$/, "responses") : provider.chatPath;
+      return provider.requiresCustomBaseUrl ? joinWithoutRepeat(base, path) : `${base}${path}`;
     }
     return getAdapter(responses ? dialect : family).buildChatUrl(base, model, stream);
   }
@@ -6777,6 +6816,33 @@ data: ${JSON.stringify(data)}
   var MAX_LIMIT_WAIT_MS = 60 * 6e4;
 
   // src/cost.ts
+  var LIST_PRICE_TIERS = /* @__PURE__ */ new Set(["auto", "default", "standard", "standard_only", "flex", "batch", "unspecified"]);
+  function surcharge(body) {
+    const set = (v) => v !== void 0 && v !== null;
+    for (const tier of [body.service_tier, body.serviceTier]) {
+      if (!set(tier)) continue;
+      const name = String(tier).toLowerCase().replace(/^service_tier_/, "");
+      if (!LIST_PRICE_TIERS.has(name)) return /^[\w-]{1,20}$/.test(name) ? `the "${name}" service tier` : "this service tier";
+    }
+    if (set(body.speed) && body.speed !== "standard") return "fast mode";
+    if (set(body.inference_geo) && body.inference_geo !== "global") return "replies from a chosen region";
+    if (body.background === true) return "replies made in the background";
+    return void 0;
+  }
+  function requestPricing(sent) {
+    const model = requestedModel(sent);
+    if (isFreeRequest(sent.method, sent.url)) return { model, free: true };
+    if (sent.method.toUpperCase() !== "POST" || !isGenerationUrl(sent.url)) return { model, unpriced: "this kind of request" };
+    let body;
+    try {
+      body = sent.bodyEncoding ? void 0 : JSON.parse(sent.body ?? "");
+    } catch {
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return { model, unpriced: "a request it can't read" };
+    if (!model) return { model, unpriced: "a request that names no model" };
+    const unpriced = surcharge(body);
+    return unpriced ? { model, unpriced } : { model };
+  }
   function pricedModel(model, providerId) {
     const undated = (id) => id.replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "");
     const entry = getModel(model) ?? MODELS.find((m) => undated(m.id) === undated(model));
@@ -6785,6 +6851,8 @@ data: ${JSON.stringify(data)}
   function costOf(usage, call, at) {
     if (isLocalServerProvider(call.providerId)) return { microDollars: 0, covered: "local" };
     if (call.authMethod === "oauth") return { microDollars: 0, covered: "subscription" };
+    if (call.free) return { microDollars: 0 };
+    if (call.unpriced) return null;
     const entry = call.model ? pricedModel(call.model, call.providerId) : void 0;
     const price = entry && priceFor(entry.id, at, usage.inputTokens);
     if (!price) return null;
@@ -6949,6 +7017,9 @@ data: ${JSON.stringify(data)}
     costOf(usageJson, providerId, model, authMethod, atMs) {
       const cost = costOf(JSON.parse(usageJson), { providerId, model: model ?? void 0, authMethod }, new Date(atMs));
       return cost && JSON.stringify(cost);
+    },
+    requestPricing(method, url, body, encoded) {
+      return JSON.stringify(requestPricing({ method, url, body: body ?? void 0, ...encoded ? { bodyEncoding: "base64" } : {} }));
     },
     rewriteRequestModel(dstProviderId, url, body, model) {
       return orRefusal(() => rewriteRequestModel({ dstProviderId, dstModel: model, url }, body));

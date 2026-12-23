@@ -9,7 +9,7 @@
  *
  * The tool gets a key that only this relay takes. The relay puts the bridge
  * token in its place, so nothing the tool logs or hands to its children
- * reaches the wallet once the run is over.
+ * reaches the wallet once the run is over (see toolKey in run-mode.ts).
  */
 
 import { createServer, request, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -44,6 +44,13 @@ const SESSION_GONE = new Set(['bridge_session_expired', 'WALLET_LOCKED']);
 class SessionGone extends Error {
   constructor(readonly down: boolean) {
     super(down ? 'the bridge isn\'t running' : 'the wallet ended the session');
+  }
+}
+
+/** The wallet didn't let the tool back in. */
+class NoWallet extends Error {
+  constructor(reason: unknown) {
+    super(reason instanceof Error ? reason.message : 'unknown error');
   }
 }
 
@@ -107,12 +114,17 @@ export function startRelay(opts: RelayOptions): Promise<Relay> {
         await pass(req, res, body);
       } catch (err) {
         if (!(err instanceof SessionGone)) throw err;
-        await reconnect(err.down);
+        await reconnect(err.down).catch((reason: unknown) => { throw new NoWallet(reason); });
         if (!res.destroyed) await pass(req, res, body);
       }
     } catch (err) {
       const message = (err instanceof Error ? err.message : 'unknown error').replace(/\.$/, '');
-      refuse(res, 401, 'wallet_unavailable', `Byoky couldn't reach your wallet: ${message}. Send the request again to be asked again.`);
+      if (err instanceof NoWallet || err instanceof SessionGone) {
+        refuse(res, 401, 'wallet_unavailable', `Byoky couldn't reach your wallet: ${message}. Send the request again to be asked again.`);
+      } else {
+        // Not the tool's login. The provider may have the request already.
+        refuse(res, 502, 'bridge_interrupted', `The connection to your wallet broke off: ${message}. Send the request again.`);
+      }
     }
   }
 

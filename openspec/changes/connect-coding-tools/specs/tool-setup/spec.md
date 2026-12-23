@@ -33,7 +33,8 @@ The tool MUST get neither a provider's key nor the bridge token, only a key that
 
 #### Scenario: After the tool has ended
 - **WHEN** something the tool started still has its key
-- **THEN** the key no longer reaches the wallet
+- **THEN** the key no longer reaches the wallet, and later runs have another
+- **AND** Claude Code is the exception: it gets the same key again in later runs, because it asks the user to approve every key it hasn't seen
 
 #### Scenario: Another program
 - **WHEN** a program without that key, or a web page, calls the tool's address

@@ -112,20 +112,32 @@ export function shouldEstimateUsage(upstreamProviderId: string, appUrl: string, 
   if (LOCAL_HTTP_PROVIDERS.has(upstreamProviderId)) return false;
   const type = contentType.toLowerCase();
   if (!type.includes('json') && !type.includes('text/event-stream')) return false;
-  let path: string;
+  return isGenerationUrl(appUrl);
+}
+
+/**
+ * The path of `url` as the provider reads it, or null: servers decode
+ * %-escapes, so `/v1/chat/%63ompletions` is `/v1/chat/completions`.
+ */
+function decodedPath(url: string): string | null {
   try {
-    path = new URL(appUrl).pathname;
+    return decodeURIComponent(new URL(url).pathname);
   } catch {
-    return false;
+    return null;
   }
-  const last = path.slice(path.lastIndexOf('/') + 1);
-  if (/:(stream)?[Gg]enerateContent$/.test(last)) return true;
+}
+
+/** Whether `url` generates text: the replies that report the tokens they used. */
+export function isGenerationUrl(url: string): boolean {
+  const path = decodedPath(url);
+  if (path === null) return false;
+  if (/:(stream)?[Gg]enerateContent$/.test(path)) return true;
   const segments = path.toLowerCase().split('/').filter((s) => s.length > 0);
   return GENERATION_PATH_SUFFIXES.some((suffix) => endsWithSegments(segments, suffix));
 }
 
 const GENERATION_PATH_SUFFIXES = [
-  'chat/completions', 'completions', 'responses', 'messages', 'chat', 'complete', 'generate',
+  'chat/completions', 'completions', 'responses', 'responses/compact', 'messages', 'chat', 'complete', 'generate',
 ].map((s) => s.split('/'));
 
 const TOKEN_COUNT_PATH_SUFFIXES = ['messages/count_tokens', 'responses/input_tokens'].map((s) => s.split('/'));
@@ -140,17 +152,50 @@ const TOKEN_COUNT_PATH_SUFFIXES = ['messages/count_tokens', 'responses/input_tok
  * the same rule where the bundled core can't.
  */
 export function isModelPinnableRequest(url: string): boolean {
-  let path: string;
-  try {
-    path = new URL(url).pathname;
-  } catch {
-    return false;
-  }
-  const last = path.slice(path.lastIndexOf('/') + 1);
-  if (/:(?:stream)?[Gg]enerateContent$|:countTokens$/.test(last)) return true;
-  const segments = path.toLowerCase().split('/').filter((s) => s.length > 0);
+  const segments = (decodedPath(url) ?? '').toLowerCase().split('/').filter((s) => s.length > 0);
   if (endsWithSegments(segments, ['fim', 'completions'])) return false;
-  return [...GENERATION_PATH_SUFFIXES, ...TOKEN_COUNT_PATH_SUFFIXES].some((suffix) => endsWithSegments(segments, suffix));
+  return isGenerationUrl(url) || isTokenCountUrl(url);
+}
+
+function isTokenCountUrl(url: string): boolean {
+  const path = decodedPath(url) ?? '';
+  if (/:countTokens$/.test(path)) return true;
+  const segments = path.toLowerCase().split('/').filter((s) => s.length > 0);
+  return TOKEN_COUNT_PATH_SUFFIXES.some((suffix) => endsWithSegments(segments, suffix));
+}
+
+/** Whether no provider charges for the request: reading its model list, or counting a prompt's tokens. */
+export function isFreeRequest(method: string, url: string): boolean {
+  if (method.toUpperCase() === 'POST') return isTokenCountUrl(url);
+  if (method.toUpperCase() !== 'GET') return false;
+  const segments = (decodedPath(url) ?? '').toLowerCase().split('/').filter((s) => s.length > 0);
+  return segments.at(-1) === 'models' || segments.at(-2) === 'models';
+}
+
+/** A request as it goes to a provider. */
+export interface SentRequest {
+  method: string;
+  url: string;
+  body?: string;
+  /** Set for a body that isn't text: it is encoded, and says nothing here. */
+  bodyEncoding?: 'base64' | 'formdata';
+}
+
+/**
+ * The model a request is for. Gemini's own API names it in the path
+ * (`/v1beta/models/{model}:generateContent`) and goes by that, whatever the
+ * body says; the others name it in the body.
+ */
+export function requestedModel({ url, body, bodyEncoding }: Pick<SentRequest, 'url' | 'body' | 'bodyEncoding'>): string | undefined {
+  const inPath = /\/([^/:]+):[A-Za-z]+$/.exec(decodedPath(url) ?? '');
+  if (inPath) return inPath[1];
+  if (!body || bodyEncoding) return undefined;
+  try {
+    const { model } = JSON.parse(body) as { model?: unknown };
+    return typeof model === 'string' && model ? model : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Gemini's `models/{model}:{action}` inference actions. */
@@ -769,8 +814,8 @@ export function extractUsageFromParsed(
 export interface AllowanceSpend {
   /** Spent this month, with what running requests may still cost. */
   microDollars: number;
-  /** The model the request goes to, when the wallet has no price for it. */
-  unpricedModel?: string;
+  /** What the wallet has no price for, when the request can't be priced: its model, or why. */
+  unpriced?: string;
   /** The first day of the next month, as text. */
   resetsOn: string;
 }
@@ -806,10 +851,10 @@ export function computeAllowanceCheck(
   }
 
   if (allowance.monthlyLimit != null && spend) {
-    if (spend.unpricedModel != null) {
+    if (spend.unpriced != null) {
       return {
         allowed: false,
-        reason: `${allowance.origin} has a monthly dollar cap, and Byoky doesn't know the price of ${spend.unpricedModel}. Set a token limit instead to use this model.`,
+        reason: `${allowance.origin} has a monthly dollar cap, and Byoky doesn't know the price of ${spend.unpriced}. Set a token limit instead to allow it.`,
       };
     }
     if (spend.microDollars >= allowance.monthlyLimit) {
