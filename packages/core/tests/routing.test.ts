@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   resolveRoute,
   resolveBackupRoute,
+  isRouteRetired,
   isBackupStatus,
   limitWaitMs,
   resolveCrossFamilyRoute,
@@ -516,6 +517,23 @@ describe('autoRouteModelFor (F015)', () => {
   });
 });
 
+describe('what is left of a Claude setup token', () => {
+  const retired = { ...cred('t1', 'anthropic'), authMethod: 'oauth' } as Credential;
+
+  it('is why its app gets nothing, and the message says so', () => {
+    const keys = [retired, cred('o1', 'openai')];
+    expect(isRouteRetired('anthropic', undefined, keys)).toBe(true);
+    expect(isRouteRetired('openai', undefined, keys)).toBe(false);
+    expect(isRouteRetired('gemini', undefined, [])).toBe(false);
+    expect(buildNoCredentialMessage('anthropic', ['openai'], undefined, true)).toMatch(/no longer supports Claude subscriptions.*Add an Anthropic API key/);
+  });
+
+  it('gives way once it is gone', () => {
+    expect(resolveRoute('anthropic', undefined, [retired, cred('a1', 'anthropic')])).toBeNull();
+    expect(resolveRoute('anthropic', undefined, [cred('a1', 'anthropic')])?.credential.id).toBe('a1');
+  });
+});
+
 describe('local OpenAI-compatible servers (F032)', () => {
   const ollama: Credential = { ...cred('ol', 'ollama'), baseUrl: 'http://localhost:11434' };
   const lmStudio: Credential = { ...cred('lm', 'lm_studio'), baseUrl: 'http://127.0.0.1:1234' };
@@ -599,14 +617,7 @@ describe('vectors/routing.json', () => {
     group: { providerId: string; credentialId: string | null; model: string | null; backup?: { providerId: string; credentialId: string | null; model: string | null } } | null;
   };
   const inputs = (c: Case) => {
-    const credentials: Credential[] = c.credentials.map((k) => ({
-      id: k.id,
-      providerId: k.providerId,
-      label: k.id,
-      authMethod: 'api_key',
-      encryptedKey: '',
-      createdAt: k.createdAt,
-    }));
+    const credentials = c.credentials.map((k) => ({ label: k.id, authMethod: 'api_key', encryptedKey: '', ...k }) as Credential);
     const g: Group | undefined = c.group
       ? {
           id: c.group.providerId ? 'g' : 'default',

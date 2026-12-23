@@ -1,0 +1,8 @@
+{
+  "about": ["The headers of a request to Anthropic (core buildHeaders): the key, and no beta that would turn on a dearer", "tier. Used by packages/core/tests/proxy-utils.test.ts, packages/ios/ByokyTests and packages/android/.../proxy/ProviderAuthTest.kt.", "Compare header names case-insensitively."],
+  "headers": [
+    {"name": "context-1m alone removes the header", "apiKey": "sk-ant-api03-T", "headers": {"anthropic-beta": "context-1m-2025-08-07", "anthropic-version": "2024-01-01"}, "expected": {"anthropic-version": "2024-01-01", "x-api-key": "sk-ant-api03-T", "anthropic-dangerous-direct-browser-access": "true"}},
+    {"name": "context-1m among other betas, with whitespace", "apiKey": "sk-ant-api03-T", "headers": {"anthropic-beta": " context-1m-2025-08-07 , tools-2024-04-04 "}, "expected": {"anthropic-beta": "tools-2024-04-04", "x-api-key": "sk-ant-api03-T", "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true"}},
+    {"name": "defaults on a translated request", "apiKey": "sk-ant-api03-T", "headers": {}, "expected": {"x-api-key": "sk-ant-api03-T", "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true"}}
+  ]
+}

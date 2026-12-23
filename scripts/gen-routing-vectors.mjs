@@ -48,6 +48,8 @@ const KEYS = {
   z1: { providerId: 'azure_openai', createdAt: T + 10 },
   l1: { providerId: 'ollama', createdAt: T + 11 },
   m1: { providerId: 'lm_studio', createdAt: T + 12 },
+  // What is left of a Claude setup token; older than the other keys, as a user's would be.
+  t1: { providerId: 'anthropic', authMethod: 'oauth', createdAt: T },
 };
 
 /** A group binding `providerId` ('' is the default group, which binds nothing). */
@@ -110,6 +112,16 @@ const CASES = [
   ['auto: nor from the default group', 'lm_studio', 'qwen3', DEFAULT, ['a1', 'g1', 'c1']],
   ['auto: not same-family keys', 'mistral', 'mistral-large-latest', null, ['o1']],
   ['an unknown provider gets nothing', 'nope', 'm', null, ['a1']],
+
+  // 5. What is left of a Claude setup token serves nothing, and no other key
+  //    takes over: the app cost nothing extra, and the next key would.
+  ['retired: pinned', 'anthropic', 'claude-sonnet-4-6', group('anthropic', { pin: 't1' }), ['t1', 'a1', 'o1']],
+  ['retired: the key an unpinned group used', 'anthropic', 'claude-sonnet-4-6', group('anthropic'), ['t1', 'a1']],
+  ['retired: the default group', 'anthropic', 'claude-sonnet-4-6', DEFAULT, ['t1', 'a1', 'o1']],
+  ['retired: translated to', 'openai', 'gpt-5.5', group('anthropic', { model: 'claude-opus-4-1' }), ['t1', 'o1']],
+  ['retired: automatic routing', 'openai', 'gpt-5.5', DEFAULT, ['t1', 'g1']],
+  ['retired: a group on another key isn\'t affected', 'anthropic', 'claude-sonnet-4-6', group('anthropic', { pin: 'a1' }), ['t1', 'a1']],
+  ['retired: other providers aren\'t affected', 'openai', 'gpt-5.5', DEFAULT, ['t1', 'o1']],
 ];
 
 /** `group` with a backup: another key, or another provider with a model. */
@@ -139,6 +151,8 @@ const BACKUPS = [
   ['it doesn\'t stand in for the group\'s own deleted key', 'anthropic', withBackup(group('anthropic', { pin: 'gone' }), 'openai', { model: 'gpt-5.5' }), ['a1', 'o1']],
   ['the default group has none', 'openai', withBackup(DEFAULT, 'anthropic'), ['a1', 'o1']],
   ['none set', 'openai', group('openai'), ['o1', 'o2']],
+  ['none for a group on a retired token', 'anthropic', withBackup(group('anthropic', { pin: 't1' }), 'openai', { model: 'gpt-5.5' }), ['t1', 'o1']],
+  ['a retired token is none', 'openai', withBackup(group('openai'), 'anthropic', { pin: 't1' }), ['o1', 't1']],
 ];
 
 // Which answers of the group's own key call for the backup.
@@ -156,7 +170,7 @@ function credentials(ids) {
     id,
     providerId: KEYS[id].providerId,
     label: id,
-    authMethod: 'api_key',
+    authMethod: KEYS[id].authMethod ?? 'api_key',
     encryptedKey: '',
     createdAt: KEYS[id].createdAt,
   }));
@@ -200,7 +214,7 @@ const cases = CASES.map(([name, requested, model, g, ids]) => ({
   requested,
   model,
   group: g,
-  credentials: ids.map((id) => ({ id, providerId: KEYS[id].providerId, createdAt: KEYS[id].createdAt })),
+  credentials: ids.map((id) => ({ id, ...KEYS[id] })),
   expect: expected(requested, g, ids),
 }));
 
@@ -208,7 +222,7 @@ const backups = BACKUPS.map(([name, requested, g, ids]) => ({
   name,
   requested,
   group: g,
-  credentials: ids.map((id) => ({ id, providerId: KEYS[id].providerId, createdAt: KEYS[id].createdAt })),
+  credentials: ids.map((id) => ({ id, ...KEYS[id] })),
   expect: expected(requested, g, ids, resolveBackupRoute),
 }));
 
@@ -226,7 +240,7 @@ const about = [
   '\"providers\": each provider\'s family (core familyOf) and the model routing names for it when',
   'nothing else does (core autoRouteModelFor). A case: the provider the app called, the model its',
   'request names (null: a GET or a multipart upload), the app\'s group (providerId \"\" is the default',
-  'group), the wallet\'s keys, and the decision: null for none (PROVIDER_UNAVAILABLE), else the key',
+  'group), the wallet\'s keys (authMethod "oauth": what is left of a Claude setup token), and the decision: null for none (PROVIDER_UNAVAILABLE), else the key',
   'and a translation, a same-family swap, or a model override. Routing never depends on the model;',
   'a translation\'s source model is the request\'s, or empty.',
   '\"backups\": the same for resolveBackupRoute, the route when the group\'s own key can\'t serve a request.',

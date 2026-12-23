@@ -1,3 +1,4 @@
+import anthropicHeaders from './vectors/anthropic-headers.json';
 import { describe, it, expect } from 'vitest';
 import {
   buildHeaders,
@@ -12,7 +13,6 @@ import {
   isModelPinnableRequest,
   resolveProviderBaseUrl,
   detectRequestCapabilities,
-  rewriteToolNamesInJSONBody,
   STRIPPED_RESPONSE_HEADERS,
   filterResponseHeaders,
 } from '../src/proxy-utils.js';
@@ -244,33 +244,6 @@ describe('buildHeaders', () => {
     expect(headers['anthropic-version']).toBe('2024-01-01');
   });
 
-  it('merges app beta flags with OAuth-required flags for Anthropic', () => {
-    const headers = buildHeaders(
-      'anthropic',
-      { 'anthropic-beta': 'prompt-caching-2024-07-31' },
-      'sk-ant-oat01-token',
-      'oauth',
-    );
-    expect(headers['anthropic-beta']).toContain('prompt-caching-2024-07-31');
-    expect(headers['anthropic-beta']).toContain('oauth-2025-04-20');
-    expect(headers['authorization']).toBe('Bearer sk-ant-oat01-token');
-  });
-
-  it('preserves app accept header for OAuth Anthropic', () => {
-    const headers = buildHeaders(
-      'anthropic',
-      { 'accept': 'text/event-stream' },
-      'sk-ant-oat01-token',
-      'oauth',
-    );
-    expect(headers['accept']).toBe('text/event-stream');
-  });
-
-  it('defaults accept to application/json for OAuth Anthropic', () => {
-    const headers = buildHeaders('anthropic', {}, 'sk-ant-oat01-token', 'oauth');
-    expect(headers['accept']).toBe('application/json');
-  });
-
   it('sets api-key for Azure OpenAI', () => {
     const headers = buildHeaders('azure_openai', {}, 'azure-key');
     expect(headers['api-key']).toBe('azure-key');
@@ -325,37 +298,12 @@ describe('buildHeaders', () => {
     expect(input).toEqual(frozen);
   });
 
-  // ── Anthropic OAuth / Setup Token headers ───────────
-
-  it('sets Bearer + Claude Code headers for Anthropic OAuth', () => {
-    const headers = buildHeaders('anthropic', { 'content-type': 'application/json' }, 'sk-ant-oat01-abc', 'oauth');
-    expect(headers['authorization']).toBe('Bearer sk-ant-oat01-abc');
-    expect(headers['x-api-key']).toBeUndefined();
-    // A release Claude Opus 5.5 accepts (2.1.76 got a 400 asking for 2.1.280 or newer).
-    expect(headers['user-agent']).toBe('claude-cli/2.1.316');
-    expect(headers['x-app']).toBe('cli');
-    expect(headers['anthropic-beta']).toContain('claude-code-20250219');
-    expect(headers['anthropic-beta']).toContain('oauth-2025-04-20');
-    expect(headers['anthropic-version']).toBe('2023-06-01');
+  it.each(anthropicHeaders.headers.map((c) => [c.name, c] as const))('Anthropic, shared vectors: %s', (_name, c) => {
+    expect(buildHeaders('anthropic', c.headers as Record<string, string>, c.apiKey)).toEqual(c.expected);
   });
 
-  it('preserves custom anthropic-version for OAuth', () => {
-    const headers = buildHeaders('anthropic', { 'anthropic-version': '2024-01-01' }, 'sk-ant-oat01-abc', 'oauth');
-    expect(headers['anthropic-version']).toBe('2024-01-01');
-    expect(headers['authorization']).toBe('Bearer sk-ant-oat01-abc');
-  });
-
-  it('strips fake auth headers before setting OAuth Bearer', () => {
-    const headers = buildHeaders('anthropic', {
-      'authorization': 'Bearer byk_fake',
-      'x-api-key': 'byk_fake',
-    }, 'sk-ant-oat01-real', 'oauth');
-    expect(headers['authorization']).toBe('Bearer sk-ant-oat01-real');
-    expect(headers['x-api-key']).toBeUndefined();
-  });
-
-  it('defaults to api_key authMethod when not specified', () => {
-    const headers = buildHeaders('anthropic', {}, 'sk-ant-api-key123');
+  it('never presents a request as another program\'s', () => {
+    const headers = buildHeaders('anthropic', { 'authorization': 'Bearer byk_fake', 'x-api-key': 'byk_fake' }, 'sk-ant-api-key123');
     expect(headers['x-api-key']).toBe('sk-ant-api-key123');
     expect(headers['authorization']).toBeUndefined();
     expect(headers['user-agent']).toBeUndefined();
@@ -945,54 +893,3 @@ describe('detectRequestCapabilities', () => {
 });
 
 // ── rewriteToolNamesInJSONBody ───────────────────────────
-
-describe('rewriteToolNamesInJSONBody', () => {
-  it('returns the body unchanged when the map is empty', () => {
-    const body = JSON.stringify({ content: [{ type: 'tool_use', name: 'GetWeather' }] });
-    expect(rewriteToolNamesInJSONBody(body, {})).toBe(body);
-  });
-
-  it('rewrites tool_use block names according to the map', () => {
-    const body = JSON.stringify({
-      type: 'message',
-      content: [
-        { type: 'text', text: 'checking' },
-        { type: 'tool_use', id: 't1', name: 'GetWeather', input: { city: 'Tokyo' } },
-        { type: 'tool_use', id: 't2', name: 'ConvertTemperature', input: {} },
-      ],
-    });
-    const out = rewriteToolNamesInJSONBody(body, {
-      GetWeather: 'get_weather',
-      ConvertTemperature: 'convert_temperature',
-    });
-    const parsed = JSON.parse(out);
-    expect(parsed.content[1].name).toBe('get_weather');
-    expect(parsed.content[2].name).toBe('convert_temperature');
-  });
-
-  it('leaves other content blocks untouched', () => {
-    const body = JSON.stringify({
-      content: [
-        { type: 'text', text: 'hello' },
-        { type: 'tool_use', name: 'GetWeather', input: {} },
-      ],
-    });
-    const out = rewriteToolNamesInJSONBody(body, { GetWeather: 'get_weather' });
-    const parsed = JSON.parse(out);
-    expect(parsed.content[0]).toEqual({ type: 'text', text: 'hello' });
-  });
-
-  it('returns the input unchanged when no tool_use names match the map', () => {
-    const body = JSON.stringify({ content: [{ type: 'tool_use', name: 'Untouched' }] });
-    expect(rewriteToolNamesInJSONBody(body, { GetWeather: 'get_weather' })).toBe(body);
-  });
-
-  it('returns the input unchanged on unparseable JSON', () => {
-    expect(rewriteToolNamesInJSONBody('not json', { X: 'y' })).toBe('not json');
-  });
-
-  it('returns the input unchanged when content is not an array', () => {
-    const body = JSON.stringify({ content: 'string content' });
-    expect(rewriteToolNamesInJSONBody(body, { X: 'y' })).toBe(body);
-  });
-});

@@ -11,16 +11,11 @@ them, and run the live test script:
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-api03-...
-export ANTHROPIC_SETUP_TOKEN=sk-ant-oat01-...   # OpenAI→Anthropic through byoky-bridge
 export OPENAI_API_KEY=sk-...
 export GEMINI_API_KEY=AIza...
 export COHERE_API_KEY=...
 pnpm test:live
 ```
-
-The OpenAI→Anthropic tests run once with the API key and once with the
-setup token, which goes through `byoky-bridge` (it must be on PATH) and
-counts against the Claude subscription behind it.
 
 Tests automatically skip when their corresponding key is missing — running
 `pnpm test:live` with no keys set produces a clean skip-only run, not a

@@ -4,7 +4,7 @@ export const PROVIDERS: Record<string, ProviderConfig> = {
   anthropic: {
     id: 'anthropic',
     name: 'Anthropic',
-    authMethods: ['api_key', 'oauth'],
+    authMethods: ['api_key'],
     baseUrl: 'https://api.anthropic.com',
   },
   openai: {

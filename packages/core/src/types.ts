@@ -1,5 +1,9 @@
 export type ProviderId = 'anthropic' | 'openai' | 'gemini' | (string & {});
 
+/**
+ * How a key signs in. 'oauth' was a Claude setup token.
+ * @deprecated 'oauth': wallets since 1.3.0 have only API keys, and report nothing else.
+ */
 export type AuthMethod = 'api_key' | 'oauth';
 
 export interface ProviderConfig {
@@ -22,15 +26,6 @@ export interface ProviderConfig {
    * per-credential `baseUrl` field supplied at credential-creation time.
    */
   requiresCustomBaseUrl?: boolean;
-  oauthConfig?: OAuthConfig;
-}
-
-export interface OAuthConfig {
-  clientId: string;
-  authorizationUrl: string;
-  tokenUrl: string;
-  scopes: string[];
-  extraAuthParams?: Record<string, string>;
 }
 
 // --- Credentials ---
@@ -56,14 +51,16 @@ export interface ApiKeyCredential extends CredentialBase {
   encryptedKey: string;
 }
 
-export interface OAuthCredential extends CredentialBase {
+/**
+ * What is left of a Claude setup token that an earlier version stored: the
+ * wallet deleted the token. It serves nothing, and keeps its apps from being
+ * served by another key until the user decides (see resolveRoute).
+ */
+export interface RetiredCredential extends CredentialBase {
   authMethod: 'oauth';
-  encryptedAccessToken: string;
-  encryptedRefreshToken?: string;
-  expiresAt?: number;
 }
 
-export type Credential = ApiKeyCredential | OAuthCredential;
+export type Credential = ApiKeyCredential | RetiredCredential;
 
 export interface CredentialMeta {
   id: string;
@@ -298,9 +295,9 @@ export enum ByokyErrorCode {
   TRANSLATION_NOT_SUPPORTED = 'TRANSLATION_NOT_SUPPORTED',
   /** Rerouting the request to another provider of the same family failed. */
   SWAP_FAILED = 'SWAP_FAILED',
-  /** The credential needs the Byoky Bridge, and the bridge isn't installed or reachable. */
+  /** @deprecated Sent by wallets before 1.3.0 only: a Claude setup token needed the Byoky Bridge, which wasn't reachable. */
   BRIDGE_UNAVAILABLE = 'BRIDGE_UNAVAILABLE',
-  /** The Byoky Bridge failed to start or dropped the request. */
+  /** @deprecated Sent by wallets before 1.3.0 only: the Byoky Bridge failed to carry a Claude setup token's request. */
   BRIDGE_ERROR = 'BRIDGE_ERROR',
   /** The extension's background went away before it answered. */
   EXTENSION_ERROR = 'EXTENSION_ERROR',

@@ -20,18 +20,8 @@ describe('PROVIDERS', () => {
     expect(PROVIDERS).not.toHaveProperty('huggingface');
   });
 
-  it('anthropic supports api_key and oauth', () => {
-    expect(PROVIDERS.anthropic.authMethods).toContain('api_key');
-    expect(PROVIDERS.anthropic.authMethods).toContain('oauth');
-  });
-
-  it('openai supports api_key only', () => {
-    expect(PROVIDERS.openai.authMethods).toEqual(['api_key']);
-  });
-
-  it('gemini supports api_key only', () => {
-    expect(PROVIDERS.gemini.authMethods).toEqual(['api_key']);
-    expect(PROVIDERS.gemini.oauthConfig).toBeUndefined();
+  it('take API keys only: no subscription of any provider', () => {
+    for (const provider of Object.values(PROVIDERS)) expect(provider.authMethods, provider.id).toEqual(['api_key']);
   });
 
   it('all providers have required fields', () => {
@@ -43,10 +33,6 @@ describe('PROVIDERS', () => {
     }
   });
 
-  it('anthropic supports setup token via oauth auth method', () => {
-    expect(PROVIDERS.anthropic.authMethods).toContain('oauth');
-  });
-
   it('provider base URLs are valid HTTPS (except local loopback providers)', () => {
     const LOCAL_LOOPBACK_PROVIDERS = new Set(['ollama', 'lm_studio']);
     for (const provider of Object.values(PROVIDERS)) {
@@ -55,16 +41,6 @@ describe('PROVIDERS', () => {
       } else {
         expect(provider.baseUrl).toMatch(/^https:\/\//);
       }
-    }
-  });
-
-  it('api_key-only providers have no oauth', () => {
-    const apiKeyOnly = [
-      'mistral', 'cohere', 'xai', 'deepseek', 'perplexity',
-      'groq', 'together', 'fireworks', 'openrouter', 'azure_openai',
-    ];
-    for (const id of apiKeyOnly) {
-      expect(PROVIDERS[id].authMethods).toEqual(['api_key']);
     }
   });
 });

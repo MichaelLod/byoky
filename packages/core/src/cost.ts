@@ -1,6 +1,5 @@
 import { getModel, MODELS, priceFor, type ModelEntry } from './models.js';
 import { isFreeRequest, isGenerationUrl, isLocalServerProvider, requestedModel, type SentRequest, type TokenUsage } from './proxy-utils.js';
-import type { AuthMethod } from './types.js';
 
 /**
  * What requests cost, estimated from the providers' list prices. In whole
@@ -21,12 +20,11 @@ export interface RequestPricing {
 export interface PricedCall extends RequestPricing {
   /** The provider that was called, after routing. */
   providerId: string;
-  authMethod: AuthMethod;
 }
 
 export type RequestCost =
   | { microDollars: number }
-  /** Nothing on top of what the user pays anyway: a subscription, or their own machine. */
+  /** Nothing: the user's own machine. ('subscription' is only in logs from before 1.3.0.) */
   | { microDollars: 0; covered: 'subscription' | 'local' }
   /** The wallet knows no price. Not zero. */
   | null;
@@ -84,7 +82,6 @@ function pricedModel(model: string, providerId: string): ModelEntry | undefined 
 /** The estimated cost of a request that used `usage`, at the prices of `at`. */
 export function costOf(usage: TokenUsage, call: PricedCall, at: Date): RequestCost {
   if (isLocalServerProvider(call.providerId)) return { microDollars: 0, covered: 'local' };
-  if (call.authMethod === 'oauth') return { microDollars: 0, covered: 'subscription' };
   if (call.free) return { microDollars: 0 };
   if (call.unpriced) return null;
   const entry = call.model ? pricedModel(call.model, call.providerId) : undefined;

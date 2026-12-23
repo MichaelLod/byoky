@@ -148,11 +148,11 @@ describe('mobile bridge streams: an error in the middle of a Gemini stream', () 
 });
 
 describe('mobile bridge costOf', () => {
-  const costOf = (bridge as unknown as { costOf(usage: string, providerId: string, model: string | null, authMethod: string, atMs: number): string | null }).costOf;
+  const costOf = (bridge as unknown as { costOf(usage: string, providerId: string, model: string | null, atMs: number): string | null }).costOf;
 
   it('gives the phones the same amounts as core', () => {
     for (const c of costVectors.costs) {
-      const cost = costOf(JSON.stringify(c.usage), c.providerId, c.model, c.authMethod, Date.parse(c.at));
+      const cost = costOf(JSON.stringify(c.usage), c.providerId, c.model, Date.parse(c.at));
       expect(cost && JSON.parse(cost), c.name).toEqual(c.expect);
     }
   });

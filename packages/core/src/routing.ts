@@ -125,11 +125,34 @@ export interface RoutingDecision {
  * when no credential of any kind is available for this request — the caller
  * should then build a NO_CREDENTIAL response with buildNoCredentialMessage.
  *
+ * Also null when the way leads to what is left of a Claude setup token. The
+ * app then waits for the user, rather than running up a bill on another key.
+ *
  * `group` may be undefined when the app has no explicit group binding (the
  * caller treats this as the default group, with whatever default credential
  * and model the user picked).
  */
 export function resolveRoute(
+  requestedProviderId: ProviderId,
+  group: Group | undefined,
+  credentials: Credential[],
+): RoutingDecision | null {
+  const picked = pickRoute(requestedProviderId, group, credentials);
+  return picked && isRetired(picked.credential) ? null : picked;
+}
+
+/** Whether a credential is what is left of a Claude setup token. */
+export function isRetired(credential: Pick<Credential, 'authMethod'>): boolean {
+  return credential.authMethod === 'oauth';
+}
+
+/** Whether resolveRoute found nothing because the way leads to a Claude setup token. */
+export function isRouteRetired(requestedProviderId: ProviderId, group: Group | undefined, credentials: Credential[]): boolean {
+  const picked = pickRoute(requestedProviderId, group, credentials);
+  return !!picked && isRetired(picked.credential);
+}
+
+function pickRoute(
   requestedProviderId: ProviderId,
   group: Group | undefined,
   credentials: Credential[],
@@ -418,12 +441,20 @@ export function resolveSameFamilySwapRoute(
  *      *some* credentials → tell them to move the app to a group bound to
  *      one of their existing keys, or add the missing key.
  *   3. Wallet is empty → tell them to add any key.
+ *
+ * `retired`: the app was served by a Claude setup token (isRouteRetired),
+ * which comes before all of these. `userCredentialProviderIds` doesn't count
+ * what is left of one.
  */
 export function buildNoCredentialMessage(
   requestedProviderId: ProviderId,
   userCredentialProviderIds: ProviderId[],
   group: Group | undefined,
+  retired = false,
 ): string {
+  if (retired) {
+    return "This app used a Claude setup token. Byoky no longer supports Claude subscriptions, because Anthropic's terms don't allow it. Add an Anthropic API key to your wallet.";
+  }
   const req = requestedProviderId;
   const groupBinding = group?.providerId;
   if (groupBinding && groupBinding !== req) {
