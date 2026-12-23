@@ -27,5 +27,5 @@ None.
 
 - Core: `ConnectRequest.suggestedModel`; SDK passes it on
 - Extension: `ApprovalRequest.tsx`, `ConnectedApps.tsx`, `background.ts` (approve, connect), `lib/connect-request.ts`
-- iOS and Android: approval sheet and app list
+- iOS and Android: the app list. (There is no approval there: opening an app in the wallet's browser is the user's consent.)
 - Bridge: `run-mode.ts`, `connect-mode.ts`, CLI help, README; `/docs`, `/claude-code`

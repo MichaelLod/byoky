@@ -18,7 +18,7 @@
 
 ## 4. iOS and Android
 
-- [ ] 4.1 The choice on the approval sheet and the app list, tests on both
+- [ ] 4.1 A key and model for an app, in the sheet that moves it to a group; the same rules for its group and backup, tests on both
 
 ## 5. Telling people
 
