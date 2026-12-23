@@ -7,6 +7,10 @@ import com.byoky.app.data.RoutingDecision
 import com.byoky.app.data.RoutingTranslation
 import okhttp3.HttpUrl
 import org.json.JSONObject
+import java.time.DateTimeException
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import kotlin.math.ceil
 
 /**
  * Decides whether an incoming proxy request gets translated to a different
@@ -123,6 +127,63 @@ object RoutingResolver {
     }
 
     /**
+     * The route a request takes when its group's own key can't serve it, or
+     * null without a usable backup. The backup is decided by the same rules
+     * as a group of its own; without an [engine], as [resolveDirect] does.
+     * One that leads to the same key and model is no backup. Core's
+     * `resolveBackupRoute`.
+     */
+    fun resolveBackup(
+        requestedProviderId: String,
+        requestedModel: String?,
+        group: Group?,
+        credentials: List<Credential>,
+        engine: Families?,
+    ): RoutingDecision? {
+        if (group == null || group.providerId.isEmpty()) return null
+        val backup = group.backup?.takeIf { it.providerId.isNotEmpty() } ?: return null
+        fun route(g: Group) =
+            if (engine == null) resolveDirect(requestedProviderId, g, credentials)
+            else resolve(requestedProviderId, requestedModel, g, credentials, engine)
+        // A group whose own key is gone is shown as broken, not papered over.
+        val first = route(group) ?: return null
+        // Another key of the group's provider answers with the group's model, not the app's.
+        val model = backup.model?.ifEmpty { null } ?: group.model.takeIf { backup.providerId == group.providerId }
+        val decision = route(
+            group.copy(providerId = backup.providerId, credentialId = backup.credentialId, model = model, backup = null),
+        ) ?: return null
+        val same = decision.credential.id == first.credential.id && decision.routedModel == first.routedModel
+        return if (same) null else decision
+    }
+
+    /**
+     * Whether a provider's answer means its key or service can't serve the
+     * request, so that a backup should: a refused or empty key (401, 402,
+     * 403), a limit (429) or a fault of the provider's (5xx). Anything else
+     * is about the request itself, which another key wouldn't change.
+     */
+    fun isBackupStatus(status: Int): Boolean = status in setOf(401, 402, 403, 429) || status in 500..599
+
+    /**
+     * How long a key that answered 429 is left alone: what the provider
+     * asked for in `retry-after` (seconds or an HTTP date), a minute if it
+     * named nothing readable, and an hour at most.
+     */
+    fun limitWaitMs(retryAfter: String?, now: Long): Long {
+        val text = retryAfter.orEmpty().trim()
+        val asked = when {
+            Regex("[0-9]+(\\.[0-9]+)?").matches(text) -> text.toDouble() * 1000
+            text.endsWith("GMT") -> try {
+                (ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - now).toDouble()
+            } catch (_: DateTimeException) {
+                0.0
+            }
+            else -> 0.0
+        }
+        return if (asked > 0) ceil(asked).coerceAtMost(3_600_000.0).toLong() else 60_000
+    }
+
+    /**
      * Whether a request for [providerId] from an app in [group] can be
      * served at all, and with which key. A connect request names no model,
      * and routing doesn't depend on one. Used for the connect response's
@@ -130,9 +191,6 @@ object RoutingResolver {
      */
     fun canServe(providerId: String, group: Group?, credentials: List<Credential>, engine: Families): Credential? =
         resolve(providerId, null, group, credentials, engine)?.credential
-
-    /** User-run local servers (core `isLocalServerProvider`). */
-    private val LOCAL_SERVER_PROVIDERS = setOf("ollama", "lm_studio")
 
     /**
      * Auto cross-family fallback — mirrors `resolveAutoCrossFamilyRoute` in
@@ -165,7 +223,7 @@ object RoutingResolver {
         // Defensive: the direct-match branch above would have taken it, but
         // guard for callers invoking this method in isolation.
         if (credentials.any { it.providerId == requestedProviderId }) return null
-        if (requestedProviderId in LOCAL_SERVER_PROVIDERS) return null
+        if (Provider.isLocal(requestedProviderId)) return null
 
         for (cred in autoCandidateOrder(credentials)) {
             if (!engine.shouldTranslate(requestedProviderId, cred.providerId)) continue

@@ -50,7 +50,7 @@ class WalletStore(
     context: Context,
     /** Where the password for fingerprint unlock is sealed; tests use a fake. */
     biometricBox: BiometricUnlock.SecretBox = KeystoreSecretBox(),
-    /** Where the 14 day rule reads the time. */
+    /** Where the 14 day rule and provider limits read the time. */
     wallClock: () -> Long = System::currentTimeMillis,
 ) {
     /** App context, retained for lazy access to TranslationEngine when logging
@@ -66,6 +66,12 @@ class WalletStore(
 
     private val plainPrefs: SharedPreferences =
         context.getSharedPreferences(VaultPrefs.PLAIN_STATE_FILE, Context.MODE_PRIVATE)
+
+    /**
+     * Keys that reached a provider's limit, left alone for a while when there
+     * is a backup. Forgotten whenever a key or group is changed.
+     */
+    val limitedKeys = LimitedKeys(wallClock)
 
     private val _status = MutableStateFlow(WalletStatus.UNINITIALIZED)
     val status: StateFlow<WalletStatus> = _status.asStateFlow()
@@ -1006,6 +1012,8 @@ class WalletStore(
         actualProviderId: String? = null,
         actualModel: String? = null,
         groupId: String? = null,
+        credentialId: String? = null,
+        backupFor: BackupReason? = null,
     ) {
         var sanitizedUrl = url
         val queryIndex = url.indexOf('?')
@@ -1049,6 +1057,8 @@ class WalletStore(
             usedCapabilities = usedCapabilities,
             // The app's live session, as iOS tags it; bridge traffic has none.
             sessionId = _sessions.value.firstOrNull { it.appOrigin == appOrigin }?.id,
+            credentialId = credentialId,
+            backupFor = backupFor,
         )
 
         synchronized(logLock) {
@@ -1152,6 +1162,7 @@ class WalletStore(
                         providerId = obj.getString("providerId"),
                         credentialId = if (obj.has("credentialId") && !obj.isNull("credentialId")) obj.getString("credentialId") else null,
                         model = if (obj.has("model") && !obj.isNull("model")) obj.getString("model") else null,
+                        backup = obj.optJSONObject("backup")?.let(::parseGroupBackup),
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                     )
                 )
@@ -1162,7 +1173,17 @@ class WalletStore(
         }
     }
 
+    private fun parseGroupBackup(obj: JSONObject): GroupBackup? {
+        val providerId = obj.optString("providerId", "").ifEmpty { return null }
+        return GroupBackup(
+            providerId = providerId,
+            credentialId = obj.optString("credentialId", "").ifEmpty { null },
+            model = obj.optString("model", "").ifEmpty { null },
+        )
+    }
+
     private fun saveGroups() {
+        limitedKeys.clear()
         val arr = JSONArray()
         _groups.value.forEach { g ->
             arr.put(JSONObject().apply {
@@ -1171,6 +1192,13 @@ class WalletStore(
                 put("providerId", g.providerId)
                 if (g.credentialId != null) put("credentialId", g.credentialId)
                 if (g.model != null) put("model", g.model)
+                g.backup?.let { b ->
+                    put("backup", JSONObject().apply {
+                        put("providerId", b.providerId)
+                        b.credentialId?.let { put("credentialId", it) }
+                        b.model?.let { put("model", it) }
+                    })
+                }
                 put("createdAt", g.createdAt)
             })
         }
@@ -1193,6 +1221,7 @@ class WalletStore(
     }
 
     private fun saveAppGroups() {
+        limitedKeys.clear()
         val obj = JSONObject()
         _appGroups.value.forEach { (k, v) -> obj.put(k, v) }
         prefs.edit().putString("appGroups", obj.toString()).apply()
@@ -1251,8 +1280,24 @@ class WalletStore(
         class ProviderInvalid : GroupError("Invalid provider")
         class CredentialNotFound : GroupError("Credential not found")
         class CredentialMismatch : GroupError("Credential does not match provider")
+        class BackupProviderInvalid : GroupError("Invalid backup provider")
+        class BackupKeyNotFound : GroupError("Backup key not found")
+        class BackupKeyMismatch : GroupError("Backup key does not match its provider")
+        class BackupNotAnApiKey : GroupError("A backup has to be an API key")
+        class DefaultGroupBackup : GroupError("The default group has no key of its own, so it can't have a backup")
         class NotFound : GroupError("Group not found")
         class CannotDeleteDefault : GroupError("Cannot delete the default group")
+    }
+
+    /** The backup the editor sent for a group, checked against the keys. */
+    private fun checkedBackup(backup: GroupBackup): GroupBackup {
+        if (Provider.find(backup.providerId) == null) throw GroupError.BackupProviderInvalid()
+        if (backup.credentialId != null) {
+            val key = _credentials.value.firstOrNull { it.id == backup.credentialId } ?: throw GroupError.BackupKeyNotFound()
+            if (key.providerId != backup.providerId) throw GroupError.BackupKeyMismatch()
+            if (key.authMethod != AuthMethod.API_KEY) throw GroupError.BackupNotAnApiKey()
+        }
+        return backup.copy(model = backup.model?.trim()?.ifEmpty { null })
     }
 
     fun createGroup(
@@ -1260,6 +1305,7 @@ class WalletStore(
         providerId: String,
         credentialId: String? = null,
         model: String? = null,
+        backup: GroupBackup? = null,
     ): Group {
         val trimmed = name.trim()
         if (trimmed.isEmpty() || trimmed.length > 200) throw GroupError.NameInvalid()
@@ -1278,6 +1324,7 @@ class WalletStore(
             providerId = providerId,
             credentialId = credentialId,
             model = model?.trim()?.takeIf { it.isNotEmpty() },
+            backup = backup?.let(::checkedBackup),
         )
         _groups.value = _groups.value + group
         saveGroups()
@@ -1286,9 +1333,9 @@ class WalletStore(
 
     /**
      * Update a group. Pass nulls for fields you don't want to change. To
-     * explicitly UNSET credentialId / model, pass the corresponding unset***
-     * flag — the credentialId / model string args are ignored when the flag
-     * is set.
+     * explicitly UNSET credentialId / model / backup, pass the corresponding
+     * unset*** flag — the credentialId / model / backup args are ignored when
+     * the flag is set.
      *
      * Why a sentinel rather than a triple-state Optional<Optional<String>>:
      * Kotlin doesn't have a clean way to express "missing vs. nullable" for
@@ -1302,6 +1349,8 @@ class WalletStore(
         model: String? = null,
         unsetCredentialId: Boolean = false,
         unsetModel: Boolean = false,
+        backup: GroupBackup? = null,
+        unsetBackup: Boolean = false,
     ): Group {
         val idx = _groups.value.indexOfFirst { it.id == id }
         if (idx < 0) throw GroupError.NotFound()
@@ -1336,6 +1385,12 @@ class WalletStore(
         } else if (model != null) {
             next = next.copy(model = model.trim().takeIf { it.isNotEmpty() })
         }
+        if (unsetBackup) {
+            next = next.copy(backup = null)
+        } else if (backup != null) {
+            if (id == DEFAULT_GROUP_ID) throw GroupError.DefaultGroupBackup()
+            next = next.copy(backup = checkedBackup(backup))
+        }
 
         val updated = _groups.value.toMutableList().also { it[idx] = next }
         _groups.value = updated
@@ -1358,6 +1413,7 @@ class WalletStore(
     }
 
     private fun saveCredentials() {
+        limitedKeys.clear()
         val arr = JSONArray()
         _credentials.value.forEach { c ->
             arr.put(JSONObject().apply {
@@ -1445,6 +1501,10 @@ class WalletStore(
                         groupId = obj.optString("groupId", "").takeIf { it.isNotEmpty() },
                         usedCapabilities = caps,
                         sessionId = obj.optString("sessionId", "").takeIf { it.isNotEmpty() },
+                        credentialId = obj.optString("credentialId", "").takeIf { it.isNotEmpty() },
+                        backupFor = obj.optJSONObject("backupFor")?.let {
+                            BackupReason(it.optString("credentialId"), it.optInt("status"))
+                        },
                     )
                 )
             }
@@ -1472,6 +1532,8 @@ class WalletStore(
                 r.actualModel?.let { put("actualModel", it) }
                 r.groupId?.let { put("groupId", it) }
                 r.sessionId?.let { put("sessionId", it) }
+                r.credentialId?.let { put("credentialId", it) }
+                r.backupFor?.let { put("backupFor", JSONObject().put("credentialId", it.credentialId).put("status", it.status)) }
                 r.usedCapabilities?.let { caps ->
                     put("usedCapabilities", JSONObject().apply {
                         put("tools", caps.tools)

@@ -281,22 +281,16 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         // For requiresCustomBaseUrl providers (Azure, Ollama, LM Studio) we
         // can't validate the URL against a fixed host — the real host lives
         // on the credential's baseUrl, which we don't have yet. Parse the
-        // URL now for transport; proxyDirect revalidates with the resolved
-        // credential's baseUrl before issuing the fetch.
-        let providerCfg = Provider.find(providerId)
-        let url: URL
-        if providerCfg?.requiresCustomBaseUrl == true {
-            guard let parsed = URL(string: urlString) else {
+        // URL now; UpstreamCall checks it against the resolved credential's
+        // baseUrl before issuing the fetch.
+        if Provider.find(providerId)?.requiresCustomBaseUrl == true {
+            guard URL(string: urlString) != nil else {
                 deliverProxyError(requestId: requestId, code: "INVALID_URL", message: "URL doesn't parse")
                 return
             }
-            url = parsed
-        } else {
-            guard let validated = Provider.validateUrl(urlString, for: providerId) else {
-                deliverProxyError(requestId: requestId, code: "INVALID_URL", message: "URL doesn't match provider")
-                return
-            }
-            url = validated
+        } else if Provider.validateUrl(urlString, for: providerId) == nil {
+            deliverProxyError(requestId: requestId, code: "INVALID_URL", message: "URL doesn't match provider")
+            return
         }
 
         let rawBody = msg["body"] as? String
@@ -329,13 +323,10 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             }
             wallet.noteActivity()
 
-            let usedTokens = await route(
-                requestId: requestId, providerId: providerId,
-                url: url, urlString: urlString, method: method,
-                headers: headers, body: prepared.body,
-                group: group, credentials: allCreds
-            )
-            wallet.settleReservation(reservation, usedTokens: usedTokens)
+            let app = AppRequest(requestId: requestId, providerId: providerId, url: urlString,
+                                 method: method, headers: headers, body: prepared.body)
+            let used = await serve(app, group: group, credentials: allCreds)
+            wallet.settleReservation(reservation, usedTokens: used.tokens)
             wallet.noteActivity()
         }
     }
@@ -354,574 +345,222 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
     }
 
     /// Pick the route (translation, same-family swap or pass-through) and
-    /// send the request. Returns the tokens to count against the app's
-    /// allowance.
-    private func route(
-        requestId: String, providerId: String,
-        url: URL, urlString: String, method: String,
-        headers: [String: String], body: ProxyBody?,
-        group: Group?, credentials allCreds: [Credential]
-    ) async -> Int {
-        let srcModel = RoutingResolver.requestedModel(
-            body: body?.asText.map { Data($0.utf8) }, url: urlString, providerId: providerId
-        )
-        let routing = RoutingResolver.resolve(
-            requestedProviderId: providerId,
-            requestedModel: srcModel,
-            group: group,
-            credentials: allCreds
-        )
-
-        // Routing rewrites the request onto the destination's chat endpoint,
-        // so only chat requests can be translated or swapped. Model lists,
-        // token counting or embeddings would be mangled into billed chat calls.
-        if let routing, let destination = routing.translation?.dstProviderId ?? routing.swapToProviderId,
-           !TranslationEngine.shared.isChatEndpoint(providerId: providerId, url: urlString) {
-            deliverProxyError(requestId: requestId, code: "ROUTING_UNSUPPORTED",
-                              message: "This app is routed to \(destination), and only chat requests can be routed to another provider")
-            return 0
-        }
-
-        // 1. Translation: across families, or between OpenAI's two APIs
-        if let routing, let translation = routing.translation
-            ?? Self.dialectTranslation(for: routing, providerId: providerId, srcModel: srcModel, url: urlString, body: body) {
-            return await proxyWithTranslation(
-                requestId: requestId,
-                originalProviderId: providerId,
-                translation: translation,
-                credential: routing.credential,
-                method: method, urlString: urlString, headers: headers, body: body
-            )
-        }
-
-        // 2. Same-family swap
-        if let routing, let swapTo = routing.swapToProviderId {
-            return await proxyWithSwap(
-                requestId: requestId,
-                originalProviderId: providerId,
-                swapToProviderId: swapTo,
-                swapDstModel: routing.swapDstModel,
-                credential: routing.credential,
-                method: method, urlString: urlString, headers: headers, body: body
-            )
-        }
-
-        // 3. Pass-through
-        guard let credential = routing?.credential else {
-            let uniqueCreds = Array(Set(allCreds.map(\.providerId))).sorted()
+    /// send the request, to the group's backup when its own key can't serve
+    /// it. Returns what to count against the app's allowance.
+    private func serve(_ app: AppRequest, group: Group?, credentials: [Credential]) async -> Used {
+        guard let routing = RoutingResolver.resolve(
+            requestedProviderId: app.providerId, requestedModel: app.model, group: group, credentials: credentials
+        ) else {
             let message = RoutingResolver.noCredentialMessage(
-                requestedProviderId: providerId,
-                userCredentialProviderIds: uniqueCreds,
+                requestedProviderId: app.providerId,
+                userCredentialProviderIds: Array(Set(credentials.map(\.providerId))).sorted(),
                 group: group
             )
-            deliverProxyError(requestId: requestId, code: "PROVIDER_UNAVAILABLE", message: message)
-            return 0
+            deliverProxyError(requestId: app.requestId, code: "PROVIDER_UNAVAILABLE", message: message)
+            return Used()
         }
 
-        // The group is the strongest routing force: when it pins a
-        // model for the requested provider, rewrite the body before
-        // forwarding, even though no translation/swap is needed.
-        var forwardedBody = body
-        var forwardedURL = url
-        var pinnedModel: String?
-        if let override = routing?.modelOverride, !override.isEmpty {
-            // Embeddings, audio and the like keep the app's model.
-            if ProxyPolicy.isModelPinnableRequest(url: urlString) { pinnedModel = override }
-            // Gemini names the model in the URL (and ignores one in the
-            // body), so the pin goes there. The log keeps the app's URL.
-            if providerId == "gemini", let pinned = RoutingResolver.geminiURL(urlString, pinning: override),
-               let pinnedURL = URL(string: pinned) {
-                forwardedURL = pinnedURL
-            }
-            if let text = body?.asText {
-                guard let pinned = pinModel(text, to: override, providerId: providerId, url: urlString, requestId: requestId) else {
-                    return 0
-                }
-                forwardedBody = .text(pinned)
-            }
-        }
-
-        return await proxyDirect(
-            requestId: requestId, providerId: providerId,
-            url: forwardedURL, urlString: urlString, method: method,
-            headers: headers, body: forwardedBody, credential: credential,
-            appBody: body, pinnedModel: pinnedModel
-        )
-    }
-
-    /// The translation a request needs within the OpenAI family: a Responses
-    /// app swapped to a host that has only Chat Completions, or a Chat
-    /// Completions app whose group pins a model OpenAI serves only on its
-    /// Responses API. Nil when it goes out in the API the app wrote it for,
-    /// as a request does that nothing routes or pins.
-    private static func dialectTranslation(
-        for routing: RoutingDecision, providerId: String, srcModel: String?, url: String, body: ProxyBody?
-    ) -> RoutingTranslation? {
-        guard let text = body?.asText else { return nil }
-        let destination = routing.swapToProviderId ?? providerId
-        let pinned = routing.swapToProviderId != nil ? routing.swapDstModel ?? srcModel : routing.modelOverride
-        guard let model = pinned, !model.isEmpty,
-              TranslationEngine.shared.needsTranslation(
-                  srcProviderId: providerId, dstProviderId: destination, dstModel: model, url: url, body: text
-              ) else { return nil }
-        return RoutingTranslation(srcProviderId: providerId, dstProviderId: destination, srcModel: srcModel ?? "", dstModel: model)
-    }
-
-    // MARK: - Direct proxy
-
-    /// `body` is what goes out; `appBody` is what the app sent, which the log
-    /// describes. They differ when the group pins `pinnedModel`.
-    private func proxyDirect(
-        requestId: String, providerId: String,
-        url: URL, urlString: String, method: String,
-        headers: [String: String], body: ProxyBody?,
-        credential: Credential,
-        appBody: ProxyBody?, pinnedModel: String?
-    ) async -> Int {
-        var sent = false
-        var url = url
-        var urlString = urlString
+        var running: UpstreamCall?
         do {
-            // Post-resolve validation for requiresCustomBaseUrl providers.
-            // The initial parse in handleProxy was permissive; now we know
-            // the credential and can enforce that the URL actually points
-            // at the credential's registered host.
-            if Provider.find(providerId)?.requiresCustomBaseUrl == true {
-                if let message = Provider.missingEndpointMessage(providerId: providerId, credentialBaseUrl: credential.baseUrl) {
-                    deliverProxyError(requestId: requestId, code: "PROVIDER_UNAVAILABLE", message: message)
-                    return 0
-                }
-                // An app knows only the registry's placeholder host (Azure's
-                // YOUR_RESOURCE, a local server's default port): such a
-                // request goes to the credential's own endpoint (F020).
-                if let rebased = Provider.rebasedOntoCredential(urlString, for: providerId, credentialBaseUrl: credential.baseUrl),
-                   let rebasedURL = URL(string: rebased) {
-                    url = rebasedURL
-                    urlString = rebased
-                }
-                if Provider.validateUrl(urlString, for: providerId, credentialBaseUrl: credential.baseUrl) == nil {
-                    deliverProxyError(requestId: requestId, code: "INVALID_URL",
-                                       message: "URL doesn't match credential's registered base URL")
-                    return 0
-                }
-            }
-
-            let apiKey = try wallet.decryptKey(for: credential)
-
-            var request = URLRequest(url: url)
-            request.httpMethod = method
-            request.timeoutInterval = upstreamTimeout
-
-            // Setup tokens only work for Claude-Code-shaped requests. Binary
-            // and form bodies are forwarded as they are.
-            var outboundBody = body
-            var toolNameMap: [String: String] = [:]
-            if let text = body?.asText {
-                var shaped: String? = text
-                if ClaudeCodeShaping.applies(providerId: providerId, authMethod: credential.authMethod) {
-                    (shaped, toolNameMap) = ClaudeCodeShaping.shape(body: text)
-                }
-                outboundBody = injectStreamUsageOptions(providerId: providerId, body: shaped).map(ProxyBody.text)
-            }
-            request.httpBody = outboundBody?.data
-
-            applyForwardedHeaders(headers, to: &request, body: outboundBody)
-            Credential.applyAuth(to: &request, providerId: providerId, authMethod: credential.authMethod, apiKey: apiKey)
-
+            let first = try prepare(app, routing)
             // Cancelled before anything went out: nothing to charge.
             try Task.checkCancellation()
-            sent = true
-            let (bytes, response) = try await upstream.bytes(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                deliverProxyError(requestId: requestId, code: "PROXY_ERROR", message: Self.invalidResponseMessage)
-                return 0
-            }
+            let served = try await UpstreamCall.fetch(
+                first,
+                backup: { prepareBackup(app, instead: routing, group: group, credentials: credentials) },
+                limited: wallet.limitedKeys,
+                over: upstream,
+                willSend: { running = $0 }
+            )
+            return await relay(served, app: app)
+        } catch {
+            if let running, Task.isCancelled { return chargeCancelledRequest(app, call: running) }
+            deliverFailure(requestId: app.requestId, error: error)
+            return Used()
+        }
+    }
 
+    private func prepare(_ app: AppRequest, _ routing: RoutingDecision) throws -> UpstreamCall {
+        try UpstreamCall.prepare(app, routing: routing, timeout: upstreamTimeout, apiKey: wallet.decryptKey(for:))
+    }
+
+    /// The call for the group's backup; nil without a usable one, or when the
+    /// request can't go there. Backups are between API keys only: a Claude
+    /// setup token neither has one nor is one.
+    private func prepareBackup(
+        _ app: AppRequest, instead first: RoutingDecision, group: Group?, credentials: [Credential]
+    ) -> UpstreamCall? {
+        guard first.credential.authMethod == .apiKey,
+              let backup = RoutingResolver.resolveBackup(
+                  requestedProviderId: app.providerId, requestedModel: app.model, group: group, credentials: credentials
+              ),
+              backup.credential.authMethod == .apiKey else { return nil }
+        return try? prepare(app, backup)
+    }
+
+    /// Pass the reply on to the app, translated back if need be, and log the
+    /// request. Returns what to count.
+    private func relay(_ served: UpstreamCall.Served, app: AppRequest) async -> Used {
+        let call = served.call
+        let httpResponse = served.response
+        // Usage is read from the upstream bytes, in the dialect of the
+        // provider that was called. A reply cut off midway still counts what
+        // arrived: the provider billed it either way.
+        var meter = UsageMeter(providerId: call.providerId)
+        if let context = call.translationContext {
+            do {
+                try await relayTranslated(served, context: context, requestId: app.requestId, meter: &meter)
+            } catch let error as TranslationEngine.EngineError {
+                // The provider's reply can't be translated.
+                deliverProxyError(requestId: app.requestId, code: error.pageCode, message: error.pageMessage, status: 502)
+            } catch {
+                deliverFailure(requestId: app.requestId, error: error)
+            }
+        } else {
             // Give the app back its own tool names.
             let toolNameRewriter = (200..<300).contains(httpResponse.statusCode)
-                ? ClaudeCodeResponseRewriter(toolNameMap: toolNameMap, streaming: isEventStream(httpResponse))
+                ? ClaudeCodeResponseRewriter(toolNameMap: call.toolNameMap, streaming: isEventStream(httpResponse))
                 : nil
-            var meter = UsageMeter(providerId: providerId)
-            await streamResponse(requestId: requestId, httpResponse: httpResponse, bytes: bytes,
+            await streamResponse(requestId: app.requestId, httpResponse: httpResponse, bytes: served.bytes,
                                  rewriter: toolNameRewriter, meter: &meter)
-
-            meter.finish()
-            let usage = UsageParser.settledUsage(
-                statusCode: httpResponse.statusCode, meter: meter,
-                shouldEstimate: ProxyPolicy.shouldEstimateUsage(
-                    upstreamProviderId: providerId, appUrl: urlString, contentType: contentType(httpResponse)
-                ),
-                requestBytes: body?.data.count ?? 0
-            )
-            wallet.logRequest(
-                appOrigin: appOrigin, providerId: providerId,
-                method: method, url: urlString,
-                statusCode: httpResponse.statusCode,
-                requestBody: appBody?.asText.map { Data($0.utf8) },
-                usage: usage,
-                actualModel: pinnedModel
-            )
-            return usage?.total ?? 0
-        } catch {
-            if sent && Task.isCancelled {
-                return chargeCancelledRequest(providerId: providerId, method: method, url: urlString, body: appBody,
-                                              actualModel: pinnedModel)
-            }
-            deliverFailure(requestId: requestId, error: error)
-            return 0
-        }
-    }
-
-    // MARK: - Cross-family translation proxy
-
-    private func proxyWithTranslation(
-        requestId: String, originalProviderId: String,
-        translation: RoutingTranslation, credential: Credential,
-        method: String, urlString sourceUrl: String, headers: [String: String], body: ProxyBody?
-    ) async -> Int {
-        // Translation works on JSON; binary and form bodies can't be translated.
-        if let body, body.asText == nil {
-            deliverProxyError(requestId: requestId, code: "TRANSLATION_NOT_SUPPORTED",
-                              message: "Cross-family routing does not support binary request bodies.")
-            return 0
-        }
-        let bodyString = body?.asText
-        let engine = TranslationEngine.shared
-        // Gemini asks for a stream in the URL; the context tells the
-        // translator to request one from the destination.
-        let isStreaming = RoutingResolver.isStreamingRequest(body: bodyString?.data(using: .utf8), url: sourceUrl)
-        // Usage is read from the upstream (destination-dialect) bytes. Kept
-        // outside `do` so a response cut off midway still counts.
-        var meter = UsageMeter(providerId: translation.dstProviderId)
-        var upstreamResponse: HTTPURLResponse?
-        var destinationUrl: String?
-        var sent = false
-
-        do {
-            let ctxJson = try engine.buildTranslationContext(
-                srcProviderId: translation.srcProviderId,
-                dstProviderId: translation.dstProviderId,
-                srcModel: translation.srcModel,
-                dstModel: translation.dstModel,
-                isStreaming: isStreaming,
-                requestId: requestId,
-                body: bodyString ?? "",
-                url: sourceUrl
-            )
-            let translatedBody = try engine.translateRequest(contextJson: ctxJson, body: bodyString ?? "")
-
-            if let message = Provider.missingEndpointMessage(providerId: translation.dstProviderId, credentialBaseUrl: credential.baseUrl) {
-                deliverProxyError(requestId: requestId, code: "PROVIDER_UNAVAILABLE", message: message)
-                return 0
-            }
-            guard let urlString = engine.rewriteTranslatedUrl(
-                contextJson: ctxJson,
-                overrideBaseUrl: Provider.baseUrlOverride(for: translation.dstProviderId, credentialBaseUrl: credential.baseUrl)
-            ) else {
-                deliverProxyError(requestId: requestId, code: "TRANSLATION_FAILED", message: "No destination URL for \(translation.dstProviderId)")
-                return 0
-            }
-            // Check the destination before any key is attached.
-            guard let url = Provider.validateUrl(urlString, for: translation.dstProviderId, credentialBaseUrl: credential.baseUrl) else {
-                deliverProxyError(requestId: requestId, code: "INVALID_URL", message: "Destination URL doesn't match the provider")
-                return 0
-            }
-            destinationUrl = urlString
-
-            let dstApiKey = try wallet.decryptKey(for: credential)
-
-            // A setup-token destination needs the translated (now Anthropic-
-            // shaped) body in Claude Code shape too.
-            var outboundBody = translatedBody
-            var toolNameMap: [String: String] = [:]
-            if ClaudeCodeShaping.applies(providerId: translation.dstProviderId, authMethod: credential.authMethod) {
-                let shaped = ClaudeCodeShaping.shape(body: translatedBody)
-                outboundBody = shaped.body ?? translatedBody
-                toolNameMap = shaped.toolNameMap
-            }
-
-            var request = URLRequest(url: url)
-            request.httpMethod = method
-            request.timeoutInterval = upstreamTimeout
-            let injected = injectStreamUsageOptions(providerId: translation.dstProviderId, body: outboundBody) ?? outboundBody
-            request.httpBody = injected.data(using: .utf8)
-
-            // The app's anthropic-version belongs to the source dialect.
-            applyForwardedHeaders(headers, to: &request, excluding: ["anthropic-version"])
-            Credential.applyAuth(to: &request, providerId: translation.dstProviderId, authMethod: credential.authMethod, apiKey: dstApiKey)
-
-            // Cancelled before anything went out: nothing to charge.
-            try Task.checkCancellation()
-            sent = true
-            let (bytes, response) = try await upstream.bytes(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                deliverProxyError(requestId: requestId, code: "PROXY_ERROR", message: Self.invalidResponseMessage)
-                return 0
-            }
-            upstreamResponse = httpResponse
-
-            deliverResponseHeaders(requestId: requestId, httpResponse: httpResponse)
-
-            // The reply's Content-Type, not the request, decides how it's
-            // translated: a destination may answer a stream request with
-            // plain JSON, which the stream translator would swallow.
-            if !(200..<300).contains(httpResponse.statusCode) {
-                // The provider's error, in the app's dialect when core can
-                // translate it (as the extension does); otherwise as sent.
-                // Only a body within maxTranslatedErrorBytes is held for
-                // that; a longer one goes out as it arrives.
-                var errorBody = TranslatedErrorBody(limit: maxTranslatedErrorBytes)
-                var chunk = Data()
-                var reader = bytes.makeAsyncIterator()
-                while try await Self.readChunk(into: &chunk, from: &reader, limit: 65_536) {
-                    meter.consume(chunk)
-                    deliverChunk(requestId, errorBody.append(chunk))
-                    chunk.removeAll(keepingCapacity: true)
-                }
-                meter.consume(chunk)
-                meter.markComplete()
-                deliverChunk(requestId, errorBody.append(chunk))
-                deliverChunk(requestId, errorBody.finish {
-                    engine.translateErrorResponse(contextJson: ctxJson, body: $0, status: httpResponse.statusCode)
-                })
-            } else if isEventStream(httpResponse) {
-                // Undo tool renames on the Anthropic stream first, then
-                // translate it back to the app's dialect.
-                let toolNameRewriter = ClaudeCodeResponseRewriter(toolNameMap: toolNameMap, streaming: true)
-                let streamHandle = try engine.createStreamTranslator(contextJson: ctxJson)
-                var releasedExplicitly = false
-                var buffer = Data()
-                var decoder = UTF8ChunkDecoder()
-                defer { if !releasedExplicitly { engine.releaseStreamTranslator(handle: streamHandle) } }
-                func translateAndDeliver(_ upstream: String) throws {
-                    guard !upstream.isEmpty else { return }
-                    deliverChunk(requestId, try engine.processStreamChunk(handle: streamHandle, chunk: upstream))
-                }
-                func rewriteAndTranslate(_ text: String) throws {
-                    guard !text.isEmpty else { return }
-                    try translateAndDeliver(toolNameRewriter?.process(text) ?? text)
-                }
-                var reader = bytes.makeAsyncIterator()
-                while try await Self.readChunk(into: &buffer, from: &reader, limit: 4096, splitOnNewline: true) {
-                    meter.consume(buffer)
-                    try rewriteAndTranslate(decoder.decode(buffer))
-                    buffer.removeAll(keepingCapacity: true)
-                }
-                meter.consume(buffer)
-                meter.markComplete()
-                try rewriteAndTranslate(decoder.decode(buffer))
-                try rewriteAndTranslate(decoder.finish())
-                if let tail = toolNameRewriter?.finish() {
-                    try translateAndDeliver(tail)
-                }
-                let trailing = try engine.flushStreamTranslator(handle: streamHandle)
-                releasedExplicitly = true
-                deliverChunk(requestId, trailing)
-            } else {
-                // Metered as it downloads, so a reply cut off midway still
-                // counts what arrived.
-                var accumulated = Data()
-                var chunk = Data()
-                var reader = bytes.makeAsyncIterator()
-                while try await Self.readChunk(into: &chunk, from: &reader, limit: 65_536) {
-                    meter.consume(chunk)
-                    accumulated.append(chunk)
-                    chunk.removeAll(keepingCapacity: true)
-                }
-                meter.consume(chunk)
-                accumulated.append(chunk)
-                meter.markComplete()
-                var upstreamBody = String(decoding: accumulated, as: UTF8.self)
-                if let toolNameRewriter = ClaudeCodeResponseRewriter(toolNameMap: toolNameMap, streaming: false) {
-                    _ = toolNameRewriter.process(upstreamBody)
-                    upstreamBody = toolNameRewriter.finish()
-                }
-                let translated = try engine.translateResponse(contextJson: ctxJson, body: upstreamBody)
-                deliver(requestId: requestId, message: [
-                    "type": "BYOKY_PROXY_RESPONSE_CHUNK",
-                    "requestId": requestId, "chunk": translated,
-                ])
-            }
-
-            deliver(requestId: requestId, message: [
-                "type": "BYOKY_PROXY_RESPONSE_DONE", "requestId": requestId,
-            ])
-        } catch let error as TranslationEngine.EngineError {
-            // Before the provider answered it is the request that can't be
-            // translated; after that, the provider's reply.
-            deliverProxyError(requestId: requestId, code: error.pageCode, message: error.pageMessage,
-                              status: upstreamResponse == nil ? nil : 502)
-        } catch {
-            deliverFailure(requestId: requestId, error: error)
         }
 
-        guard let httpResponse = upstreamResponse else {
-            // Cancelled after the request went out, before any response.
-            guard sent && Task.isCancelled else { return 0 }
-            return chargeCancelledRequest(
-                providerId: originalProviderId, method: method, url: destinationUrl ?? sourceUrl, body: body,
-                actualProviderId: translation.dstProviderId, actualModel: translation.dstModel
-            )
-        }
-        // Counted even when the stream was cut off or a later step failed:
-        // the provider billed it either way.
         meter.finish()
         let usage = UsageParser.settledUsage(
             statusCode: httpResponse.statusCode, meter: meter,
             shouldEstimate: ProxyPolicy.shouldEstimateUsage(
-                upstreamProviderId: translation.dstProviderId, appUrl: sourceUrl, contentType: contentType(httpResponse)
+                upstreamProviderId: call.providerId, appUrl: call.appURL, contentType: contentType(httpResponse)
             ),
-            requestBytes: body?.data.count ?? 0
+            requestBytes: app.body?.data.count ?? 0
         )
-        wallet.logRequest(
-            appOrigin: appOrigin, providerId: originalProviderId,
-            method: method, url: destinationUrl ?? sourceUrl,
-            statusCode: httpResponse.statusCode,
-            requestBody: bodyString?.data(using: .utf8), usage: usage,
-            actualProviderId: translation.dstProviderId,
-            actualModel: translation.dstModel,
-            groupId: wallet.groupForOrigin(appOrigin)?.id
-        )
-        return usage?.total ?? 0
+        return log(app, call: call, statusCode: httpResponse.statusCode, usage: usage, backupFor: served.backupFor)
     }
 
-    // MARK: - Same-family swap proxy
-
-    private func proxyWithSwap(
-        requestId: String, originalProviderId: String,
-        swapToProviderId: String, swapDstModel: String?,
-        credential: Credential,
-        method: String, urlString sourceUrl: String, headers: [String: String], body: ProxyBody?
-    ) async -> Int {
+    private func relayTranslated(
+        _ served: UpstreamCall.Served, context ctxJson: String, requestId: String, meter: inout UsageMeter
+    ) async throws {
         let engine = TranslationEngine.shared
-        let bodyData = body?.asText.map { Data($0.utf8) }
-        let isStreaming = RoutingResolver.isStreamingRequest(body: bodyData, url: sourceUrl)
-        let modelForUrl = swapDstModel ?? RoutingResolver.requestedModel(body: bodyData, url: sourceUrl, providerId: originalProviderId) ?? ""
-        var sent = false
-        var destinationUrl: String?
+        let httpResponse = served.response
+        let toolNameMap = served.call.toolNameMap
 
-        do {
-            if let message = Provider.missingEndpointMessage(providerId: swapToProviderId, credentialBaseUrl: credential.baseUrl) {
-                deliverProxyError(requestId: requestId, code: "PROVIDER_UNAVAILABLE", message: message)
-                return 0
+        deliverResponseHeaders(requestId: requestId, httpResponse: httpResponse)
+
+        // The reply's Content-Type, not the request, decides how it's
+        // translated: a destination may answer a stream request with
+        // plain JSON, which the stream translator would swallow.
+        if !(200..<300).contains(httpResponse.statusCode) {
+            // The provider's error, in the app's dialect when core can
+            // translate it (as the extension does); otherwise as sent.
+            // Only a body within maxTranslatedErrorBytes is held for
+            // that; a longer one goes out as it arrives.
+            var errorBody = TranslatedErrorBody(limit: maxTranslatedErrorBytes)
+            var chunk = Data()
+            var reader = served.bytes.makeAsyncIterator()
+            while try await Self.readChunk(into: &chunk, from: &reader, limit: 65_536) {
+                meter.consume(chunk)
+                deliverChunk(requestId, errorBody.append(chunk))
+                chunk.removeAll(keepingCapacity: true)
             }
-            guard let rewrittenUrlString = engine.rewriteSwappedUrl(
-                srcProviderId: originalProviderId, url: sourceUrl,
-                dstProviderId: swapToProviderId, model: modelForUrl, stream: isStreaming,
-                overrideBaseUrl: Provider.baseUrlOverride(for: swapToProviderId, credentialBaseUrl: credential.baseUrl)
-            ) else {
-                deliverProxyError(requestId: requestId, code: "SWAP_FAILED",
-                                  message: "No destination URL for \(swapToProviderId)")
-                return 0
+            meter.consume(chunk)
+            meter.markComplete()
+            deliverChunk(requestId, errorBody.append(chunk))
+            deliverChunk(requestId, errorBody.finish {
+                engine.translateErrorResponse(contextJson: ctxJson, body: $0, status: httpResponse.statusCode)
+            })
+        } else if isEventStream(httpResponse) {
+            // Undo tool renames on the Anthropic stream first, then
+            // translate it back to the app's dialect.
+            let toolNameRewriter = ClaudeCodeResponseRewriter(toolNameMap: toolNameMap, streaming: true)
+            let streamHandle = try engine.createStreamTranslator(contextJson: ctxJson)
+            var releasedExplicitly = false
+            var buffer = Data()
+            var decoder = UTF8ChunkDecoder()
+            defer { if !releasedExplicitly { engine.releaseStreamTranslator(handle: streamHandle) } }
+            func translateAndDeliver(_ upstream: String) throws {
+                guard !upstream.isEmpty else { return }
+                deliverChunk(requestId, try engine.processStreamChunk(handle: streamHandle, chunk: upstream))
             }
-            // Check the destination before any key is attached.
-            guard let url = Provider.validateUrl(rewrittenUrlString, for: swapToProviderId, credentialBaseUrl: credential.baseUrl) else {
-                deliverProxyError(requestId: requestId, code: "INVALID_URL", message: "Destination URL doesn't match the provider")
-                return 0
+            func rewriteAndTranslate(_ text: String) throws {
+                guard !text.isEmpty else { return }
+                try translateAndDeliver(toolNameRewriter?.process(text) ?? text)
             }
-            destinationUrl = rewrittenUrlString
-
-            // Only JSON bodies are touched (model pin, stream usage); binary
-            // and form bodies pass through unchanged.
-            var outboundBody = body
-            if let text = body?.asText {
-                var forwarded: String? = text
-                if let dstModel = swapDstModel, !dstModel.isEmpty {
-                    guard let pinned = pinModel(text, to: dstModel, providerId: swapToProviderId, url: sourceUrl, requestId: requestId) else {
-                        return 0
-                    }
-                    forwarded = pinned
-                }
-                outboundBody = injectStreamUsageOptions(providerId: swapToProviderId, body: forwarded).map(ProxyBody.text)
+            var reader = served.bytes.makeAsyncIterator()
+            while try await Self.readChunk(into: &buffer, from: &reader, limit: 4096, splitOnNewline: true) {
+                meter.consume(buffer)
+                try rewriteAndTranslate(decoder.decode(buffer))
+                buffer.removeAll(keepingCapacity: true)
             }
-
-            let dstApiKey = try wallet.decryptKey(for: credential)
-
-            var request = URLRequest(url: url)
-            request.httpMethod = method
-            request.timeoutInterval = upstreamTimeout
-            request.httpBody = outboundBody?.data
-
-            applyForwardedHeaders(headers, to: &request, body: outboundBody, excluding: ["anthropic-version"])
-            Credential.applyAuth(to: &request, providerId: swapToProviderId, authMethod: credential.authMethod, apiKey: dstApiKey)
-
-            // Cancelled before anything went out: nothing to charge.
-            try Task.checkCancellation()
-            sent = true
-            let (bytes, response) = try await upstream.bytes(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                deliverProxyError(requestId: requestId, code: "PROXY_ERROR", message: Self.invalidResponseMessage)
-                return 0
+            meter.consume(buffer)
+            meter.markComplete()
+            try rewriteAndTranslate(decoder.decode(buffer))
+            try rewriteAndTranslate(decoder.finish())
+            if let tail = toolNameRewriter?.finish() {
+                try translateAndDeliver(tail)
             }
-
-            var meter = UsageMeter(providerId: swapToProviderId)
-            await streamResponse(requestId: requestId, httpResponse: httpResponse, bytes: bytes, meter: &meter)
-
-            meter.finish()
-            let usage = UsageParser.settledUsage(
-                statusCode: httpResponse.statusCode, meter: meter,
-                shouldEstimate: ProxyPolicy.shouldEstimateUsage(
-                    upstreamProviderId: swapToProviderId, appUrl: sourceUrl, contentType: contentType(httpResponse)
-                ),
-                requestBytes: body?.data.count ?? 0
-            )
-            wallet.logRequest(
-                appOrigin: appOrigin, providerId: originalProviderId,
-                method: method, url: rewrittenUrlString,
-                statusCode: httpResponse.statusCode,
-                requestBody: bodyData, usage: usage,
-                actualProviderId: swapToProviderId,
-                actualModel: swapDstModel,
-                groupId: wallet.groupForOrigin(appOrigin)?.id
-            )
-            return usage?.total ?? 0
-        } catch {
-            if sent && Task.isCancelled {
-                return chargeCancelledRequest(
-                    providerId: originalProviderId, method: method, url: destinationUrl ?? sourceUrl, body: body,
-                    actualProviderId: swapToProviderId, actualModel: swapDstModel
-                )
+            let trailing = try engine.flushStreamTranslator(handle: streamHandle)
+            releasedExplicitly = true
+            deliverChunk(requestId, trailing)
+        } else {
+            // Metered as it downloads, so a reply cut off midway still
+            // counts what arrived.
+            var accumulated = Data()
+            var chunk = Data()
+            var reader = served.bytes.makeAsyncIterator()
+            while try await Self.readChunk(into: &chunk, from: &reader, limit: 65_536) {
+                meter.consume(chunk)
+                accumulated.append(chunk)
+                chunk.removeAll(keepingCapacity: true)
             }
-            deliverFailure(requestId: requestId, error: error)
-            return 0
+            meter.consume(chunk)
+            accumulated.append(chunk)
+            meter.markComplete()
+            var upstreamBody = String(decoding: accumulated, as: UTF8.self)
+            if let toolNameRewriter = ClaudeCodeResponseRewriter(toolNameMap: toolNameMap, streaming: false) {
+                _ = toolNameRewriter.process(upstreamBody)
+                upstreamBody = toolNameRewriter.finish()
+            }
+            let translated = try engine.translateResponse(contextJson: ctxJson, body: upstreamBody)
+            deliver(requestId: requestId, message: [
+                "type": "BYOKY_PROXY_RESPONSE_CHUNK",
+                "requestId": requestId, "chunk": translated,
+            ])
         }
+
+        deliver(requestId: requestId, message: [
+            "type": "BYOKY_PROXY_RESPONSE_DONE", "requestId": requestId,
+        ])
     }
 
     /// The page closed or the wallet locked after the request went out but
     /// before any response arrived. The provider bills it anyway, so charge
     /// the request's estimate (prompt and output limit) and log it as 499,
-    /// as the extension does. Returns the tokens to count.
-    private func chargeCancelledRequest(
-        providerId: String, method: String, url: String, body: ProxyBody?,
-        actualProviderId: String? = nil, actualModel: String? = nil
-    ) -> Int {
-        let usage = UsageParser.requestEstimate(for: body)
-        wallet.logRequest(
-            appOrigin: appOrigin, providerId: providerId,
-            method: method, url: url,
-            statusCode: 499,
-            requestBody: body?.asText.map { Data($0.utf8) }, usage: usage,
-            actualProviderId: actualProviderId,
-            actualModel: actualModel,
-            groupId: actualProviderId == nil ? nil : wallet.groupForOrigin(appOrigin)?.id
-        )
-        return usage.total
+    /// as the extension does. Returns what to count.
+    private func chargeCancelledRequest(_ app: AppRequest, call: UpstreamCall) -> Used {
+        log(app, call: call, statusCode: 499, usage: UsageParser.requestEstimate(for: app.body))
     }
 
-    /// The app's allowed headers (see `ProxyPolicy.forwardedHeaders`), and a
-    /// form body's own Content-Type with its boundary.
-    private func applyForwardedHeaders(
-        _ headers: [String: String],
-        to request: inout URLRequest,
-        body: ProxyBody? = nil,
-        excluding: Set<String> = []
-    ) {
-        for (name, value) in ProxyPolicy.forwardedHeaders(headers, excluding: excluding) {
-            request.setValue(value, forHTTPHeaderField: name)
-        }
-        if let contentType = body?.contentTypeOverride {
-            request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        }
+    /// What a request counts against the app's allowance.
+    private struct Used {
+        var tokens = 0
+    }
+
+    /// Logs the request as the call that was made.
+    private func log(
+        _ app: AppRequest, call: UpstreamCall, statusCode: Int,
+        usage: UsageParser.TokenUsage?, backupFor: BackupReason? = nil
+    ) -> Used {
+        wallet.logRequest(
+            appOrigin: appOrigin, providerId: app.providerId,
+            method: app.method, url: call.loggedURL,
+            statusCode: statusCode,
+            requestBody: app.body?.asText.map { Data($0.utf8) }, usage: usage,
+            actualProviderId: call.actualProviderId,
+            actualModel: call.actualModel,
+            groupId: call.actualProviderId == nil ? nil : wallet.groupForOrigin(appOrigin)?.id,
+            credentialId: call.credential.id,
+            backupFor: backupFor
+        )
+        return Used(tokens: usage?.total ?? 0)
     }
 
     // MARK: - Session status / usage
@@ -1126,8 +765,15 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
     /// description isn't written for the app and may quote the request.
     private func deliverFailure(requestId: String, error: Error) {
         guard !Task.isCancelled else { return }
-        let message = error is URLError ? Self.unreachableMessage : Self.requestFailedMessage
-        deliverProxyError(requestId: requestId, code: "PROXY_ERROR", message: message)
+        switch error {
+        case let refusal as UpstreamRefusal:
+            deliverProxyError(requestId: requestId, code: refusal.code, message: refusal.message, status: refusal.status)
+        case let error as TranslationEngine.EngineError:
+            deliverProxyError(requestId: requestId, code: error.pageCode, message: error.pageMessage)
+        default:
+            let message = error is URLError ? Self.unreachableMessage : Self.requestFailedMessage
+            deliverProxyError(requestId: requestId, code: "PROXY_ERROR", message: message)
+        }
     }
 
     nonisolated static let unreachableMessage = "Couldn't reach the provider. Check the connection and try again."
@@ -1160,72 +806,6 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             "error": ["code": code, "message": message],
         ])
     }
-
-    // MARK: - Helpers
-
-    /// `text` with the group's pinned `model` (a model of the app's own
-    /// family, sent to `providerId`), fitted by core to that model's request
-    /// rules for a chat request to `url`. Nil after delivering the error for
-    /// a request the model can't serve. Only renames the model when the
-    /// engine can't help (an older bundle).
-    private func pinModel(_ text: String, to model: String, providerId: String, url: String, requestId: String) -> String? {
-        switch TranslationEngine.shared.rewriteRequestModel(dstProviderId: providerId, url: url, body: text, model: model) {
-        case .body(let body):
-            return body
-        case .refused(let code, let message):
-            deliverProxyError(requestId: requestId, code: code, message: message, status: 400)
-            return nil
-        case nil:
-            // Embeddings, audio and the like keep the app's model, as in core.
-            if !ProxyPolicy.isModelPinnableRequest(url: url) { return text }
-            // A Gemini URL that names the model gets the pin instead (a body
-            // `model` would be ignored); Gemini's OpenAI-compatible endpoint
-            // takes it from the body like everyone else.
-            if providerId == "gemini", RoutingResolver.geminiURL(url, pinning: model) != nil { return text }
-            return rewriteModelInJsonBody(text, to: model) ?? text
-        }
-    }
-
-    private func rewriteModelInJsonBody(_ body: String?, to newModel: String) -> String? {
-        guard let body, let data = body.data(using: .utf8),
-              var json = try? JSONSerialization.jsonObject(with: data, options: [.mutableContainers]) as? [String: Any] else {
-            return body
-        }
-        json["model"] = newModel
-        guard let rewritten = try? JSONSerialization.data(withJSONObject: json),
-              let str = String(data: rewritten, encoding: .utf8) else {
-            return body
-        }
-        return str
-    }
-}
-
-// MARK: - Proxy helpers
-
-/// Providers that need `stream_options.include_usage` injected for streaming.
-private let streamUsageProviders: Set<String> = [
-    "openai", "azure_openai", "together", "deepseek",
-]
-
-/// Inject `stream_options.include_usage` into a streaming request body for
-/// providers that don't report token usage in streaming responses by default,
-/// so the wallet's usage stats stay accurate.
-private func injectStreamUsageOptions(providerId: String, body: String?) -> String? {
-    guard let body else { return nil }
-    guard streamUsageProviders.contains(providerId),
-          let data = body.data(using: .utf8),
-          var parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          parsed["stream"] as? Bool == true,
-          // OpenAI's Responses API always reports usage, and refuses the
-          // field (a 400): told by its `input`, or a stored prompt's object.
-          parsed["input"] == nil, !(parsed["prompt"] is [String: Any]) else { return body }
-    var streamOptions = parsed["stream_options"] as? [String: Any] ?? [:]
-    guard streamOptions["include_usage"] as? Bool != true else { return body }
-    streamOptions["include_usage"] = true
-    parsed["stream_options"] = streamOptions
-    guard let injected = try? JSONSerialization.data(withJSONObject: parsed),
-          let result = String(data: injected, encoding: .utf8) else { return body }
-    return result
 }
 
 /// A translated request's error body (non-2xx). It is held for translation

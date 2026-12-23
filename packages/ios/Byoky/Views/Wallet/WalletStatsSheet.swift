@@ -73,6 +73,13 @@ private struct CredentialStatsView: View {
         return all.filter { $0.timestamp > cutoff }
     }
 
+    /// Also requests of this key that another provider's backup answered.
+    private var backups: [BackupUse] {
+        let cutoff = range.interval.map { Date().addingTimeInterval(-$0) }
+        let all = wallet.requestLogs.filter { $0.statusCode < 400 && (cutoff == nil || $0.timestamp > cutoff!) }
+        return BackupUse.from(all, for: credential, credentials: wallet.credentials)
+    }
+
     private var totalInput: Int { logs.reduce(0) { $0 + ($1.inputTokens ?? 0) } }
     private var totalOutput: Int { logs.reduce(0) { $0 + ($1.outputTokens ?? 0) } }
 
@@ -99,6 +106,12 @@ private struct CredentialStatsView: View {
 
                 if logs.isEmpty {
                     emptySection
+                }
+
+                if !backups.isEmpty {
+                    section("Backup") {
+                        ForEach(backups) { BackupRow(use: $0) }
+                    }
                 }
 
                 if !byModel.isEmpty {
@@ -226,6 +239,25 @@ private struct StatCard: View {
         .retroCard()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(value) \(spoken ?? label.lowercased())")
+    }
+}
+
+/// How often a backup answered and why; the whole sentence, whatever the text size.
+private struct BackupRow: View {
+    let use: BackupUse
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(use.text)
+                .font(.callout)
+                .foregroundStyle(Theme.bone)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("\(use.requests) request\(use.requests == 1 ? "" : "s"), last \(use.latest.formatted(date: .abbreviated, time: .shortened))")
+                .font(.mono(11, relativeTo: .caption2))
+                .foregroundStyle(Theme.dim)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -544,6 +544,24 @@ final class NativeBridgeE2ETests: XCTestCase {
         XCTAssertNil(h.wallet.requestLogs.first?.actualModel, "the pin wasn't applied")
     }
 
+    /// A binary or form body can name a model of its own that the wallet
+    /// can't read: a chat request with one doesn't get past the group's.
+    /// Audio and the like, which a pin leaves alone, keep their bytes.
+    @MainActor
+    func testAnEncodedBodyDoesNotGetPastAPinnedModel() async throws {
+        let h = try await BridgeHarness.make(self, pinnedModel: "gpt-5.5")
+        let named = Data(#"{"model":"gpt-6","messages":[]}"#.utf8).base64EncodedString()
+        for (body, encoding) in [(named, "base64"), (#"[{"name":"model","value":"gpt-6","type":"text"}]"#, "formdata")] {
+            let replies = try await h.proxy(body: body, encoding: encoding)
+            XCTAssertEqual(replies.last?.type, "BYOKY_PROXY_RESPONSE_ERROR", encoding)
+            XCTAssertEqual(replies.last?["status"] as? Int, 400, encoding)
+            XCTAssertEqual((replies.last?["error"] as? [String: Any])?["code"] as? String, "ROUTING_UNSUPPORTED", encoding)
+        }
+        XCTAssertTrue(StubUpstream.requests.isEmpty)
+        _ = try await h.proxy(url: "https://api.openai.com/v1/audio/transcriptions", body: named, encoding: "base64")
+        XCTAssertEqual(StubUpstream.bodies, [Data(base64Encoded: named)])
+    }
+
     /// A request the pinned model can't serve gets a clear error and goes nowhere.
     @MainActor
     func testPinnedModelRefusesWhatItCantServe() async throws {
@@ -818,7 +836,7 @@ final class NativeBridgeE2ETests: XCTestCase {
 @MainActor
 final class BridgeHarness: NSObject, WKNavigationDelegate {
     static let origin = "https://app.example"
-    static let apiKey = "sk-test-e2e-0123456789"
+    nonisolated static let apiKey = "sk-test-e2e-0123456789"
 
     let wallet: WalletStore
     let handler: NativeBridgeHandler
@@ -931,15 +949,27 @@ final class BridgeHarness: NSObject, WKNavigationDelegate {
         body: String,
         requestId: String = "req-\(UUID().uuidString.prefix(8))",
         sessionKey: String? = nil,
+        encoding: String? = nil,
         timeoutMs: Int = 5_000
     ) async throws -> [[String: Any]] {
         let key: String
         if let sessionKey { key = sessionKey } else { key = try await connect() }
-        return try await send([
+        var message: [String: Any] = [
             "type": "BYOKY_PROXY_REQUEST", "requestId": requestId, "sessionKey": key,
             "providerId": providerId, "url": url, "method": "POST",
             "headers": ["content-type": "application/json"], "body": body,
-        ], timeoutMs: timeoutMs)
+        ]
+        message["bodyEncoding"] = encoding
+        return try await send(message, timeoutMs: timeoutMs)
+    }
+
+    /// Send an OpenAI chat request without waiting for the reply.
+    func start(_ body: String, providerId: String = "openai", url: String = "https://api.openai.com/v1/chat/completions") async throws {
+        try await post([
+            "type": "BYOKY_PROXY_REQUEST", "requestId": "req-\(UUID().uuidString.prefix(8))", "sessionKey": try await connect(),
+            "providerId": providerId, "url": url, "method": "POST",
+            "headers": ["content-type": "application/json"], "body": body,
+        ])
     }
 
     /// The text of a reply's chunks, in order.
@@ -984,16 +1014,29 @@ final class StubUpstream: URLProtocol {
         var failure: URLError.Code?
         /// Never answer; the request stays open until cancelled.
         var hold = false
+        /// Fail before any response, as a host that is down.
+        var unreachable = false
     }
 
     private static let lock = NSLock()
     private static var reply = Reply()
+    /// Replies for one key each, by the end of the key; before `reply`.
+    private static var byKey: [String: Reply] = [:]
     private static var seen: [URLRequest] = []
     private static var seenBodies: [Data] = []
     private static var stops = 0
 
     static func script(_ reply: Reply) { lock.withLock { self.reply = reply } }
-    static func reset() { lock.withLock { reply = Reply(); seen = []; seenBodies = []; stops = 0 } }
+    /// Script what single keys are answered; others keep theirs.
+    static func script(_ replies: [String: Reply]) { lock.withLock { byKey.merge(replies) { $1 } } }
+    static func reset() { lock.withLock { reply = Reply(); byKey = [:]; seen = []; seenBodies = []; stops = 0 } }
+    /// Forget the requests, not the script.
+    static func forget() { lock.withLock { seen = []; seenBodies = []; stops = 0 } }
+    /// The last part of the key a request carries, `OPENAI` for the harness's own.
+    static func key(of request: URLRequest) -> String {
+        let key = request.value(forHTTPHeaderField: "x-api-key") ?? request.value(forHTTPHeaderField: "Authorization") ?? ""
+        return key.hasSuffix(BridgeHarness.apiKey) ? "OPENAI" : String(key.split(separator: "-").last ?? "")
+    }
     static var requests: [URLRequest] { lock.withLock { seen } }
     static var bodies: [Data] { lock.withLock { seenBodies } }
     static var stopCount: Int { lock.withLock { stops } }
@@ -1022,7 +1065,11 @@ final class StubUpstream: URLProtocol {
         let reply = Self.lock.withLock { () -> Reply in
             Self.seen.append(request)
             Self.seenBodies.append(body)
-            return Self.reply
+            return Self.byKey[Self.key(of: request)] ?? Self.reply
+        }
+        if reply.unreachable {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
         }
         guard !reply.hold, let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: reply.headers) else { return }

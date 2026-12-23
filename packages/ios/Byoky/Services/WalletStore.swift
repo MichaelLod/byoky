@@ -92,6 +92,9 @@ final class WalletStore: ObservableObject {
 
     /// Requests in flight and the tokens each one holds.
     private var reservations: [UUID: TokenReservation] = [:]
+    /// Keys that reached a provider's limit, left alone for a while when
+    /// there is a backup. Forgotten whenever a key or group is changed.
+    let limitedKeys = LimitedKeys()
 
     /// Failed unlock attempts and the lockout they caused. Kept in the
     /// keychain (this device only, never synced) next to the password hash:
@@ -1247,6 +1250,7 @@ final class WalletStore: ObservableObject {
     }
 
     private func saveCredentials() throws {
+        limitedKeys.clear()
         try keychain.saveCodable(key: credentialsKey, value: credentials)
     }
 
@@ -1277,7 +1281,9 @@ final class WalletStore: ObservableObject {
         usage: UsageParser.TokenUsage?,
         actualProviderId: String? = nil,
         actualModel: String? = nil,
-        groupId: String? = nil
+        groupId: String? = nil,
+        credentialId: String? = nil,
+        backupFor: BackupReason? = nil
     ) {
         guard masterKey != nil else { return }
         var sanitizedUrl = url
@@ -1304,6 +1310,8 @@ final class WalletStore: ObservableObject {
         entry.actualProviderId = actualProviderId
         entry.actualModel = actualModel
         entry.groupId = groupId
+        entry.credentialId = credentialId
+        entry.backupFor = backupFor
         entry.sessionId = sessions.first { $0.appOrigin == appOrigin }?.id
 
         // Tag the entry with the capability fingerprint of the source request
@@ -1376,6 +1384,7 @@ final class WalletStore: ObservableObject {
     }
 
     private func saveGroups() throws {
+        limitedKeys.clear()
         try keychain.saveCodable(key: groupsKey, value: groups)
     }
 
@@ -1388,6 +1397,7 @@ final class WalletStore: ObservableObject {
     }
 
     private func saveAppGroups() throws {
+        limitedKeys.clear()
         try keychain.saveCodable(key: appGroupsKey, value: appGroups)
     }
 
@@ -1449,6 +1459,11 @@ final class WalletStore: ObservableObject {
         case providerInvalid
         case credentialNotFound
         case credentialMismatch
+        case backupProviderInvalid
+        case backupKeyNotFound
+        case backupKeyMismatch
+        case backupNotAnAPIKey
+        case defaultGroupBackup
         case notFound
         case cannotDeleteDefault
 
@@ -1459,10 +1474,26 @@ final class WalletStore: ObservableObject {
             case .providerInvalid: return "Invalid provider"
             case .credentialNotFound: return "Credential not found"
             case .credentialMismatch: return "Credential does not match provider"
+            case .backupProviderInvalid: return "Invalid backup provider"
+            case .backupKeyNotFound: return "Backup key not found"
+            case .backupKeyMismatch: return "Backup key does not match its provider"
+            case .backupNotAnAPIKey: return "A backup has to be an API key"
+            case .defaultGroupBackup: return "The default group has no key of its own, so it can't have a backup"
             case .notFound: return "Group not found"
             case .cannotDeleteDefault: return "Cannot delete the default group"
             }
         }
+    }
+
+    /// The backup the editor sent for a group, checked against the keys.
+    private func checkedBackup(_ backup: GroupBackup) throws -> GroupBackup {
+        guard Provider.find(backup.providerId) != nil else { throw GroupError.backupProviderInvalid }
+        if let id = backup.credentialId {
+            guard let key = credentials.first(where: { $0.id == id }) else { throw GroupError.backupKeyNotFound }
+            guard key.providerId == backup.providerId else { throw GroupError.backupKeyMismatch }
+            guard key.authMethod == .apiKey else { throw GroupError.backupNotAnAPIKey }
+        }
+        return GroupBackup(providerId: backup.providerId, credentialId: backup.credentialId, model: backup.model.trimmedNilIfEmpty)
     }
 
     @discardableResult
@@ -1470,7 +1501,8 @@ final class WalletStore: ObservableObject {
         name: String,
         providerId: String,
         credentialId: String? = nil,
-        model: String? = nil
+        model: String? = nil,
+        backup: GroupBackup? = nil
     ) throws -> Group {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, trimmed.count <= 200 else { throw GroupError.nameInvalid }
@@ -1488,6 +1520,7 @@ final class WalletStore: ObservableObject {
             providerId: providerId,
             credentialId: credentialId,
             model: model?.trimmingCharacters(in: .whitespaces).nilIfEmpty,
+            backup: try backup.map(checkedBackup),
             createdAt: Date()
         )
         groups.append(group)
@@ -1501,7 +1534,8 @@ final class WalletStore: ObservableObject {
         name: String? = nil,
         providerId: String? = nil,
         credentialId: String?? = nil, // double optional: nil = no change, .some(nil) = unset
-        model: String?? = nil
+        model: String?? = nil,
+        backup: GroupBackup?? = nil // as credentialId
     ) throws -> Group {
         guard let idx = groups.firstIndex(where: { $0.id == id }) else { throw GroupError.notFound }
         var next = groups[idx]
@@ -1532,6 +1566,10 @@ final class WalletStore: ObservableObject {
         }
         if case .some(let value) = model {
             next.model = value?.trimmingCharacters(in: .whitespaces).nilIfEmpty
+        }
+        if case .some(let value) = backup {
+            guard value == nil || id != defaultGroupId else { throw GroupError.defaultGroupBackup }
+            next.backup = try value.map(checkedBackup)
         }
 
         groups[idx] = next

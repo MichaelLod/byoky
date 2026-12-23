@@ -74,6 +74,9 @@ data class Provider(
         val removedProviderIds = setOf("replicate", "huggingface", "azure-openai")
 
         fun find(id: String): Provider? = all.firstOrNull { it.id == id }
+
+        /** User-run local servers (core `isLocalServerProvider`). */
+        fun isLocal(id: String): Boolean = id == "ollama" || id == "lm_studio"
     }
 }
 
@@ -107,6 +110,10 @@ data class RequestLog(
      * bridge) and for entries logged before this field existed.
      */
     val sessionId: String? = null,
+    /** The key that answered. Null for entries logged before it was recorded. */
+    val credentialId: String? = null,
+    /** Set when the group's backup served the request. */
+    val backupFor: BackupReason? = null,
 ) {
     /**
      * The provider that answered: where routing sent the request, or else the
@@ -119,6 +126,49 @@ data class RequestLog(
      * else the one the app asked for.
      */
     val servedModel: String? get() = actualModel ?: model
+}
+
+/**
+ * Why a backup answered: the key that couldn't, and what its provider
+ * answered (0 when it couldn't be reached).
+ */
+data class BackupReason(val credentialId: String, val status: Int) {
+    /** In words, as the extension's request history says it. */
+    fun text(credentials: List<Credential>): String {
+        val key = credentials.firstOrNull { it.id == credentialId }?.label ?: "A deleted key"
+        return when (status) {
+            0 -> "$key couldn’t be reached"
+            429 -> "$key was over its limit"
+            402 -> "$key was out of credit"
+            401, 403 -> "$key was refused ($status)"
+            else -> "$key’s provider had a problem ($status)"
+        }
+    }
+}
+
+/**
+ * One line of a key's "Backup" statistics: how often a backup answered for
+ * the same reason, and when it last did.
+ */
+data class BackupUse(val text: String, val requests: Int, val latest: Long) {
+    companion object {
+        /**
+         * The backups in [logs] that concern [credential]: another key stood
+         * in for it, or it (or another key of its provider) stood in for one.
+         * Newest first, as the log is.
+         */
+        fun from(logs: List<RequestLog>, credential: Credential, credentials: List<Credential>): List<BackupUse> {
+            val uses = LinkedHashMap<String, BackupUse>()
+            for (entry in logs) {
+                val reason = entry.backupFor ?: continue
+                if (reason.credentialId != credential.id && entry.servedProviderId != credential.providerId) continue
+                val answered = credentials.firstOrNull { it.id == entry.credentialId }?.let { " (${it.label})" }.orEmpty()
+                val text = "Answered by the backup$answered: ${reason.text(credentials)}"
+                uses[text] = uses[text]?.let { it.copy(requests = it.requests + 1) } ?: BackupUse(text, 1, entry.timestamp)
+            }
+            return uses.values.toList()
+        }
+    }
 }
 
 /**
@@ -324,6 +374,11 @@ data class Group(
     val providerId: String,
     val credentialId: String? = null,
     val model: String? = null,
+    /**
+     * What serves a request the group's own key can't. Never set on the
+     * default group, which has no key of its own.
+     */
+    val backup: GroupBackup? = null,
     val createdAt: Long = System.currentTimeMillis(),
 ) {
     companion object {
@@ -340,6 +395,12 @@ data class Group(
         )
     }
 }
+
+/**
+ * Where a group's requests go when its own key can't serve them: another
+ * key, or another provider with a model. Mirrors `GroupBackup` in core.
+ */
+data class GroupBackup(val providerId: String, val credentialId: String? = null, val model: String? = null)
 
 /**
  * Cross-family routing context attached to a request when the resolver
@@ -387,6 +448,9 @@ data class RoutingDecision(
 ) {
     val needsTranslation: Boolean get() = translation != null
     val needsSwap: Boolean get() = swapToProviderId != null
+
+    /** The model it sends requests to; null leaves the app's (core's `routedModel`). */
+    val routedModel: String? get() = translation?.dstModel ?: swapDstModel ?: modelOverride
 }
 
 // --- Installed apps ---

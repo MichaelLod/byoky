@@ -55,6 +55,22 @@ struct ByokyApp: App {
             if let openaiKey = config["openaiKey"] as? String, !openaiKey.isEmpty {
                 try? w.addCredential(providerId: "openai", label: "OpenAI", apiKey: openaiKey)
             }
+            // Any other keys: `keys: [{ "providerId", "label", "apiKey", "baseUrl", "setupToken" }]`.
+            for key in config["keys"] as? [[String: Any]] ?? [] {
+                try? w.addCredential(
+                    providerId: key["providerId"] as? String ?? "", label: key["label"] as? String ?? "",
+                    apiKey: key["apiKey"] as? String ?? "",
+                    authMethod: key["setupToken"] as? Bool == true ? .oauth : .apiKey,
+                    baseUrl: key["baseUrl"] as? String
+                )
+            }
+            // Groups, pinned to a key by its label: `groups: [{ "name", "providerId", "key", "model" }]`.
+            for group in config["groups"] as? [[String: String]] ?? [] {
+                _ = try? w.createGroup(
+                    name: group["name"] ?? "", providerId: group["providerId"] ?? "",
+                    credentialId: w.credentials.first { $0.label == group["key"] }?.id, model: group["model"]
+                )
+            }
             // Apps already connected, as if each had connected in the
             // in-wallet browser: `connectedApps: ["https://…"]`.
             for origin in config["connectedApps"] as? [String] ?? [] {

@@ -20,6 +20,9 @@ struct Group: Identifiable, Codable, Equatable {
     var providerId: String
     var credentialId: String?
     var model: String?
+    /// What serves a request the group's own key can't. Never set on the
+    /// default group, which has no key of its own.
+    var backup: GroupBackup?
     let createdAt: Date
 
     /// The default group is a sentinel bucket for apps with no explicit
@@ -36,6 +39,14 @@ struct Group: Identifiable, Codable, Equatable {
             createdAt: Date()
         )
     }
+}
+
+/// Where a group's requests go when its own key can't serve them: another
+/// key, or another provider with a model. Mirrors `GroupBackup` in core.
+struct GroupBackup: Codable, Equatable {
+    var providerId: String
+    var credentialId: String?
+    var model: String?
 }
 
 /// `origin -> groupId` map. On mobile this is currently single-entry (the
@@ -97,6 +108,9 @@ struct RoutingDecision {
 
     var needsTranslation: Bool { translation != nil }
     var needsSwap: Bool { swapToProviderId != nil }
+
+    /// The model it sends requests to; nil leaves the app's (core's `routedModel`).
+    var routedModel: String? { translation?.dstModel ?? swapDstModel ?? modelOverride }
 }
 
 // MARK: - Small helpers

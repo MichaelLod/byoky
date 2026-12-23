@@ -121,51 +121,25 @@ class ProxyService(
             is UsageLedger.Admission.Allowed -> admission.reservation
         }
         val group = wallet.groupForOrigin(appOrigin)
-        var routing: RoutingDecision? = null
-        var exchange: Exchange? = null
+        val app = AppRequest(provider, parsedUrl, url, method, headers, body, binaryBody)
+        val exchange = Exchange()
         try {
             val credentials = wallet.credentials.value
-            val decision = resolveRouting(providerId, parsedUrl, body, group, credentials)
-                ?.let { if (binaryBody) it else withDialectTranslation(it, providerId, parsedUrl, url, body) }
+            val decision = resolveRouting(app, group, credentials)
                 ?: throw ProxyError("PROVIDER_UNAVAILABLE", noCredentialMessage(providerId, credentials, group))
-            routing = decision
-            val upstreamProviderId = decision.translation?.dstProviderId ?: decision.swapToProviderId ?: providerId
-            if (decision.translation != null || decision.swapToProviderId != null) {
-                // Routing rewrites the request onto the destination's chat
-                // endpoint, so only chat requests can be routed. Token counts,
-                // embeddings or model lists would turn into billed generations.
-                if (translationEngine?.isChatEndpoint(providerId, url) != true) {
-                    throw ProxyError(
-                        "ROUTING_UNSUPPORTED",
-                        "This app is routed to $upstreamProviderId, and only chat requests can be routed to another provider",
-                    )
-                }
-            }
-            if (decision.translation != null && binaryBody) {
-                throw ProxyError("TRANSLATION_NOT_SUPPORTED", "Cross-family routing does not support binary request bodies.")
-            }
-
-            // Usage is read in the dialect of the provider actually called.
-            val ex = Exchange(UsageMeter(upstreamProviderId).also { it.requestBytes = body?.size?.toLong() ?: 0 })
-            exchange = ex
-            when {
-                decision.translation != null -> forwardTranslated(
-                    parsedUrl, decision.translation, decision.credential, method, headers, body, sink, ex,
-                )
-                decision.swapToProviderId != null -> forwardSwapped(
-                    providerId, parsedUrl, decision.swapToProviderId, decision.swapDstModel,
-                    decision.credential, method, headers, body, sink, ex,
-                )
-                else -> forwardDirect(
-                    provider, parsedUrl, decision.credential, decision.modelOverride,
-                    method, headers, body, sink, ex,
-                )
-            }
+            val served = UpstreamCall.fetch(
+                prepare(app, decision),
+                backup = { prepareBackup(app, decision, group, credentials) },
+                limited = wallet.limitedKeys,
+                isCancelled = exchange::isCancelled,
+                send = { exchange.execute(it, sink) },
+            )
+            served.response.use { relay(served, it, sink, exchange.answered(served, app)) }
         } finally {
             // Also when the transfer failed part-way (app cancelled or closed,
             // connection dropped, translation error): the provider bills
             // whatever it already did.
-            settle(appOrigin, providerId, parsedUrl, method, body, binaryBody, group, routing, reservation, exchange)
+            settle(appOrigin, app, group, reservation, exchange)
         }
         // Only now, after settling: an app that asks for its usage (or sends
         // its next request) the moment it hears the reply is complete finds
@@ -173,23 +147,52 @@ class ProxyService(
         sink.onDone()
     }
 
-    /** One upstream call and what is known about it so far. */
-    private class Exchange(val meter: UsageMeter) {
-        var call: Call? = null
-        var upstreamUrl: String? = null
-        /** The request went out (it wasn't cancelled before it started). */
-        var sent = false
+    /** An app's request, as far as a provider call needs it. */
+    private class AppRequest(
+        val provider: Provider,
+        val url: HttpUrl,
+        val urlText: String,
+        val method: String,
+        val headers: Map<String, String>,
+        val body: ByteArray?,
+        val binaryBody: Boolean,
+    ) {
+        /** The model it names, in its body or (Gemini) its URL. */
+        val model: String? by lazy { RoutingResolver.requestModel(provider.id, url, if (binaryBody) null else body) }
+    }
+
+    /** The upstream calls of one request and what is known about them so far. */
+    private inner class Exchange {
+        private var okCall: Call? = null
+
+        /** The last call that went out (it wasn't cancelled before it started). */
+        var running: UpstreamCall? = null
+            private set
+        var served: UpstreamCall.Served? = null
+            private set
+        var meter: UsageMeter? = null
+            private set
+
+        fun isCancelled(): Boolean = okCall?.isCanceled() == true
 
         /** Hand [call] to the sink (which may cancel it) and run it. */
-        fun execute(call: Call, url: String, sink: ResponseSink): Response {
-            this.call = call
-            upstreamUrl = url
-            sink.onCall(call)
-            if (call.isCanceled()) throw IOException("Canceled before sending")
-            sent = true
-            return call.execute().also { response ->
-                meter.status = response.code
-                meter.contentType = response.header("content-type").orEmpty()
+        fun execute(call: UpstreamCall, sink: ResponseSink): Response {
+            val okCall = client.newCall(call.request)
+            this.okCall = okCall
+            sink.onCall(okCall)
+            if (okCall.isCanceled()) throw IOException("Canceled before sending")
+            running = call
+            return okCall.execute()
+        }
+
+        /** Usage is read in the dialect of the provider actually called. */
+        fun answered(served: UpstreamCall.Served, app: AppRequest): UsageMeter {
+            this.served = served
+            return UsageMeter(served.call.providerId).also {
+                it.requestBytes = app.body?.size?.toLong() ?: 0
+                it.status = served.response.code
+                it.contentType = served.response.header("content-type").orEmpty()
+                meter = it
             }
         }
     }
@@ -201,54 +204,42 @@ class ProxyService(
      */
     private fun settle(
         appOrigin: String,
-        providerId: String,
-        appUrl: HttpUrl,
-        method: String,
-        body: ByteArray?,
-        binaryBody: Boolean,
+        app: AppRequest,
         group: Group?,
-        routing: RoutingDecision?,
         reservation: UsageLedger.Reservation,
-        exchange: Exchange?,
+        exchange: Exchange,
     ) {
-        val meter = exchange?.meter
-        val call = exchange?.call
-        val (status, counted) = when {
-            exchange == null || meter == null || call == null || !exchange.sent -> {
-                // Never reached the provider.
-                wallet.settleUsage(reservation, null)
-                return
-            }
-            meter.status != 0 -> {
-                val upstreamProviderId = routing?.translation?.dstProviderId ?: routing?.swapToProviderId ?: providerId
-                val estimate = EndpointPolicy.shouldEstimateUsage(upstreamProviderId, appUrl, meter.contentType)
-                meter.status to meter.counted(estimate)
-            }
+        val meter = exchange.meter
+        val call = exchange.served?.call ?: exchange.running
+        if (call == null || (meter == null && !exchange.isCancelled())) {
+            // Never reached a provider, or the connection failed before any response.
+            wallet.settleUsage(reservation, null)
+            return
+        }
+        val (status, counted) = if (meter != null) {
+            val estimate = EndpointPolicy.shouldEstimateUsage(call.providerId, app.url, meter.contentType)
+            meter.status to meter.counted(estimate)
+        } else {
             // The app cancelled after the request went out but before the
             // response headers (for a non-streaming reply, before generation
             // ended): the provider still bills, so charge its estimate.
-            call.isCanceled() -> CANCELLED_STATUS to cancelledUsage(body, binaryBody)
-            else -> {
-                // Connection failed before any response.
-                wallet.settleUsage(reservation, null)
-                return
-            }
+            CANCELLED_STATUS to cancelledUsage(app.body, app.binaryBody)
         }
         wallet.settleUsage(reservation, counted)
         try {
             wallet.logRequest(
                 appOrigin = appOrigin,
-                providerId = providerId,
-                method = method,
-                url = exchange.upstreamUrl ?: appUrl.toString(),
+                providerId = app.provider.id,
+                method = app.method,
+                url = call.url,
                 statusCode = status,
-                requestBody = if (binaryBody) null else body,
+                requestBody = if (app.binaryBody) null else app.body,
                 usage = counted,
-                actualProviderId = routing?.translation?.dstProviderId ?: routing?.swapToProviderId,
-                // A pin isn't applied to embeddings, audio and the like.
-                actualModel = routing?.translation?.dstModel ?: routing?.swapDstModel
-                    ?: routing?.modelOverride?.takeIf { EndpointPolicy.isModelPinnable(appUrl) },
+                actualProviderId = call.actualProviderId,
+                actualModel = call.actualModel,
                 groupId = group?.id,
+                credentialId = call.credential.id,
+                backupFor = exchange.served?.backupFor,
             )
         } catch (_: Exception) {
             // The log is for display; it must not mask the request's outcome.
@@ -313,42 +304,29 @@ class ProxyService(
     // Routing
     // ──────────────────────────────────────────────────────────────────────
 
-    private fun resolveRouting(
-        providerId: String,
-        url: HttpUrl,
-        body: ByteArray?,
-        group: Group?,
-        credentials: List<Credential>,
-    ): RoutingDecision? {
+    private fun resolveRouting(app: AppRequest, group: Group?, credentials: List<Credential>): RoutingDecision? {
         val engine = translationEngine
             // No engine: direct match only, still honoring the group's pinned key and model.
-            ?: return RoutingResolver.resolveDirect(providerId, group, credentials)
-        val srcModel = RoutingResolver.requestModel(providerId, url, body)
-        return RoutingResolver.resolve(providerId, srcModel, group, credentials, families(engine))
+            ?: return RoutingResolver.resolveDirect(app.provider.id, group, credentials)
+        return RoutingResolver.resolve(app.provider.id, app.model, group, credentials, families(engine))
     }
 
     /**
-     * [decision] with the translation a request needs within the OpenAI
-     * family: a Responses app swapped to a host that has only Chat
-     * Completions, or a Chat Completions app whose group pins a model OpenAI
-     * serves only on its Responses API. Otherwise as it is, and always for a
-     * request that nothing routes or pins.
+     * The translation a request needs within the OpenAI family: a Responses
+     * app swapped to a host that has only Chat Completions, or a Chat
+     * Completions app whose group pins a model OpenAI serves only on its
+     * Responses API. Null when it goes out in the API the app wrote it for,
+     * as a request does that nothing routes or pins.
      */
-    private fun withDialectTranslation(
-        decision: RoutingDecision,
-        providerId: String,
-        parsedUrl: HttpUrl,
-        url: String,
-        body: ByteArray?,
-    ): RoutingDecision {
-        if (decision.translation != null || body == null) return decision
-        val engine = translationEngine?.takeIf { it.isSupported } ?: return decision
-        val srcModel = RoutingResolver.requestModel(providerId, parsedUrl, body)
+    private fun dialectTranslation(decision: RoutingDecision, app: AppRequest): RoutingTranslation? {
+        val body = app.body ?: return null
+        val engine = translationEngine?.takeIf { it.isSupported } ?: return null
+        val providerId = app.provider.id
         val destination = decision.swapToProviderId ?: providerId
-        val pinned = if (decision.swapToProviderId != null) decision.swapDstModel ?: srcModel else decision.modelOverride
-        if (pinned.isNullOrEmpty()) return decision
-        if (!engine.needsTranslation(providerId, destination, pinned, url, body.toString(Charsets.UTF_8))) return decision
-        return decision.copy(translation = RoutingTranslation(providerId, destination, srcModel ?: "", pinned))
+        val pinned = if (decision.swapToProviderId != null) decision.swapDstModel ?: app.model else decision.modelOverride
+        if (pinned.isNullOrEmpty()) return null
+        if (!engine.needsTranslation(providerId, destination, pinned, app.urlText, body.toString(Charsets.UTF_8))) return null
+        return RoutingTranslation(providerId, destination, app.model ?: "", pinned)
     }
 
     /**
@@ -421,20 +399,48 @@ class ProxyService(
     // Paths
     // ──────────────────────────────────────────────────────────────────────
 
+    /** The call for [app] on [decision], or a [ProxyError] when the request can't go there. */
+    private fun prepare(app: AppRequest, decision: RoutingDecision): UpstreamCall {
+        val destination = decision.translation?.dstProviderId ?: decision.swapToProviderId
+        // Routing rewrites the request onto the destination's chat endpoint,
+        // so only chat requests can be routed. Token counts, embeddings or
+        // model lists would turn into billed generations.
+        if (destination != null && translationEngine?.isChatEndpoint(app.provider.id, app.urlText) != true) {
+            throw ProxyError(
+                "ROUTING_UNSUPPORTED",
+                "This app is routed to $destination, and only chat requests can be routed to another provider",
+            )
+        }
+        val translation = decision.translation ?: if (app.binaryBody) null else dialectTranslation(decision, app)
+        return when {
+            translation != null -> prepareTranslated(app, translation, decision.credential)
+            decision.swapToProviderId != null ->
+                prepareSwapped(app, decision.swapToProviderId, decision.swapDstModel, decision.credential)
+            else -> prepareDirect(app, decision.credential, decision.modelOverride)
+        }
+    }
+
+    /**
+     * The call for the group's backup; null without a usable one, or when the
+     * request can't go there. Backups are between API keys only: a Claude
+     * setup token neither has one nor is one.
+     */
+    private fun prepareBackup(app: AppRequest, first: RoutingDecision, group: Group?, credentials: List<Credential>): UpstreamCall? {
+        if (first.credential.authMethod != AuthMethod.API_KEY) return null
+        val decision = RoutingResolver.resolveBackup(app.provider.id, app.model, group, credentials, translationEngine?.let(::families))
+            ?.takeIf { it.credential.authMethod == AuthMethod.API_KEY } ?: return null
+        return try {
+            prepare(app, decision)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Pass-through: same provider the app called, the user's own key. */
-    private fun forwardDirect(
-        provider: Provider,
-        url: HttpUrl,
-        credential: Credential,
-        modelOverride: String?,
-        method: String,
-        headers: Map<String, String>,
-        body: ByteArray?,
-        sink: ResponseSink,
-        exchange: Exchange,
-    ) {
-        val meter = exchange.meter
+    private fun prepareDirect(app: AppRequest, credential: Credential, modelOverride: String?): UpstreamCall {
+        val provider = app.provider
         val providerId = provider.id
+        val url = app.url
         // An app knows only the registry's placeholder host for a provider
         // without a fixed one (Azure's YOUR_RESOURCE, a local server's
         // default port): it goes to the credential's own server (F020).
@@ -446,17 +452,17 @@ class ProxyService(
         val upstreamUrl = allowedTarget(provider, target, credential)
         val apiKey = apiKey(credential, provider.name)
 
-        val outHeaders = HeaderPolicy.forwardedHeaders(headers)
+        val outHeaders = HeaderPolicy.forwardedHeaders(app.headers)
         ProviderAuth.apply(outHeaders, providerId, credential.authMethod, apiKey)
 
         // The group is the strongest routing force: a pinned model wins over
         // the app's choice even when no translation or swap is needed.
-        var outBody = modelOverride?.let { pinModel(body, it, providerId, url) } ?: body
+        modelOverride?.let { refuseEncodedBody(app, it) }
+        var outBody = modelOverride?.let { pinModel(app.body, it, providerId, url) } ?: app.body
 
         // Anthropic setup tokens only accept Claude-Code-shaped requests; the
         // tool-alias map is applied in reverse on the response.
         var toolNameMap: Map<String, String> = emptyMap()
-        val engine = translationEngine?.takeIf { it.isSupported }
         if (isSetupToken(providerId, credential) && outBody != null) {
             val shaped = shapeForSetupToken(outBody.toString(Charsets.UTF_8))
             toolNameMap = shaped.toolNameMap
@@ -464,59 +470,31 @@ class ProxyService(
         }
         outBody = injectStreamUsageOptions(providerId, outBody)
 
-        val request = buildRequest(upstreamUrl, method, outHeaders, outBody)
-        exchange.execute(client.newCall(request), upstreamUrl, sink).use { response ->
-            sink.onMeta(response.code, statusText(response), responseHeaders(response))
-            val rewriter = if (toolNameMap.isNotEmpty() && engine != null && response.isSuccessful) engine else null
-            when {
-                !ResponseChunks.isText(response.header("content-type")) -> streamBytes(response, meter) { sink.onBytes(it) }
-                rewriter == null -> streamText(response, meter) { text -> sink.onChunk(text) }
-                isEventStream(response) -> {
-                    val handle = rewriter.createClaudeCodeSSERewriter(toolNameMap)
-                    var flushed = false
-                    try {
-                        streamText(response, meter) { text ->
-                            val out = rewriter.processClaudeCodeSSE(handle, text)
-                            if (out.isNotEmpty()) sink.onChunk(out)
-                        }
-                        val tail = rewriter.flushClaudeCodeSSE(handle)
-                        flushed = true
-                        if (tail.isNotEmpty()) sink.onChunk(tail)
-                    } finally {
-                        if (!flushed) rewriter.releaseClaudeCodeSSE(handle)
-                    }
-                }
-                else -> {
-                    val full = readText(response, meter)
-                    sink.onChunk(rewriter.rewriteClaudeCodeJSONBody(toolNameMap, full))
-                }
-            }
-        }
+        // A pin isn't applied to embeddings, audio and the like.
+        val pinned = modelOverride?.takeIf { EndpointPolicy.isModelPinnable(url) }
+        return UpstreamCall(
+            credential, providerId, model = pinned ?: app.model,
+            request = buildRequest(upstreamUrl, app.method, outHeaders, outBody), url = upstreamUrl,
+            toolNameMap = toolNameMap, actualModel = pinned,
+        )
     }
 
     /**
      * Cross-family translation: the group (or auto-routing) sends this app's
      * requests to a provider that speaks a different dialect. The body is
      * translated src→dst, the response dst→src, so the app sees its own
-     * dialect. A provider error is translated too when core can parse it
-     * (translateErrorResponse), and otherwise passed on as sent.
+     * dialect.
      */
-    private fun forwardTranslated(
-        url: HttpUrl,
-        translation: RoutingTranslation,
-        credential: Credential,
-        method: String,
-        headers: Map<String, String>,
-        body: ByteArray?,
-        sink: ResponseSink,
-        exchange: Exchange,
-    ) {
-        val meter = exchange.meter
+    private fun prepareTranslated(app: AppRequest, translation: RoutingTranslation, credential: Credential): UpstreamCall {
+        if (app.binaryBody) {
+            throw ProxyError("TRANSLATION_NOT_SUPPORTED", "Cross-family routing does not support binary request bodies.")
+        }
+        val url = app.url
         val engine = translationEngine
             ?: throw ProxyError("TRANSLATION_FAILED", "Translation engine unavailable")
-        val isStreaming = RoutingResolver.isStreamingRequest(translation.srcProviderId, url, body)
+        val isStreaming = RoutingResolver.isStreamingRequest(translation.srcProviderId, url, app.body)
 
-        val requestBody = body?.toString(Charsets.UTF_8) ?: ""
+        val requestBody = app.body?.toString(Charsets.UTF_8) ?: ""
         val ctxJson = engine.buildTranslationContext(
             srcProviderId = translation.srcProviderId,
             dstProviderId = translation.dstProviderId,
@@ -537,12 +515,12 @@ class ProxyService(
             translation.dstProviderId,
             engine.rewriteTranslatedUrl(ctxJson, rewriteBase(translation.dstProviderId, credential)),
             credential,
-            method,
+            app.method,
             "TRANSLATION_FAILED",
         )
 
         val dstApiKey = apiKey(credential, Provider.find(translation.dstProviderId)?.name ?: translation.dstProviderId)
-        val outHeaders = HeaderPolicy.forwardedHeaders(headers, HeaderPolicy.ROUTED_EXCLUDED)
+        val outHeaders = HeaderPolicy.forwardedHeaders(app.headers, HeaderPolicy.ROUTED_EXCLUDED)
         ProviderAuth.apply(outHeaders, translation.dstProviderId, credential.authMethod, dstApiKey)
 
         // The translated body is Anthropic-shaped when the destination is
@@ -557,59 +535,13 @@ class ProxyService(
             toolNameMap = shaped.toolNameMap
         }
         val outBody = injectStreamUsageOptions(translation.dstProviderId, outText.toByteArray(Charsets.UTF_8))
-        val unalias = toolNameMap.takeIf { it.isNotEmpty() && engine.isSupported }
-
-        val request = buildRequest(upstreamUrl, method, outHeaders, outBody, defaultContentType = "application/json")
-        exchange.execute(client.newCall(request), upstreamUrl, sink).use { response ->
-            sink.onMeta(response.code, statusText(response), responseHeaders(response))
-            when {
-                !response.isSuccessful -> {
-                    // Only a body within MAX_TRANSLATED_ERROR_CHARS is held
-                    // for translation; a longer one goes out as it arrives.
-                    val errorBody = TranslatedErrorBody(MAX_TRANSLATED_ERROR_CHARS)
-                    streamText(response, meter) { text ->
-                        val now = errorBody.append(text)
-                        if (now.isNotEmpty()) sink.onChunk(now)
-                    }
-                    val rest = errorBody.finish { engine.translateErrorResponse(ctxJson, it, response.code) }
-                    if (rest.isNotEmpty()) sink.onChunk(rest)
-                }
-                isStreaming -> {
-                    val handle = engine.createStreamTranslator(ctxJson)
-                    val aliasHandle = unalias?.let { engine.createClaudeCodeSSERewriter(it) }
-                    var flushed = false
-                    var aliasFlushed = aliasHandle == null
-                    try {
-                        streamText(response, meter) { text ->
-                            val restored = if (aliasHandle != null) engine.processClaudeCodeSSE(aliasHandle, text) else text
-                            if (restored.isNotEmpty()) {
-                                val out = engine.processStreamChunk(handle, restored)
-                                if (out.isNotEmpty()) sink.onChunk(out)
-                            }
-                        }
-                        if (aliasHandle != null) {
-                            val aliasTail = engine.flushClaudeCodeSSE(aliasHandle)
-                            aliasFlushed = true
-                            if (aliasTail.isNotEmpty()) {
-                                val out = engine.processStreamChunk(handle, aliasTail)
-                                if (out.isNotEmpty()) sink.onChunk(out)
-                            }
-                        }
-                        val tail = engine.flushStreamTranslator(handle)
-                        flushed = true
-                        if (tail.isNotEmpty()) sink.onChunk(tail)
-                    } finally {
-                        if (!aliasFlushed && aliasHandle != null) engine.releaseClaudeCodeSSE(aliasHandle)
-                        if (!flushed) engine.releaseStreamTranslator(handle)
-                    }
-                }
-                else -> {
-                    val full = readText(response, meter)
-                    val restored = if (unalias != null) engine.rewriteClaudeCodeJSONBody(unalias, full) else full
-                    sink.onChunk(engine.translateResponse(ctxJson, restored))
-                }
-            }
-        }
+        return UpstreamCall(
+            credential, translation.dstProviderId, model = translation.dstModel,
+            request = buildRequest(upstreamUrl, app.method, outHeaders, outBody, defaultContentType = "application/json"),
+            url = upstreamUrl,
+            toolNameMap = toolNameMap, translation = UpstreamCall.Translation(ctxJson, isStreaming),
+            actualProviderId = translation.dstProviderId, actualModel = translation.dstModel,
+        )
     }
 
     /**
@@ -617,48 +549,140 @@ class ProxyService(
      * the URL, the credential and optionally the body's `model` change. The
      * response is forwarded verbatim.
      */
-    private fun forwardSwapped(
-        originalProviderId: String,
-        url: HttpUrl,
-        swapToProviderId: String,
-        swapDstModel: String?,
-        credential: Credential,
-        method: String,
-        headers: Map<String, String>,
-        body: ByteArray?,
-        sink: ResponseSink,
-        exchange: Exchange,
-    ) {
-        val meter = exchange.meter
+    private fun prepareSwapped(app: AppRequest, swapToProviderId: String, swapDstModel: String?, credential: Credential): UpstreamCall {
+        val url = app.url
+        val body = app.body
         val engine = translationEngine
             ?: throw ProxyError("SWAP_FAILED", "Translation engine unavailable")
-        val isStreaming = RoutingResolver.isStreamingRequest(originalProviderId, url, body)
+        val isStreaming = RoutingResolver.isStreamingRequest(app.provider.id, url, body)
         // rewriteProxyUrl needs a non-empty model even though most
         // openai-family providers read it from the body.
         val modelForUrl = swapDstModel ?: RoutingResolver.parseModel(body) ?: ""
         val upstreamUrl = checkedRewrite(
             swapToProviderId,
             engine.rewriteSwappedUrl(
-                originalProviderId, url.toString(), swapToProviderId, modelForUrl, isStreaming, rewriteBase(swapToProviderId, credential),
+                app.provider.id, url.toString(), swapToProviderId, modelForUrl, isStreaming, rewriteBase(swapToProviderId, credential),
             ),
             credential,
-            method,
+            app.method,
             "SWAP_FAILED",
         )
 
         val dstApiKey = apiKey(credential, Provider.find(swapToProviderId)?.name ?: swapToProviderId)
-        val outHeaders = HeaderPolicy.forwardedHeaders(headers, HeaderPolicy.ROUTED_EXCLUDED)
+        val outHeaders = HeaderPolicy.forwardedHeaders(app.headers, HeaderPolicy.ROUTED_EXCLUDED)
         ProviderAuth.apply(outHeaders, swapToProviderId, credential.authMethod, dstApiKey)
+        if (!swapDstModel.isNullOrEmpty()) refuseEncodedBody(app, swapDstModel)
         val swappedBody = if (!swapDstModel.isNullOrEmpty()) pinModel(body, swapDstModel, swapToProviderId, url) else body
         val outBody = injectStreamUsageOptions(swapToProviderId, swappedBody)
 
-        val request = buildRequest(upstreamUrl, method, outHeaders, outBody)
-        exchange.execute(client.newCall(request), upstreamUrl, sink).use { response ->
-            sink.onMeta(response.code, statusText(response), responseHeaders(response))
-            if (ResponseChunks.isText(response.header("content-type"))) {
-                streamText(response, meter) { text -> sink.onChunk(text) }
-            } else {
-                streamBytes(response, meter) { sink.onBytes(it) }
+        return UpstreamCall(
+            credential, swapToProviderId, model = swapDstModel ?: app.model,
+            request = buildRequest(upstreamUrl, app.method, outHeaders, outBody), url = upstreamUrl,
+            actualProviderId = swapToProviderId, actualModel = swapDstModel,
+        )
+    }
+
+    // ──────────────────────────────────────────────────────────────────────
+    // Replies
+    // ──────────────────────────────────────────────────────────────────────
+
+    /** Passes the reply on to the app, translated back if need be. */
+    private fun relay(served: UpstreamCall.Served, response: Response, sink: ResponseSink, meter: UsageMeter) {
+        val call = served.call
+        sink.onMeta(response.code, statusText(response), responseHeaders(response))
+        if (call.translation != null) {
+            relayTranslated(call, call.translation, response, sink, meter)
+            return
+        }
+        val toolNameMap = call.toolNameMap
+        val engine = translationEngine?.takeIf { it.isSupported }
+        val rewriter = if (toolNameMap.isNotEmpty() && engine != null && response.isSuccessful) engine else null
+        when {
+            !ResponseChunks.isText(response.header("content-type")) -> streamBytes(response, meter) { sink.onBytes(it) }
+            rewriter == null -> streamText(response, meter) { text -> sink.onChunk(text) }
+            isEventStream(response) -> {
+                val handle = rewriter.createClaudeCodeSSERewriter(toolNameMap)
+                var flushed = false
+                try {
+                    streamText(response, meter) { text ->
+                        val out = rewriter.processClaudeCodeSSE(handle, text)
+                        if (out.isNotEmpty()) sink.onChunk(out)
+                    }
+                    val tail = rewriter.flushClaudeCodeSSE(handle)
+                    flushed = true
+                    if (tail.isNotEmpty()) sink.onChunk(tail)
+                } finally {
+                    if (!flushed) rewriter.releaseClaudeCodeSSE(handle)
+                }
+            }
+            else -> {
+                val full = readText(response, meter)
+                sink.onChunk(rewriter.rewriteClaudeCodeJSONBody(toolNameMap, full))
+            }
+        }
+    }
+
+    /**
+     * A translated request's reply, in the app's dialect. A provider error is
+     * translated too when core can parse it (translateErrorResponse), and
+     * otherwise passed on as sent.
+     */
+    private fun relayTranslated(
+        call: UpstreamCall,
+        translation: UpstreamCall.Translation,
+        response: Response,
+        sink: ResponseSink,
+        meter: UsageMeter,
+    ) {
+        val engine = translationEngine
+            ?: throw ProxyError("TRANSLATION_FAILED", "Translation engine unavailable")
+        val ctxJson = translation.contextJson
+        val unalias = call.toolNameMap.takeIf { it.isNotEmpty() && engine.isSupported }
+        when {
+            !response.isSuccessful -> {
+                // Only a body within MAX_TRANSLATED_ERROR_CHARS is held
+                // for translation; a longer one goes out as it arrives.
+                val errorBody = TranslatedErrorBody(MAX_TRANSLATED_ERROR_CHARS)
+                streamText(response, meter) { text ->
+                    val now = errorBody.append(text)
+                    if (now.isNotEmpty()) sink.onChunk(now)
+                }
+                val rest = errorBody.finish { engine.translateErrorResponse(ctxJson, it, response.code) }
+                if (rest.isNotEmpty()) sink.onChunk(rest)
+            }
+            translation.isStreaming -> {
+                val handle = engine.createStreamTranslator(ctxJson)
+                val aliasHandle = unalias?.let { engine.createClaudeCodeSSERewriter(it) }
+                var flushed = false
+                var aliasFlushed = aliasHandle == null
+                try {
+                    streamText(response, meter) { text ->
+                        val restored = if (aliasHandle != null) engine.processClaudeCodeSSE(aliasHandle, text) else text
+                        if (restored.isNotEmpty()) {
+                            val out = engine.processStreamChunk(handle, restored)
+                            if (out.isNotEmpty()) sink.onChunk(out)
+                        }
+                    }
+                    if (aliasHandle != null) {
+                        val aliasTail = engine.flushClaudeCodeSSE(aliasHandle)
+                        aliasFlushed = true
+                        if (aliasTail.isNotEmpty()) {
+                            val out = engine.processStreamChunk(handle, aliasTail)
+                            if (out.isNotEmpty()) sink.onChunk(out)
+                        }
+                    }
+                    val tail = engine.flushStreamTranslator(handle)
+                    flushed = true
+                    if (tail.isNotEmpty()) sink.onChunk(tail)
+                } finally {
+                    if (!aliasFlushed && aliasHandle != null) engine.releaseClaudeCodeSSE(aliasHandle)
+                    if (!flushed) engine.releaseStreamTranslator(handle)
+                }
+            }
+            else -> {
+                val full = readText(response, meter)
+                val restored = if (unalias != null) engine.rewriteClaudeCodeJSONBody(unalias, full) else full
+                sink.onChunk(engine.translateResponse(ctxJson, restored))
             }
         }
     }
@@ -760,6 +784,20 @@ class ProxyService(
         val sb = StringBuilder()
         streamText(response, meter) { sb.append(it) }
         return sb.toString()
+    }
+
+    /**
+     * A binary or form body can't be read, so the model it names would get
+     * past the one the group pins. Not for a Gemini URL, which takes the pin,
+     * nor for what a pin leaves alone (audio, files).
+     */
+    private fun refuseEncodedBody(app: AppRequest, model: String) {
+        if (!app.binaryBody || app.body == null || !EndpointPolicy.isModelPinnable(app.url)) return
+        if (app.provider.id == "gemini" && RoutingResolver.geminiUrl(app.url, model) != null) return
+        throw ProxyError(
+            "ROUTING_UNSUPPORTED",
+            "This app's group pins the model $model, and a binary request body can't be sent to a pinned model",
+        )
     }
 
     /**

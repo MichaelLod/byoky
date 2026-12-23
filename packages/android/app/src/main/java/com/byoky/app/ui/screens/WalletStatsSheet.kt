@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.byoky.app.data.BackupUse
 import com.byoky.app.data.Credential
 import com.byoky.app.data.Provider
 import com.byoky.app.data.ModelUsage
@@ -26,6 +27,8 @@ import com.byoky.app.ui.components.RetroBottomSheet
 import com.byoky.app.ui.components.SectionLabel
 import com.byoky.app.ui.components.panel
 import com.byoky.app.ui.theme.*
+import java.text.DateFormat
+import java.util.Date
 
 private enum class StatsRange(val label: String, val millis: Long?) {
     DAY("24h", 86_400_000L),
@@ -45,7 +48,7 @@ fun WalletStatsSheet(
     RetroBottomSheet(onDismissRequest = onDismiss) {
         val cred = credentials.firstOrNull { it.id == credentialId }
         if (cred == null) MissingStats()
-        else CredentialStatsContent(credential = cred, requestLogs = requestLogs)
+        else CredentialStatsContent(credential = cred, credentials = credentials, requestLogs = requestLogs)
     }
 }
 
@@ -64,6 +67,7 @@ private fun MissingStats() {
 @Composable
 private fun CredentialStatsContent(
     credential: Credential,
+    credentials: List<Credential>,
     requestLogs: List<RequestLog>,
 ) {
     val provider = Provider.find(credential.providerId)
@@ -79,6 +83,15 @@ private fun CredentialStatsContent(
         }
     }
 
+    // Also requests of this key that another provider's backup answered.
+    val backups = remember(requestLogs, range, credential, credentials) {
+        val cutoff = range.millis?.let { System.currentTimeMillis() - it }
+        BackupUse.from(
+            requestLogs.filter { it.statusCode < 400 && (cutoff == null || it.timestamp > cutoff) },
+            credential, credentials,
+        )
+    }
+
     val totalInput = filtered.sumOf { it.inputTokens ?: 0 }
     val totalOutput = filtered.sumOf { it.outputTokens ?: 0 }
 
@@ -87,13 +100,9 @@ private fun CredentialStatsContent(
     val byModel = remember(filtered) { ModelUsage.from(filtered) }
 
     val byApp = remember(filtered) {
-        val map = mutableMapOf<String, IntArray>() // [requests, tokens]
-        for (e in filtered) {
-            val arr = map.getOrPut(e.appOrigin) { IntArray(2) }
-            arr[0] += 1
-            arr[1] += (e.inputTokens ?: 0) + (e.outputTokens ?: 0)
-        }
-        map.map { AppRow(it.key, it.value[0], it.value[1]) }.sortedByDescending { it.total }
+        filtered.groupBy { it.appOrigin }.map { (origin, entries) ->
+            AppRow(origin, entries.size, entries.sumOf { (it.inputTokens ?: 0) + (it.outputTokens ?: 0) })
+        }.sortedByDescending { it.total }
     }
 
     Column(
@@ -137,6 +146,22 @@ private fun CredentialStatsContent(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+
+        if (backups.isNotEmpty()) {
+            SectionCard(title = "Backup") {
+                backups.forEach { use ->
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text(use.text, color = Bone, fontSize = 13.sp, lineHeight = 18.sp)
+                        Text(
+                            "${use.requests} request${if (use.requests == 1) "" else "s"}, last " +
+                                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(use.latest)),
+                            style = MonoStyle.copy(fontSize = 11.sp),
+                            color = Dim,
+                        )
+                    }
+                }
+            }
         }
 
         if (byModel.isNotEmpty()) {

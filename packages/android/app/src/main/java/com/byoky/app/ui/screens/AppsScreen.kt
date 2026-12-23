@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.byoky.app.data.BackupDraft
 import com.byoky.app.data.DEFAULT_GROUP_ID
 import com.byoky.app.data.Group
 import com.byoky.app.data.Provider
@@ -470,6 +471,13 @@ private fun GroupBucket(
                     color = Dim,
                     style = MonoStyle.copy(fontSize = 11.sp),
                 )
+                group.backup?.let {
+                    Text(
+                        BackupDraft.line(it, wallet.credentials.value),
+                        color = Dim,
+                        style = MonoStyle.copy(fontSize = 11.sp),
+                    )
+                }
             }
             // The default group stays routing-neutral (ensureDefaultGroup
             // resets it), so it has nothing to edit or delete.
@@ -839,6 +847,7 @@ internal fun GroupEditorDialog(
     // Pinned credential id, or null for "any credential of the provider".
     var pinnedCredentialId by remember { mutableStateOf(existing?.credentialId) }
     var model by remember { mutableStateOf(existing?.model ?: "") }
+    var backup by remember { mutableStateOf(BackupDraft.of(existing, credentials)) }
     var error by remember { mutableStateOf<String?>(null) }
     var providerExpanded by remember { mutableStateOf(false) }
     var credentialExpanded by remember { mutableStateOf(false) }
@@ -864,6 +873,16 @@ internal fun GroupEditorDialog(
         suggestedModels = withContext(Dispatchers.IO) { OfferedModel.decode(engine.getModelsForProvider(providerId)) }
         keyModels.list(providerId, pinnedCredentialId, wallet, engine)?.let { suggestedModels = it }
     }
+    // The model routing names for each key's provider, once the engine has
+    // said so; null until then, when nothing with a backup elsewhere is saved.
+    var autoRouteModels by remember { mutableStateOf<Map<String, String?>?>(null) }
+    LaunchedEffect(credentials, engine.isSupported) {
+        val providers = credentials.map { it.providerId }.distinct()
+        autoRouteModels = if (!engine.isSupported) emptyMap() else withContext(Dispatchers.IO) {
+            providers.associateWith { engine.autoRouteModelFor(it) }
+        }
+    }
+    val pickedBackup = backup.read(providerId, existing, credentials) { autoRouteModels?.get(it) }
     var modelInfo by remember { mutableStateOf<String?>(null) }
     // Set once the engine has said so, not while it is still being asked.
     var modelUnknown by remember { mutableStateOf(false) }
@@ -939,6 +958,8 @@ internal fun GroupEditorDialog(
                             DropdownMenuItem(
                                 text = { Text(provider.name, color = Bone) },
                                 onClick = {
+                                    // What the user agreed to for a local server's prompts was about the one before.
+                                    if (provider.id != providerId) backup = backup.copy(leavesDevice = false)
                                     providerId = provider.id
                                     pinnedCredentialId = null  // provider change invalidates any pin
                                     providerExpanded = false
@@ -1080,6 +1101,19 @@ internal fun GroupEditorDialog(
                     }
                 }
 
+                if (!isDefault) {
+                    BackupFields(
+                        providerId = providerId,
+                        ownKey = pinnedCredentialId,
+                        groupModel = model,
+                        credentials = credentials,
+                        draft = backup,
+                        onChange = { backup = it },
+                        canRoute = engine.isSupported,
+                        autoRouteModel = { autoRouteModels?.get(it) },
+                    )
+                }
+
                 error?.let {
                     Text(it, color = Alarm, fontSize = 12.sp)
                 }
@@ -1090,6 +1124,7 @@ internal fun GroupEditorDialog(
                 "Save",
                 onClick = {
                     try {
+                        val picked = (pickedBackup as? BackupDraft.Result.Backup)?.backup
                         val credentialPin = pinnedCredentialId?.takeIf { id -> matchingCreds.any { it.id == id } }
                         if (existing == null) {
                             wallet.createGroup(
@@ -1097,6 +1132,7 @@ internal fun GroupEditorDialog(
                                 providerId = providerId,
                                 credentialId = credentialPin,
                                 model = model.ifEmpty { null },
+                                backup = picked,
                             )
                         } else {
                             wallet.updateGroup(
@@ -1107,6 +1143,9 @@ internal fun GroupEditorDialog(
                                 unsetCredentialId = credentialPin == null,
                                 model = model.ifEmpty { null },
                                 unsetModel = model.isEmpty(),
+                                // Only when changed: one whose key is gone would be refused.
+                                backup = picked.takeIf { it != existing.backup },
+                                unsetBackup = picked == null,
                             )
                         }
                         onDismiss()
@@ -1114,7 +1153,7 @@ internal fun GroupEditorDialog(
                         error = t.message ?: "Failed to save group"
                     }
                 },
-                enabled = isDefault || name.isNotBlank(),
+                enabled = isDefault || (name.isNotBlank() && pickedBackup is BackupDraft.Result.Backup),
             )
         },
         dismissButton = {

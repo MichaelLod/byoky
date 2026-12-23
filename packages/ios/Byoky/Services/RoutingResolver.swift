@@ -107,6 +107,65 @@ struct RoutingResolver {
         return nil
     }
 
+    /// The route a request takes when its group's own key can't serve it, or
+    /// nil without a usable backup. The backup is decided by the same rules
+    /// as a group of its own. One that leads to the same key and model is no
+    /// backup. Core's `resolveBackupRoute`.
+    static func resolveBackup(
+        requestedProviderId: String,
+        requestedModel: String?,
+        group: Group?,
+        credentials: [Credential],
+        engine: TranslationEngine = .shared
+    ) -> RoutingDecision? {
+        guard let group, !group.providerId.isEmpty, let backup = group.backup, !backup.providerId.isEmpty else { return nil }
+        // A group whose own key is gone is shown as broken, not papered over.
+        guard let first = resolve(requestedProviderId: requestedProviderId, requestedModel: requestedModel,
+                                  group: group, credentials: credentials, engine: engine) else { return nil }
+        var asGroup = group
+        asGroup.providerId = backup.providerId
+        asGroup.credentialId = backup.credentialId
+        // Another key of the group's provider answers with the group's model,
+        // not the app's.
+        asGroup.model = backup.model?.nilIfEmpty ?? (backup.providerId == group.providerId ? group.model : nil)
+        asGroup.backup = nil
+        guard let decision = resolve(requestedProviderId: requestedProviderId, requestedModel: requestedModel,
+                                     group: asGroup, credentials: credentials, engine: engine) else { return nil }
+        let same = decision.credential.id == first.credential.id && decision.routedModel == first.routedModel
+        return same ? nil : decision
+    }
+
+    /// Whether a provider's answer means its key or service can't serve the
+    /// request, so that a backup should: a refused or empty key (401, 402,
+    /// 403), a limit (429) or a fault of the provider's (5xx). Anything else
+    /// is about the request itself, which another key wouldn't change.
+    static func isBackupStatus(_ status: Int) -> Bool {
+        [401, 402, 403, 429].contains(status) || (500...599).contains(status)
+    }
+
+    /// How long a key that answered 429 is left alone, in milliseconds: what
+    /// the provider asked for in `retry-after` (seconds or an HTTP date), a
+    /// minute if it named nothing readable, and an hour at most.
+    static func limitWaitMs(retryAfter: String?, now: Date) -> Int {
+        let text = (retryAfter ?? "").trimmingCharacters(in: .whitespaces)
+        var asked: Double = 0
+        if text.range(of: #"^[0-9]+(\.[0-9]+)?$"#, options: .regularExpression) != nil {
+            asked = (Double(text) ?? 0) * 1000
+        } else if text.hasSuffix("GMT"), let date = httpDate.date(from: text) {
+            asked = date.timeIntervalSince(now) * 1000
+        }
+        guard asked > 0 else { return 60_000 }
+        return Int(min(asked.rounded(.up), 3_600_000))
+    }
+
+    private static let httpDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter
+    }()
+
     /// Whether a request for `providerId` from an app in `group` can be
     /// served at all, and with which key. A connect request names no model,
     /// and routing doesn't depend on one. Used for the connect response's

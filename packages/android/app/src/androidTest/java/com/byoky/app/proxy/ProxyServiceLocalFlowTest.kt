@@ -245,16 +245,29 @@ class ProxyServiceLocalFlowTest {
         assertEquals(null, entry.actualModel)
     }
 
-    /** A body that isn't JSON keeps its bytes under a pinned model. */
+    /**
+     * A binary or form body can name a model of its own that the wallet
+     * can't read: a chat request with one doesn't get past the group's.
+     * Audio and the like, which a pin leaves alone, keep their bytes.
+     */
     @Test
-    fun aPinnedModelLeavesABinaryBodyIntact() {
+    fun anEncodedBodyDoesNotGetPastAPinnedModel() {
         val group = wallet.createGroup("Pinned", "ollama", model = "gpt-5.5")
         wallet.setAppGroup("https://app.example", group.id)
         server.reply = FakeServer.Reply("application/json", """{"ok":true}""".toByteArray())
-        val bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x00, 0x7B) + ByteArray(256) { it.toByte() }
-        proxy.forward("https://app.example", "ollama", "${server.base}/v1/chat/completions", "POST",
-            mapOf("content-type" to "application/octet-stream"), bytes, CollectingSink())
-        assertArrayEquals(bytes, server.requests.single().body)
+        val named = """{"model":"another","messages":[]}""".toByteArray(Charsets.UTF_16LE)
+        fun send(path: String) = proxy.forward("https://app.example", "ollama", "${server.base}/v1/$path", "POST",
+            mapOf("content-type" to "application/json"), named, CollectingSink(), binaryBody = true)
+        try {
+            send("chat/completions")
+            fail("the request got past the pinned model")
+        } catch (e: ProxyService.ProxyError) {
+            assertEquals("ROUTING_UNSUPPORTED", e.code)
+            assertEquals(400, e.status)
+        }
+        assertEquals(0, server.requests.size)
+        send("audio/transcriptions")
+        assertArrayEquals(named, server.requests.single().body)
     }
 
     /**

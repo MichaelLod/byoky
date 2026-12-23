@@ -270,12 +270,17 @@ struct AppsView: View {
             .listRowInsets(EdgeInsets(top: 4, leading: RetroRowBackground.inset, bottom: 0, trailing: RetroRowBackground.inset))
         } footer: {
             ListFooter {
-                if group.providerId.isEmpty {
-                    Text("No routing — apps use the provider they request")
-                } else if let pinnedCred {
-                    Text("Using \(pinnedCred.label)")
-                } else {
-                    Text("Any \(provider?.name ?? group.providerId) credential")
+                VStack(alignment: .leading, spacing: 2) {
+                    if group.providerId.isEmpty {
+                        Text("No routing — apps use the provider they request")
+                    } else if let pinnedCred {
+                        Text("Using \(pinnedCred.label)")
+                    } else {
+                        Text("Any \(provider?.name ?? group.providerId) credential")
+                    }
+                    if let backup = group.backup {
+                        Text(BackupDraft.line(backup, credentials: wallet.credentials))
+                    }
                 }
             }
         }
@@ -646,6 +651,7 @@ struct GroupEditorSheet: View {
     /// Pinned credential id; `""` means any credential of the provider.
     @State private var pinValue: String = ""
     @State private var model: String = ""
+    @State private var backup = BackupDraft()
     @State private var error: String?
     /// Byoky's own list for the provider, and the provider's for the key
     /// this group would use, once it is there.
@@ -688,7 +694,7 @@ struct GroupEditorSheet: View {
                 }
 
                 Section {
-                    Picker("Provider", selection: $providerId) {
+                    Picker("Provider", selection: pickedProvider) {
                         ForEach(Provider.all, id: \.id) { provider in
                             Text(provider.name).tag(provider.id)
                         }
@@ -790,6 +796,10 @@ struct GroupEditorSheet: View {
                 }
                 .retroRow()
 
+                if !mode.isDefault {
+                    BackupFields(providerId: providerId, ownKey: pinValue, groupModel: model, draft: $backup)
+                }
+
                 if let error {
                     Section {
                         Text(error)
@@ -808,7 +818,7 @@ struct GroupEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
-                        .disabled(!mode.isDefault && name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(!canSave)
                         .accessibilityIdentifier("groupEditor.save")
                 }
             }
@@ -818,6 +828,7 @@ struct GroupEditorSheet: View {
                     providerId = existing.providerId
                     pinValue = existing.credentialId ?? ""
                     model = existing.model ?? ""
+                    backup = BackupDraft(group: existing, credentials: wallet.credentials)
                 }
                 loadSuggestedModels(for: providerId)
                 if !model.isEmpty { updateModelInfo(for: model) }
@@ -861,7 +872,28 @@ struct GroupEditorSheet: View {
         selectedModelInfo = "\(display): \(contextK) ctx · " + bits.joined(separator: " · ")
     }
 
+    /// The provider as the user picks it: what they agreed to for a local
+    /// server's prompts was about the one before.
+    private var pickedProvider: Binding<String> {
+        Binding(get: { providerId }, set: { new in
+            if new != providerId { backup.leavesDevice = false }
+            providerId = new
+        })
+    }
+
+    private var pickedBackup: BackupDraft.Result {
+        backup.read(providerId: providerId, group: mode.existingGroup, credentials: wallet.credentials,
+                    autoRouteModel: { TranslationEngine.shared.autoRouteModel(for: $0) })
+    }
+
+    private var canSave: Bool {
+        if mode.isDefault { return true }
+        guard case .backup = pickedBackup else { return false }
+        return !name.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     private func save() {
+        guard case .backup(let picked) = pickedBackup else { return }
         do {
             let credentialPin: String? = pinValue.nilIfEmpty
             switch mode {
@@ -870,7 +902,8 @@ struct GroupEditorSheet: View {
                     name: name,
                     providerId: providerId,
                     credentialId: credentialPin,
-                    model: model.nilIfEmpty
+                    model: model.nilIfEmpty,
+                    backup: picked
                 )
             case .edit(let g):
                 try wallet.updateGroup(
@@ -878,7 +911,9 @@ struct GroupEditorSheet: View {
                     name: mode.isDefault ? nil : name,
                     providerId: providerId,
                     credentialId: .some(credentialPin),
-                    model: .some(model.nilIfEmpty)
+                    model: .some(model.nilIfEmpty),
+                    // Only when changed: one whose key is gone would be refused.
+                    backup: mode.isDefault || picked == g.backup ? nil : .some(picked)
                 )
             }
             dismiss()

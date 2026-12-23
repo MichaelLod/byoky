@@ -40,6 +40,10 @@ struct RequestLog: Identifiable, Codable {
     /// The session the request ran in, for `session.getUsage()`. Nil for
     /// entries logged before it was recorded.
     var sessionId: String?
+    /// The key that answered. Nil for entries logged before it was recorded.
+    var credentialId: String?
+    /// Set when the group's backup served the request.
+    var backupFor: BackupReason?
 
     /// The provider that answered: where routing sent the request, or else
     /// the one the app asked for. What a key's statistics count by.
@@ -47,6 +51,53 @@ struct RequestLog: Identifiable, Codable {
     /// The model that answered: the one routing or a group's pin chose, or
     /// else the one the app asked for.
     var servedModel: String? { actualModel ?? model }
+}
+
+/// Why a backup answered: the key that couldn't, and what its provider
+/// answered (0 when it couldn't be reached).
+struct BackupReason: Codable, Equatable {
+    let credentialId: String
+    let status: Int
+
+    /// In words, as the extension's request history says it.
+    func text(credentials: [Credential]) -> String {
+        let key = credentials.first { $0.id == credentialId }?.label ?? "A deleted key"
+        switch status {
+        case 0: return "\(key) couldn’t be reached"
+        case 429: return "\(key) was over its limit"
+        case 402: return "\(key) was out of credit"
+        case 401, 403: return "\(key) was refused (\(status))"
+        default: return "\(key)’s provider had a problem (\(status))"
+        }
+    }
+}
+
+/// One line of a key's "Backup" statistics: how often a backup answered for
+/// the same reason, and when it last did.
+struct BackupUse: Equatable, Identifiable {
+    let text: String
+    var requests: Int
+    var latest: Date
+    var id: String { text }
+
+    /// The backups in `logs` that concern `credential`: another key stood in
+    /// for it, or it (or another key of its provider) stood in for one.
+    /// Newest first, as the log is.
+    static func from(_ logs: [RequestLog], for credential: Credential, credentials: [Credential]) -> [BackupUse] {
+        var uses: [BackupUse] = []
+        for entry in logs {
+            guard let reason = entry.backupFor,
+                  reason.credentialId == credential.id || entry.servedProviderId == credential.providerId else { continue }
+            let answered = credentials.first { $0.id == entry.credentialId }.map { " (\($0.label))" } ?? ""
+            let text = "Answered by the backup\(answered): \(reason.text(credentials: credentials))"
+            if let known = uses.firstIndex(where: { $0.text == text }) {
+                uses[known].requests += 1
+            } else {
+                uses.append(BackupUse(text: text, requests: 1, latest: entry.timestamp))
+            }
+        }
+        return uses
+    }
 }
 
 /// One line of a key's "By Model" statistics: a model that answered, and
