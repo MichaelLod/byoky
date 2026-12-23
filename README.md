@@ -155,6 +155,7 @@ CLI app → HTTP → Bridge (localhost) → Native Messaging → Extension → L
 ```bash
 npm install -g @byoky/bridge
 byoky-bridge run codex   # or claude, opencode; `run -- <command>` for any other program
+byoky-bridge run --use gpt-6-luna claude   # Claude Code, answered by another provider's model
 ```
 
 `run` asks for approval in the wallet and starts the tool with a key that only works while it runs. It changes no files. Each tool is an app of its own in the wallet, with its own model and cap, and waits when the wallet locks. To set a tool up yourself instead:

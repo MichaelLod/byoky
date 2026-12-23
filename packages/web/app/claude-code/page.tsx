@@ -115,8 +115,12 @@ npm install -g @byoky/bridge`}</Code>
             locks while you work, Claude Code waits, and goes on once you have unlocked it.
           </p>
           <p>
+            Want another provider&apos;s model to answer? Name it, and confirm it in the wallet:
+          </p>
+          <Code>{`byoky-bridge run --use gpt-6-luna claude`}</Code>
+          <p>
             In the wallet, Claude Code is an app of its own. Under <strong>Connected Apps</strong> you can
-            give it a cap in dollars per month, a backup key, or another provider&apos;s model. More
+            change its key and model, give it a cap in dollars per month, or a backup key. More
             on that in <a className="oc-link" href="/coding-tools">coding tools</a>.
           </p>
         </Step>
@@ -154,7 +158,7 @@ claude`}</Code>
             without it, so other programs on your machine can&apos;t spend your
             keys. It then strips the header and the wallet injects the real
             credential. Token usage shows up in the wallet&apos;s{' '}
-            <strong>Sessions</strong> view.
+            <strong>Connected Apps</strong>.
           </p>
           <p className="oc-note oc-note-muted">
             <strong>Fresh Claude Code install?</strong> The wizard may still

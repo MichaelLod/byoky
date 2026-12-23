@@ -39,7 +39,7 @@ export default function CodingToolsGuide() {
         <div className="oc-version-hint" role="note">
           <span>
             Needs the Byoky extension <strong>1.2.0</strong> or later in a desktop browser,{' '}
-            <code>@byoky/bridge</code> 1.2.0 or later, and Node.js 22, on macOS or Linux.
+            <code>@byoky/bridge</code> 1.2.0 or later (1.3.0 of both for <code>--use</code>), and Node.js 22, on macOS or Linux.
           </span>
         </div>
 
@@ -76,13 +76,17 @@ byoky-bridge run claude --model claude-sonnet-5-6`}</Code>
         </Step>
 
         <Step n={3} title="Pick its model and its cap" subtitle="Each tool is an app of its own in your wallet.">
+          <p>Codex can run on Claude, and Claude Code on GPT. Name the model when you start the tool:</p>
+          <Code>{`byoky-bridge run --use gpt-6-luna claude
+byoky-bridge run --use claude-opus-5-5 codex
+byoky-bridge run --use openrouter/qwen/qwen3-coder opencode`}</Code>
           <p>
-            Make a group with the provider and model you want, and move the tool into it. Codex can
-            run on Claude, and Claude Code on GPT. The wallet translates, and you can change the
-            model while the tool runs.
+            The wallet shows that model in its approval, and you confirm it. You can also pick any of
+            your keys and a model right there, and change them under <strong>Connected Apps</strong>{' '}
+            while the tool runs. The wallet translates between the providers.
           </p>
           <p>
-            Give the tool a cap in dollars per month too. When it is reached the wallet stops the
+            Give the tool a cap in dollars per month too, on its card in the wallet. When it is reached the wallet stops the
             tool&apos;s requests, whatever the tool does. The amounts are estimates from list prices.
           </p>
           <p>

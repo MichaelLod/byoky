@@ -1595,13 +1595,19 @@ function Bridge() {
       <h3>Start a tool</h3>
       <Code lang="bash">{`npm install -g @byoky/bridge
 byoky-bridge run codex                 # or claude, opencode
-byoky-bridge run -- python agent.py    # any program that uses the OpenAI, Anthropic or Google SDK`}</Code>
+byoky-bridge run -- python agent.py    # any program that uses the OpenAI, Anthropic or Google SDK
+byoky-bridge run --use gpt-6-luna claude   # Claude Code, answered by GPT-6 Luna`}</Code>
       <p>
         <code>run</code> registers the bridge, asks for approval in the wallet and starts the program
         with the address and a key in its environment. It changes no files. Each named tool is an
         app of its own in the wallet, with its own group and cap. If the wallet locks while the
         program runs, its next request waits until the user has unlocked. See the{' '}
         <a href="/coding-tools" style={{ color: 'var(--phosphor)' }}>coding tools guide</a>.
+      </p>
+      <p>
+        <code>--use</code> has another model answer the tool, of any provider the wallet has a key
+        for. The wallet shows it chosen in the approval, and the user confirms. Name the provider
+        when Byoky can&apos;t know it: <code>--use openrouter/qwen/qwen3-coder</code>.
       </p>
 
       <h3>Set a tool up yourself</h3>

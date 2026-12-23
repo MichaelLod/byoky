@@ -109,6 +109,7 @@ const session = await byoky.connect({
 |--------|------|-------------|
 | `providers` | `ProviderRequirement[]` | Providers to request access to. `required: true` is a hint the wallet shows in the approval prompt; the connection succeeds without that provider, so check `session.providers[id]?.available` |
 | `modal` | `boolean \| ModalOptions` | Show built-in connect UI |
+| `suggestedModel` | `string` | A model the user picked in your app, as `provider/model` or its name. The wallet shows it chosen in the approval, and only the user can accept it; your requests stay as they are. `session.usesSuggestedModel` says whether it answers. Wallets before 1.3.0 ignore it |
 
 ### `byoky.tryReconnect()`
 

@@ -28,12 +28,14 @@ byoky-bridge install --extension-id <your-extension-id>
 byoky-bridge run codex
 byoky-bridge run claude --model claude-sonnet-5-6
 byoky-bridge run opencode
+byoky-bridge run --use gpt-6-luna claude   # Claude Code, answered by GPT-6 Luna
 byoky-bridge run -- python agent.py   # any program that uses the OpenAI, Anthropic or Google SDK
 ```
 
 This registers the bridge if no browser has it yet, asks for approval in the wallet, and starts the program with its address and key in the environment (Codex: in `-c` flags). Arguments after the name go to the tool, and its exit code comes back. No file of the tool's is changed.
 
 - Each named tool is an app of its own in the wallet, so it can have its own group, model and spending cap.
+- `--use <model>` has another model answer the tool, of any provider you have a key for. The wallet shows it chosen in the approval, and you confirm. Name the provider when Byoky can't know it: `--use openrouter/qwen/qwen3-coder`, `--use ollama/qwen3:8b`. Started again with the same model, the tool doesn't ask. If you change the tool's model in the wallet later, that wins. Needs the extension 1.3.0 or newer.
 - Requests go through a small relay that lives as long as the tool. When the wallet has locked, the session has expired or the browser was restarted, the relay opens the approval page again, holds the request, and sends it once you have approved.
 - The tool's key only works on that relay, while it runs. The tool gets neither your API keys nor the bridge token.
 - With an unpacked build of the extension: `byoky-bridge run --dev codex`.
