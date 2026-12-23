@@ -41,6 +41,8 @@ export const LEFT_OUT = [
   [/^gpt-6(?:\.1)?-sol$/, 'GPT-6.2 Sol is listed'],
   [/-healthcare$/, 'an edition for one industry'],
   [/^gemini-(?:2\.5-flash-lite|3-|3\.[157]-)/, 'Gemini 3.6 and 3.8 Flash are listed; previews come and go'],
+  [/^gemini-4-argon$/, 'closed to new projects; Carbon replaces it'],
+  [/^gemini-4-helium$/, 'listed under its documented name, gemini-helium'],
   [/^gemma-/, 'an open model, served by many hosts under other names'],
   [/(?:^chat|^gemini.*)-latest$/, 'a name whose model changes'],
   [/^c4ai-aya-|^tiny-aya-|^command-r|^command-a-translate-|^north-/, 'older, small, or for one task'],

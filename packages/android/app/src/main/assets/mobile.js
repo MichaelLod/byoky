@@ -413,6 +413,63 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
         { input: 1.5, output: 7.5, cacheRead: 0.15, from: "2027-01-01" }
       ]
     },
+    // Gemini 4 (model and pricing pages 2026-12-23; Hydrogen and Helium also
+    // live). They always think, whatever budget they get. Carbon's page says
+    // 65,536 output tokens, the API's own list 32,768, which is what counts.
+    // Writing to the cache costs extra from 12 January 2027; how a reply will
+    // report it isn't documented yet, so until then costOf takes it as input.
+    {
+      id: "gemini-4-carbon",
+      providerId: "gemini",
+      family: "gemini",
+      displayName: "Gemini Carbon",
+      contextWindow: 1048576,
+      maxOutput: 32768,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 4, output: 20, cacheRead: 0.2 },
+        { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, from: "2027-01-12" }
+      ]
+    },
+    {
+      id: "gemini-4-neon",
+      providerId: "gemini",
+      family: "gemini",
+      displayName: "Gemini Neon",
+      contextWindow: 1048576,
+      maxOutput: 65536,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 3, output: 15, cacheRead: 0.15 },
+        { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 3.75, from: "2027-01-12" }
+      ]
+    },
+    {
+      id: "gemini-helium",
+      providerId: "gemini",
+      family: "gemini",
+      displayName: "Gemini Helium",
+      contextWindow: 1048576,
+      maxOutput: 65536,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 1.5, output: 7.5, cacheRead: 0.075 },
+        { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.875, from: "2027-01-12" }
+      ]
+    },
+    {
+      id: "gemini-4-hydrogen",
+      providerId: "gemini",
+      family: "gemini",
+      displayName: "Gemini Hydrogen",
+      contextWindow: 1048576,
+      maxOutput: 65536,
+      capabilities: FRONTIER,
+      prices: [
+        { input: 1.5, output: 7.5, cacheRead: 0.075 },
+        { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 1.875, from: "2027-01-12" }
+      ]
+    },
     // Google serves the 2.5 models only to projects that used them before;
     // they are not deprecated, but new projects get an error and should use
     // a 3.x Flash. Their prices are from 2026-11-01: the pricing page has
