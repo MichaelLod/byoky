@@ -48,15 +48,13 @@ object EndpointPolicy {
 
     /** Text-generation endpoints: the only ones whose missing usage is estimated. */
     private val GENERATION_SUFFIXES = listOf(
-        "chat/completions", "completions", "responses", "messages", "chat", "complete", "generate",
+        "chat/completions", "completions", "responses", "responses/compact", "messages", "chat", "complete", "generate",
     ).map { it.split('/') }
 
     /** Token-count endpoints, which a group's pinned model applies to as well. */
     private val TOKEN_COUNT_SUFFIXES = listOf("messages/count_tokens", "responses/input_tokens").map { it.split('/') }
 
     private val GENERATE_CONTENT = Regex(":(stream)?[Gg]enerateContent$")
-
-    private val PINNABLE_GEMINI_ACTION = Regex(":(stream)?[Gg]enerateContent$|:countTokens$")
 
     /** Local servers bill nothing. */
     private val LOCAL_PROVIDERS = setOf("ollama", "lm_studio")
@@ -107,8 +105,18 @@ object EndpointPolicy {
         if (upstreamProviderId in LOCAL_PROVIDERS) return false
         val type = contentType.lowercase()
         if ("json" !in type && "text/event-stream" !in type) return false
-        val path = appUrl.encodedPath
-        if (GENERATE_CONTENT.containsMatchIn(path.substringAfterLast('/'))) return true
+        return isGeneration(decodedPath(appUrl))
+    }
+
+    /**
+     * The path of [url] as the provider reads it: servers decode %-escapes,
+     * so `/v1/chat/%63ompletions` is `/v1/chat/completions`. Empty when it
+     * doesn't decode. Core's `decodedPath`.
+     */
+    fun decodedPath(url: HttpUrl): String = decode(url.encodedPath).orEmpty()
+
+    private fun isGeneration(path: String): Boolean {
+        if (GENERATE_CONTENT.containsMatchIn(path)) return true
         val segments = path.lowercase().split('/').filter { it.isNotEmpty() }
         return GENERATION_SUFFIXES.any { endsWith(segments, it) }
     }
@@ -123,11 +131,10 @@ object EndpointPolicy {
      * engine applies itself; this copy is for when it can't.
      */
     fun isModelPinnable(appUrl: HttpUrl): Boolean {
-        val path = appUrl.encodedPath
-        if (PINNABLE_GEMINI_ACTION.containsMatchIn(path.substringAfterLast('/'))) return true
+        val path = decodedPath(appUrl)
         val segments = path.lowercase().split('/').filter { it.isNotEmpty() }
         if (endsWith(segments, listOf("fim", "completions"))) return false
-        return (GENERATION_SUFFIXES + TOKEN_COUNT_SUFFIXES).any { endsWith(segments, it) }
+        return isGeneration(path) || path.endsWith(":countTokens") || TOKEN_COUNT_SUFFIXES.any { endsWith(segments, it) }
     }
 
     fun isModelPinnable(appUrl: String): Boolean = appUrl.toHttpUrlOrNull()?.let { isModelPinnable(it) } ?: false

@@ -1007,6 +1007,8 @@ class WalletStore(
         method: String,
         url: String,
         statusCode: Int,
+        /** The model the app asked for. */
+        model: String?,
         requestBody: ByteArray?,
         usage: UsageLedger.Usage?,
         actualProviderId: String? = null,
@@ -1020,7 +1022,6 @@ class WalletStore(
         val queryIndex = url.indexOf('?')
         if (queryIndex >= 0) sanitizedUrl = url.substring(0, queryIndex)
 
-        val model = UsageParser.loggedModel(providerId, url, requestBody)
         val inputTokens = usage?.inputTokens?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
         val outputTokens = usage?.outputTokens?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
 
@@ -1076,13 +1077,17 @@ class WalletStore(
 
     /**
      * Admit a request of [origin] to [providerId] under its allowance and
-     * reserve an estimate of its tokens, or deny it. Every admitted request
+     * reserve its [estimate] and what that may cost, or deny it. Every admitted request
      * must be settled with [settleUsage].
      */
-    fun admitRequest(origin: String, providerId: String, body: ByteArray?, binaryBody: Boolean = false): UsageLedger.Admission {
-        val allowance = _tokenAllowances.value.firstOrNull { it.origin == origin }
-        return ledger.admit(allowance, origin, providerId) { UsageLedger.estimate(body, binaryBody) }
-    }
+    fun admitRequest(origin: String, providerId: String, estimate: UsageLedger.Usage, price: () -> RequestPrice): UsageLedger.Admission =
+        ledger.admit(allowanceOf(origin), origin, providerId, wallClock(), price) { estimate.tokens }
+
+    /** Hold what the group's backup may cost; false when the app's cap has no room for it (see [UsageLedger.cover]). */
+    fun coverBackup(reservation: UsageLedger.Reservation, price: RequestPrice): Boolean =
+        ledger.cover(reservation, allowanceOf(reservation.origin), price, wallClock())
+
+    private fun allowanceOf(origin: String) = _tokenAllowances.value.firstOrNull { it.origin == origin }
 
     /** Release the reservation and add what the request [counted], and its [cost], to the persisted totals. */
     fun settleUsage(reservation: UsageLedger.Reservation, counted: UsageLedger.Usage?, cost: RequestCost? = null) {
@@ -1597,6 +1602,7 @@ class WalletStore(
                         origin = obj.getString("origin"),
                         totalLimit = if (obj.has("totalLimit")) obj.getInt("totalLimit") else null,
                         providerLimits = providerLimits,
+                        monthlyLimit = if (obj.has("monthlyLimit")) obj.getLong("monthlyLimit") else null,
                     )
                 )
             }
@@ -1612,6 +1618,7 @@ class WalletStore(
             arr.put(JSONObject().apply {
                 put("origin", a.origin)
                 a.totalLimit?.let { put("totalLimit", it) }
+                a.monthlyLimit?.let { put("monthlyLimit", it) }
                 a.providerLimits?.let { pl ->
                     put("providerLimits", JSONObject().apply {
                         pl.forEach { (k, v) -> put(k, v) }

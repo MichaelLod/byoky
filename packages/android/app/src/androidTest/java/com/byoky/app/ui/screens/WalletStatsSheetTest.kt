@@ -1,12 +1,17 @@
 package com.byoky.app.ui.screens
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.javascriptengine.JavaScriptSandbox
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.byoky.app.data.BackupReason
 import com.byoky.app.data.Credential
+import com.byoky.app.data.RequestCost
 import com.byoky.app.data.RequestLog
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -62,5 +67,23 @@ class WalletStatsSheetTest {
         show("a1", logs.map { it.copy(credentialId = "o1", backupFor = BackupReason("a1", 429)) })
         compose.onNodeWithText("Answered by the backup (Work): Personal was over its limit").performScrollTo().assertExists()
         compose.onNodeWithText("3 requests, last ", substring = true).performScrollTo().assertExists()
+    }
+
+    /** What it cost, per key, model and app, and what is missing from it. */
+    @Test
+    fun theStatisticsShowEstimatedCosts() {
+        assumeTrue("no JavaScript sandbox on this device", JavaScriptSandbox.isSupported())
+        show("o1", listOf(logs[0].copy(cost = 1_240_000), logs[1], logs[2].copy(cost = 0)))
+        compose.onNodeWithText("Worked out from list prices. The bill from OpenAI decides.", substring = true).performScrollTo().assertExists()
+        compose.onNodeWithText("1 request has no known price and isn’t included.", substring = true).assertExists()
+        // The total, the model's line and the app's.
+        compose.onAllNodesWithText("≈ $1.24+").assertCountEquals(3)
+    }
+
+    @Test
+    fun aSubscriptionIsSaidToCover() {
+        assumeTrue("no JavaScript sandbox on this device", JavaScriptSandbox.isSupported())
+        show("o1", logs.map { it.copy(covered = RequestCost.Coverage.SUBSCRIPTION) })
+        compose.onNodeWithText("Covered by the Claude subscription.").performScrollTo().assertExists()
     }
 }

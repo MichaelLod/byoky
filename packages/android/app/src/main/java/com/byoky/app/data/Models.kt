@@ -359,6 +359,8 @@ data class TokenAllowance(
     val origin: String,
     val totalLimit: Int? = null,
     val providerLimits: Map<String, Int>? = null,
+    /** What the app may spend in a calendar month, in millionths of a dollar. */
+    val monthlyLimit: Long? = null,
 )
 
 /**

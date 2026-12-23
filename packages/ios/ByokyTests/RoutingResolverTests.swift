@@ -51,15 +51,14 @@ final class RoutingResolverTests: XCTestCase {
 
     func testGeminiModelComesFromTheURL() {
         let url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse"
-        XCTAssertEqual(RoutingResolver.geminiModel(fromURL: url), "gemini-2.5-pro")
-        XCTAssertEqual(RoutingResolver.requestedModel(body: nil, url: url, providerId: "gemini"), "gemini-2.5-pro")
-        XCTAssertEqual(
-            RoutingResolver.requestedModel(body: Data(#"{"model":"from-body"}"#.utf8), url: url, providerId: "gemini"),
-            "from-body"
-        )
-        XCTAssertNil(RoutingResolver.requestedModel(body: nil, url: url, providerId: "openai"))
-        XCTAssertNil(RoutingResolver.geminiModel(fromURL: "https://generativelanguage.googleapis.com/v1beta/models"))
-        XCTAssertNil(RoutingResolver.geminiModel(fromURL: "https://generativelanguage.googleapis.com/v1beta/models/:generateContent"))
+        let named = Data(#"{"model":"from-body"}"#.utf8)
+        XCTAssertEqual(RoutingResolver.requestedModel(body: nil, url: url), "gemini-2.5-pro")
+        // Gemini goes by the URL, whatever the body says, escaped or not.
+        XCTAssertEqual(RoutingResolver.requestedModel(body: named, url: url), "gemini-2.5-pro")
+        XCTAssertEqual(RoutingResolver.requestedModel(body: named, url: url.replacingOccurrences(of: ":stream", with: "%3Astream")), "gemini-2.5-pro")
+        XCTAssertNil(RoutingResolver.requestedModel(body: nil, url: "https://generativelanguage.googleapis.com/v1beta/models"))
+        XCTAssertNil(RoutingResolver.requestedModel(body: nil, url: "https://generativelanguage.googleapis.com/v1beta/models/:generateContent"))
+        XCTAssertEqual(RoutingResolver.requestedModel(body: named, url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"), "from-body")
     }
 
     // R4-03: Gemini takes the model from the URL and ignores a body `model`,
@@ -124,7 +123,7 @@ final class RoutingResolverTests: XCTestCase {
         let url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
         let decision = try XCTUnwrap(RoutingResolver.resolve(
             requestedProviderId: "gemini",
-            requestedModel: RoutingResolver.requestedModel(body: Data(#"{"contents":[]}"#.utf8), url: url, providerId: "gemini"),
+            requestedModel: RoutingResolver.requestedModel(body: Data(#"{"contents":[]}"#.utf8), url: url),
             group: Group.makeDefault(),
             credentials: [anthropic]
         ))

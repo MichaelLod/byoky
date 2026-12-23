@@ -1196,28 +1196,51 @@ final class WalletStore: ObservableObject {
     }
 
     /// Whether `origin` may start another `providerId` request: tokens
-    /// counted so far plus those held by its requests still in flight.
-    func checkAllowance(origin: String, providerId: String) -> AllowanceCheck {
+    /// counted so far plus those held by its requests still in flight, and
+    /// under a dollar cap what it has spent, with what those may cost.
+    func checkAllowance(origin: String, providerId: String, price: RequestPrice = RequestPrice(cost: .microDollars(0))) -> AllowanceCheck {
         let held = reservations.values.filter { $0.origin == origin }
         return AllowanceCheck.compute(
             allowance: tokenAllowances.first { $0.origin == origin },
             totalUsed: tokenLedger.total(origin: origin) + held.reduce(0) { $0 + $1.tokens },
             providerUsed: tokenLedger.used(origin: origin, providerId: providerId)
                 + held.filter { $0.providerId == providerId }.reduce(0) { $0 + $1.tokens },
-            providerId: providerId
+            providerId: providerId,
+            spend: AllowanceSpend(
+                microDollars: spentThisMonth(origin: origin) + held.reduce(0) { $0 + $1.microDollars },
+                unpriced: price.cost == nil ? price.unpriced : nil,
+                resetsOn: MonthlySpend.resetsOn(after: now)
+            )
         )
     }
 
     /// Check the allowance and, if the request may go ahead, hold
-    /// `estimatedTokens` for it until `settleReservation`.
-    func reserveTokens(origin: String, providerId: String, estimatedTokens: Int) -> Result<TokenReservation, AllowanceExceeded> {
-        let check = checkAllowance(origin: origin, providerId: providerId)
+    /// `estimatedTokens` and its price for it until `settleReservation`.
+    func reserveTokens(
+        origin: String, providerId: String, estimatedTokens: Int, price: RequestPrice = RequestPrice(cost: .microDollars(0))
+    ) -> Result<TokenReservation, AllowanceExceeded> {
+        let check = checkAllowance(origin: origin, providerId: providerId, price: price)
         guard check.allowed else {
             return .failure(AllowanceExceeded(reason: check.reason ?? "Token allowance exceeded"))
         }
-        let reservation = TokenReservation(origin: origin, providerId: providerId, tokens: max(0, estimatedTokens))
+        let reservation = TokenReservation(origin: origin, providerId: providerId, tokens: max(0, estimatedTokens),
+                                           microDollars: price.cost?.microDollars ?? 0)
         reservations[reservation.id] = reservation
         return .success(reservation)
+    }
+
+    /// Hold what the group's backup may cost, if that is more: the first key
+    /// may have cost nothing. False when the app's cap leaves no room, or
+    /// can't be kept because the call has no known price; then it mustn't run.
+    func coverBackup(_ reservation: TokenReservation, price: RequestPrice) -> Bool {
+        guard var held = reservations[reservation.id] else { return false }
+        if let cap = tokenAllowances.first(where: { $0.origin == held.origin })?.monthlyLimit {
+            let others = reservations.values.filter { $0.origin == held.origin && $0.id != held.id }.reduce(0) { $0 + $1.microDollars }
+            guard price.cost != nil, spentThisMonth(origin: held.origin) + others < cap else { return false }
+        }
+        held.microDollars = max(held.microDollars, price.cost?.microDollars ?? 0)
+        reservations[held.id] = held
+        return true
     }
 
     /// The request is over: release its hold and count what it used.
@@ -1289,6 +1312,8 @@ final class WalletStore: ObservableObject {
         method: String,
         url: String,
         statusCode: Int,
+        /// The model the app asked for.
+        model: String?,
         requestBody: Data?,
         usage: UsageParser.TokenUsage?,
         actualProviderId: String? = nil,
@@ -1316,7 +1341,7 @@ final class WalletStore: ObservableObject {
             timestamp: Date()
         )
 
-        entry.model = UsageParser.loggedModel(providerId: providerId, url: url, body: requestBody)
+        entry.model = model
         entry.inputTokens = usage?.inputTokens
         entry.outputTokens = usage?.outputTokens
 

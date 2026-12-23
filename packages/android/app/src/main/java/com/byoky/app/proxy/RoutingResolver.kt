@@ -434,20 +434,14 @@ object RoutingResolver {
     }
 
     /**
-     * The model a request names: the body's `model`, or for Gemini, whose
-     * body has none, the `{model}` of `…/models/{model}:{action}` in the URL.
+     * The model a request is for. Gemini's own API names it in the path
+     * (`/v1beta/models/{model}:generateContent`) and goes by that, whatever
+     * the body says; the others name it in the body. Core's `requestedModel`.
      */
-    fun requestModel(providerId: String, url: HttpUrl, body: ByteArray?): String? =
-        parseModel(body) ?: if (providerId == "gemini") geminiModel(url) else null
+    fun requestModel(url: HttpUrl, body: ByteArray?): String? =
+        MODEL_IN_PATH.find(EndpointPolicy.decodedPath(url))?.groupValues?.get(1) ?: parseModel(body)
 
-    /** `gemini-2.5-pro` for `/v1beta/models/gemini-2.5-pro:generateContent`, else null. */
-    fun geminiModel(url: HttpUrl): String? {
-        val segments = url.pathSegments
-        val i = segments.indexOfLast { it == "models" }
-        if (i < 0 || i + 1 >= segments.size) return null
-        val model = segments[i + 1].substringBefore(':')
-        return model.takeIf { it.isNotEmpty() }
-    }
+    private val MODEL_IN_PATH = Regex("/([^/:]+):[A-Za-z]+$")
 
     /**
      * [url] naming [model] instead of the app's in a Gemini generateContent,

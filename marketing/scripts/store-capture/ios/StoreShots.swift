@@ -101,7 +101,7 @@ final class StoreShots: XCTestCase {
         let demoRow = app.staticTexts["byoky.com"].firstMatch
         if demoRow.waitForExistence(timeout: 3) {
             demoRow.press(forDuration: 1.2)
-            let limit = app.buttons["Set token limit"]
+            let limit = app.buttons["Set limits"]
             if limit.waitForExistence(timeout: 3) {
                 limit.tap()
                 shot("allowance", wait: 1.5)

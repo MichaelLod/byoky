@@ -372,7 +372,7 @@ final class ConnectedAppsUITests: XCTestCase {
 
         let setLimit = app.buttons["session.setLimit"]
         XCTAssertTrue(setLimit.waitForExistence(timeout: 5))
-        XCTAssertEqual(setLimit.label, "Set token limit for chat.example.com")
+        XCTAssertEqual(setLimit.label, "Set limits for chat.example.com")
         assertTapTarget(setLimit)
         let limitForm = app.staticTexts["Total token limit"]
         setLimit.tap(toShow: limitForm, "Set limit did not open the token limit form")
@@ -389,6 +389,29 @@ final class ConnectedAppsUITests: XCTestCase {
         disconnect.tap(toShow: alert)
         alert.buttons["Disconnect"].tap(toHide: alert)
         XCTAssertTrue(row.waitForNonExistence(timeout: 5), "the app is still connected")
+    }
+
+    /// The monthly dollar cap: "1,000" is refused rather than guessed, and
+    /// the app shows its cap and what it has spent.
+    func testADollarCapIsSetAndShown() {
+        let field = app.textFields["allowance.monthly"]
+        let setLimit = app.buttons["session.setLimit"]
+        XCTAssertTrue(setLimit.waitForExistence(timeout: 10))
+        setLimit.tap(toShow: field)
+        field.tapAndType("1,000")
+        let error = app.staticTexts["allowance.monthly.error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5), "a thousands separator was accepted")
+        let save = app.buttons["allowance.save"]
+        XCTAssertFalse(save.isEnabled)
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "2.50")
+        XCTAssertTrue(error.waitForNonExistence(timeout: 5))
+        save.tapAway()
+
+        let row = app.buttons["session.move"]
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "≈ $0.00 this month / $2.50"), object: row)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 5), .completed, row.label)
+        setLimit.tap(toShow: field)
+        XCTAssertEqual(field.value as? String, "2.50")
     }
 
     /// A pinned dated model id stays on one line instead of breaking

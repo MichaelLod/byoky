@@ -263,6 +263,7 @@ class ProxyServiceLocalFlowTest {
             fail("the request got past the pinned model")
         } catch (e: ProxyService.ProxyError) {
             assertEquals("ROUTING_UNSUPPORTED", e.code)
+            assertEquals("This app is set to use gpt-5.5, and its request can't be changed to that model", e.message)
             assertEquals(400, e.status)
         }
         assertEquals(0, server.requests.size)

@@ -1,7 +1,5 @@
 package com.byoky.app.data
 
-import com.byoky.app.proxy.RoutingResolver
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 
 /**
@@ -28,24 +26,6 @@ object UsageParser {
 
     /** [inputTokens] is the whole prompt, cached or not: what limits count. */
     data class TokenUsage(val inputTokens: Int, val outputTokens: Int, val cached: CacheParts = CacheParts())
-
-    fun parseModel(body: ByteArray?): String? {
-        if (body == null || body.size > 10_485_760) return null
-        return try {
-            val json = JSONObject(String(body, Charsets.UTF_8))
-            json.optString("model", "").ifEmpty { null }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    /**
-     * The model a logged request names: its body's, or for Gemini, which
-     * names it in the path (`…/models/{model}:generateContent`), its URL's,
-     * as the extension logs it (F066).
-     */
-    fun loggedModel(providerId: String, url: String, body: ByteArray?): String? =
-        parseModel(body) ?: if (providerId == "gemini") url.toHttpUrlOrNull()?.let { RoutingResolver.geminiModel(it) } else null
 
     /** Usage in a complete response body (JSON or SSE), or null. */
     fun parseUsage(providerId: String, body: String): TokenUsage? {

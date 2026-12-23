@@ -7,6 +7,8 @@ import com.byoky.app.data.Credential
 import com.byoky.app.data.Group
 import com.byoky.app.data.Provider
 import com.byoky.app.data.RequestCost
+import com.byoky.app.data.RequestPrice
+import com.byoky.app.data.RequestPricing
 import com.byoky.app.data.RoutingDecision
 import com.byoky.app.data.RoutingTranslation
 import com.byoky.app.data.UsageLedger
@@ -116,22 +118,27 @@ class ProxyService(
         }
         if (!EndpointPolicy.isAllowed(method, url)) throw endpointNotAllowed()
 
+        val group = wallet.groupForOrigin(appOrigin)
+        val app = AppRequest(provider, parsedUrl, url, method, headers, body, binaryBody)
+        val credentials = wallet.credentials.value
+        val decision = resolveRouting(app, group, credentials)
+            ?: throw ProxyError("PROVIDER_UNAVAILABLE", noCredentialMessage(providerId, credentials, group))
+        val first = prepare(app, decision)
+
         // Admitting reserves an estimate, so parallel requests can't all pass
         // the check against the same remaining allowance.
-        val reservation = when (val admission = wallet.admitRequest(appOrigin, providerId, body, binaryBody)) {
+        val estimate = UsageLedger.estimatedUsage(body, binaryBody)
+        val reservation = when (val admission = wallet.admitRequest(appOrigin, providerId, estimate) { priceFor(first, estimate) }) {
             is UsageLedger.Admission.Denied -> throw ProxyError("QUOTA_EXCEEDED", admission.reason)
             is UsageLedger.Admission.Allowed -> admission.reservation
         }
-        val group = wallet.groupForOrigin(appOrigin)
-        val app = AppRequest(provider, parsedUrl, url, method, headers, body, binaryBody)
         val exchange = Exchange()
         try {
-            val credentials = wallet.credentials.value
-            val decision = resolveRouting(app, group, credentials)
-                ?: throw ProxyError("PROVIDER_UNAVAILABLE", noCredentialMessage(providerId, credentials, group))
             val served = UpstreamCall.fetch(
-                prepare(app, decision),
-                backup = { prepareBackup(app, decision, group, credentials) },
+                first,
+                backup = {
+                    prepareBackup(app, decision, group, credentials)?.takeIf { wallet.coverBackup(reservation, priceFor(it, estimate)) }
+                },
                 limited = wallet.limitedKeys,
                 isCancelled = exchange::isCancelled,
                 send = { exchange.execute(it, sink) },
@@ -160,7 +167,7 @@ class ProxyService(
         val binaryBody: Boolean,
     ) {
         /** The model it names, in its body or (Gemini) its URL. */
-        val model: String? by lazy { RoutingResolver.requestModel(provider.id, url, if (binaryBody) null else body) }
+        val model: String? by lazy { RoutingResolver.requestModel(url, if (binaryBody) null else body) }
     }
 
     /** The upstream calls of one request and what is known about them so far. */
@@ -225,7 +232,7 @@ class ProxyService(
             // The app cancelled after the request went out but before the
             // response headers (for a non-streaming reply, before generation
             // ended): the provider still bills, so charge its estimate.
-            CANCELLED_STATUS to cancelledUsage(app.body, app.binaryBody)
+            CANCELLED_STATUS to UsageLedger.estimatedUsage(app.body, app.binaryBody)
         }
         val cost = counted?.let { priceOf(call, it, meter?.cached()) }
         wallet.settleUsage(reservation, counted, cost)
@@ -236,6 +243,7 @@ class ProxyService(
                 method = app.method,
                 url = call.url,
                 statusCode = status,
+                model = app.model,
                 requestBody = if (app.binaryBody) null else app.body,
                 usage = counted,
                 actualProviderId = call.actualProviderId,
@@ -250,19 +258,28 @@ class ProxyService(
         }
     }
 
-    /** What the call that was made cost; null without a known price or an engine to ask. */
-    private fun priceOf(call: UpstreamCall, usage: UsageLedger.Usage, cached: UsageParser.CacheParts?): RequestCost? =
-        translationEngine?.takeIf { it.isSupported }?.costOf(
+    /**
+     * What [call] cost with [usage]; null without a known price or an engine
+     * to ask. A local server and a setup token cost nothing extra whatever
+     * was asked.
+     */
+    private fun priceOf(call: UpstreamCall, usage: UsageLedger.Usage, cached: UsageParser.CacheParts?): RequestCost? {
+        val engine = translationEngine?.takeIf { it.isSupported } ?: return null
+        if (!Provider.isLocal(call.providerId) && call.credential.authMethod != AuthMethod.OAUTH) {
+            if (call.pricing.free) return RequestCost(0)
+            if (call.pricing.unpriced != null) return null
+        }
+        return engine.costOf(
             usage.inputTokens, usage.outputTokens, cached ?: UsageParser.CacheParts(),
-            call.providerId, call.model, call.credential.authMethod, wallet.now(),
+            call.providerId, call.pricing.model, call.credential.authMethod, wallet.now(),
         )
-
-    /** A request cancelled before any response: its prompt plus the output it asked for. */
-    private fun cancelledUsage(body: ByteArray?, binaryBody: Boolean): UsageLedger.Usage {
-        val total = UsageLedger.estimate(body, binaryBody)
-        val input = if (body == null || binaryBody) 0 else UsageLedger.promptTokens(body)
-        return UsageLedger.Usage(1, input, (total - input).coerceAtLeast(0))
     }
+
+    /** What [call] may cost, for the check of a dollar cap. */
+    private fun priceFor(call: UpstreamCall, estimate: UsageLedger.Usage): RequestPrice = RequestPrice(
+        priceOf(call, estimate, null),
+        call.pricing.unpriced ?: call.pricing.model ?: RequestPricing.UNREADABLE.unpriced!!,
+    )
 
     /**
      * Buffered wrapper around [forward]: builds the URL from the provider's
@@ -468,8 +485,10 @@ class ProxyService(
 
         // The group is the strongest routing force: a pinned model wins over
         // the app's choice even when no translation or swap is needed.
-        modelOverride?.let { refuseEncodedBody(app, it) }
         var outBody = modelOverride?.let { pinModel(app.body, it, providerId, url) } ?: app.body
+
+        val sent = read(app, upstreamUrl, outBody)
+        modelOverride?.takeIf { it.isNotEmpty() }?.let { checkPin(it, app, sent) }
 
         // Anthropic setup tokens only accept Claude-Code-shaped requests; the
         // tool-alias map is applied in reverse on the response.
@@ -484,7 +503,7 @@ class ProxyService(
         // A pin isn't applied to embeddings, audio and the like.
         val pinned = modelOverride?.takeIf { EndpointPolicy.isModelPinnable(url) }
         return UpstreamCall(
-            credential, providerId, model = pinned ?: app.model,
+            credential, providerId, model = sent.model, pricing = sent.pricing,
             request = buildRequest(upstreamUrl, app.method, outHeaders, outBody), url = upstreamUrl,
             toolNameMap = toolNameMap, actualModel = pinned,
         )
@@ -534,6 +553,7 @@ class ProxyService(
         val outHeaders = HeaderPolicy.forwardedHeaders(app.headers, HeaderPolicy.ROUTED_EXCLUDED)
         ProviderAuth.apply(outHeaders, translation.dstProviderId, credential.authMethod, dstApiKey)
 
+        val sent = read(app, upstreamUrl, translatedBody.toByteArray(Charsets.UTF_8))
         // The translated body is Anthropic-shaped when the destination is
         // Anthropic, so setup tokens get the same Claude Code shaping as the
         // direct path (the extension does this too). Responses then undo the
@@ -547,7 +567,7 @@ class ProxyService(
         }
         val outBody = injectStreamUsageOptions(translation.dstProviderId, outText.toByteArray(Charsets.UTF_8))
         return UpstreamCall(
-            credential, translation.dstProviderId, model = translation.dstModel,
+            credential, translation.dstProviderId, model = sent.model, pricing = sent.pricing,
             request = buildRequest(upstreamUrl, app.method, outHeaders, outBody, defaultContentType = "application/json"),
             url = upstreamUrl,
             toolNameMap = toolNameMap, translation = UpstreamCall.Translation(ctxJson, isStreaming),
@@ -568,7 +588,7 @@ class ProxyService(
         val isStreaming = RoutingResolver.isStreamingRequest(app.provider.id, url, body)
         // rewriteProxyUrl needs a non-empty model even though most
         // openai-family providers read it from the body.
-        val modelForUrl = swapDstModel ?: RoutingResolver.parseModel(body) ?: ""
+        val modelForUrl = swapDstModel ?: app.model ?: ""
         val upstreamUrl = checkedRewrite(
             swapToProviderId,
             engine.rewriteSwappedUrl(
@@ -582,12 +602,13 @@ class ProxyService(
         val dstApiKey = apiKey(credential, Provider.find(swapToProviderId)?.name ?: swapToProviderId)
         val outHeaders = HeaderPolicy.forwardedHeaders(app.headers, HeaderPolicy.ROUTED_EXCLUDED)
         ProviderAuth.apply(outHeaders, swapToProviderId, credential.authMethod, dstApiKey)
-        if (!swapDstModel.isNullOrEmpty()) refuseEncodedBody(app, swapDstModel)
         val swappedBody = if (!swapDstModel.isNullOrEmpty()) pinModel(body, swapDstModel, swapToProviderId, url) else body
+        val sent = read(app, upstreamUrl, swappedBody)
+        if (!swapDstModel.isNullOrEmpty()) checkPin(swapDstModel, app, sent)
         val outBody = injectStreamUsageOptions(swapToProviderId, swappedBody)
 
         return UpstreamCall(
-            credential, swapToProviderId, model = swapDstModel ?: app.model,
+            credential, swapToProviderId, model = sent.model, pricing = sent.pricing,
             request = buildRequest(upstreamUrl, app.method, outHeaders, outBody), url = upstreamUrl,
             actualProviderId = swapToProviderId, actualModel = swapDstModel,
         )
@@ -797,18 +818,27 @@ class ProxyService(
         return sb.toString()
     }
 
-    /**
-     * A binary or form body can't be read, so the model it names would get
-     * past the one the group pins. Not for a Gemini URL, which takes the pin,
-     * nor for what a pin leaves alone (audio, files).
-     */
-    private fun refuseEncodedBody(app: AppRequest, model: String) {
-        if (!app.binaryBody || app.body == null || !EndpointPolicy.isModelPinnable(app.url)) return
-        if (app.provider.id == "gemini" && RoutingResolver.geminiUrl(app.url, model) != null) return
-        throw ProxyError(
-            "ROUTING_UNSUPPORTED",
-            "This app's group pins the model $model, and a binary request body can't be sent to a pinned model",
+    /** The model a request names as it goes out, and what core reads from it for its price. */
+    private class Sent(val model: String?, val pricing: RequestPricing)
+
+    private fun read(app: AppRequest, url: String, body: ByteArray?): Sent {
+        val readable = if (app.binaryBody) null else body
+        return Sent(
+            url.toHttpUrlOrNull()?.let { RoutingResolver.requestModel(it, readable) },
+            translationEngine?.takeIf { it.isSupported }
+                ?.requestPricing(app.method, url, readable?.toString(Charsets.UTF_8), app.binaryBody && body != null)
+                ?: RequestPricing.UNREADABLE,
         )
+    }
+
+    /**
+     * An encoded body, or an oddly escaped URL, must not carry the app's own
+     * model past the group's. What a pin leaves alone (audio, files) goes
+     * out as it is.
+     */
+    private fun checkPin(pin: String, app: AppRequest, sent: Sent) {
+        if (!app.method.equals("POST", ignoreCase = true) || !EndpointPolicy.isModelPinnable(app.url) || sent.model == pin) return
+        throw ProxyError("ROUTING_UNSUPPORTED", "This app is set to use $pin, and its request can't be changed to that model")
     }
 
     /**

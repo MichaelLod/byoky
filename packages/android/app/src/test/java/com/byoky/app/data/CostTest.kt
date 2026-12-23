@@ -1,7 +1,9 @@
 package com.byoky.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.ZoneId
@@ -127,5 +129,81 @@ class CostTest {
         val ledger = UsageLedger.fromJson("""{"version":1,"usage":{"a":{"openai":[1,7,5]}}}""")
         assertEquals(12L, ledger.total("a").tokens)
         assertEquals(0L, ledger.spent("a", "2026-12"))
+    }
+
+    // ── The cap ──────────────────────────────────────────────────────────
+
+    private val december = Instant.parse("2026-12-23T12:00:00Z").toEpochMilli()
+    private val month = SpendMonth.of(december)
+    private fun allowance(cap: Long, total: Int? = null) = TokenAllowance("a", totalLimit = total, monthlyLimit = cap)
+    private fun UsageLedger.ask(allowance: TokenAllowance?, price: RequestPrice, now: Long = december, tokens: Long = 1) =
+        admit(allowance, "a", "openai", now, { price }) { tokens }
+    private fun UsageLedger.held(allowance: TokenAllowance?, price: RequestPrice) =
+        (ask(allowance, price) as UsageLedger.Admission.Allowed).reservation
+    private fun dollars(microDollars: Long) = RequestPrice(RequestCost(microDollars))
+    private fun UsageLedger.Admission.reason() = (this as? UsageLedger.Admission.Denied)?.reason
+
+    @Test
+    fun aReachedCapRefusesUntilTheNextMonth() {
+        val ledger = UsageLedger()
+        val cap = allowance(2_500_000)
+        ledger.settle(ledger.held(cap, dollars(10)), UsageLedger.Usage(1, 10, 0), 2_499_999, month)
+        ledger.settle(ledger.held(cap, dollars(10)), UsageLedger.Usage(1, 10, 0), 1, month)
+        assertEquals("a has reached its cap of $2.50 for this month (estimated). It starts again on January 1.", ledger.ask(cap, dollars(0)).reason())
+        assertNull(ledger.ask(allowance(3_000_000), dollars(0)).reason())
+        assertNull(ledger.ask(cap, dollars(0), now = december + 15 * 86_400_000L).reason())
+        // Either limit refuses.
+        assertEquals("Token allowance exceeded for a", ledger.ask(allowance(3_000_000, total = 20), dollars(0)).reason())
+    }
+
+    @Test
+    fun runningRequestsCountWithTheirEstimate() {
+        val ledger = UsageLedger()
+        val cap = allowance(1_000)
+        val first = ledger.held(cap, dollars(900))
+        val second = ledger.held(cap, dollars(900))
+        assertTrue(ledger.ask(cap, dollars(1)).reason()!!.contains("reached its cap"))
+        ledger.settle(second, null)
+        assertNull(ledger.ask(cap, dollars(1)).reason())
+        ledger.settle(first, null)
+    }
+
+    @Test
+    fun whatHasNoPriceIsRefusedUnderACapOnly() {
+        val ledger = UsageLedger()
+        val unknown = RequestPrice(null, "gpt-99")
+        assertEquals(
+            "a has a monthly dollar cap, and Byoky doesn't know the price of gpt-99. Set a token limit instead to allow it.",
+            ledger.ask(allowance(1_000), unknown).reason(),
+        )
+        assertNull(ledger.ask(TokenAllowance("a", totalLimit = 100), unknown).reason())
+        assertNull(ledger.ask(null, unknown).reason())
+    }
+
+    /** The first key may have been free: the backup's price is checked and held in one step. */
+    @Test
+    fun aBackupIsCoveredBeforeItIsCalled() {
+        val ledger = UsageLedger()
+        val cap = allowance(1_000)
+        val free = RequestPrice(RequestCost(0, RequestCost.Coverage.LOCAL))
+        val (first, second, third) = List(3) { ledger.held(cap, free) }
+        assertTrue(ledger.cover(first, cap, dollars(900), december))
+        assertTrue("900 of 1,000 are held: there is room to start", ledger.cover(second, cap, dollars(900), december))
+        assertFalse("1,800 are held", ledger.cover(third, cap, dollars(900), december))
+        assertFalse(ledger.cover(third, cap, RequestPrice(null), december))
+        assertTrue("without a cap nothing stops it", ledger.cover(third, null, RequestPrice(null), december))
+        ledger.settle(first, null)
+        assertTrue("one of them ended", ledger.cover(third, cap, dollars(900), december))
+        ledger.settle(second, null)
+        ledger.settle(third, null)
+        assertNull("every hold is released", ledger.ask(allowance(1), dollars(0)).reason())
+    }
+
+    @Test
+    fun coresPricingIsRead() {
+        assertEquals(RequestPricing("m"), RequestPricing.fromJson("""{"model":"m"}"""))
+        assertEquals(RequestPricing(free = true), RequestPricing.fromJson("""{"free":true}"""))
+        assertEquals(RequestPricing("m", unpriced = "fast mode"), RequestPricing.fromJson("""{"model":"m","unpriced":"fast mode"}"""))
+        assertNull(RequestPricing.fromJson(""))
     }
 }

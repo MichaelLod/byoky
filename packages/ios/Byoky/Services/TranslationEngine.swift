@@ -373,6 +373,13 @@ final class TranslationEngine {
         ]).flatMap(RequestCost.init(json:))
     }
 
+    /// What the price of a request depends on, read by core
+    /// (`requestPricing`) from the request as it goes to the provider.
+    /// `body` is nil for one that isn't plain text, with `encoded` true.
+    func requestPricing(method: String, url: String, body: String?, encoded: Bool) -> RequestPricing {
+        optionalString("requestPricing", args: [method, url, body ?? NSNull(), encoded]).flatMap(RequestPricing.init(json:)) ?? .unreadable
+    }
+
     /// What `rewriteRequestModel` made of a request.
     enum ModelRewrite: Equatable {
         /// The body with the pinned model, fitted to that model's request rules.

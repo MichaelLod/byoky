@@ -311,22 +311,11 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             // Cancelled meanwhile: nothing was sent or reserved.
             guard !Task.isCancelled else { return }
 
-            // Check the allowance and hold this request's expected cost until
-            // it ends, so parallel requests can't all start on what's left.
-            let reservation: TokenReservation
-            switch wallet.reserveTokens(origin: appOrigin, providerId: providerId, estimatedTokens: prepared.estimate) {
-            case .success(let held):
-                reservation = held
-            case .failure(let exceeded):
-                deliverProxyError(requestId: requestId, code: "QUOTA_EXCEEDED", message: exceeded.reason)
-                return
-            }
             wallet.noteActivity()
 
             let app = AppRequest(requestId: requestId, providerId: providerId, url: urlString,
                                  method: method, headers: headers, body: prepared.body)
-            let used = await serve(app, group: group, credentials: allCreds)
-            wallet.settleReservation(reservation, usedTokens: used.tokens, cost: used.cost)
+            await serve(app, estimate: prepared.estimate, group: group, credentials: allCreds)
             wallet.noteActivity()
         }
     }
@@ -334,20 +323,20 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
     /// The page's body decoded (base64 and form data included) and its
     /// estimated cost, or nil when it can't be decoded. Nonisolated and
     /// async, so it runs off the main actor.
-    nonisolated private static func prepareBody(_ body: String?, encoding: String?) async -> (body: ProxyBody?, estimate: Int)? {
+    nonisolated private static func prepareBody(_ body: String?, encoding: String?) async -> (body: ProxyBody?, estimate: UsageParser.TokenUsage)? {
         let decoded: ProxyBody?
         do {
             decoded = try ProxyBody.decode(body: body, encoding: encoding)
         } catch {
             return nil
         }
-        return (decoded, UsageParser.requestEstimate(for: decoded).total)
+        return (decoded, UsageParser.requestEstimate(for: decoded))
     }
 
     /// Pick the route (translation, same-family swap or pass-through) and
     /// send the request, to the group's backup when its own key can't serve
-    /// it. Returns what to count against the app's allowance.
-    private func serve(_ app: AppRequest, group: Group?, credentials: [Credential]) async -> Used {
+    /// it, and count what it used against the app's allowance.
+    private func serve(_ app: AppRequest, estimate: UsageParser.TokenUsage, group: Group?, credentials: [Credential]) async {
         guard let routing = RoutingResolver.resolve(
             requestedProviderId: app.providerId, requestedModel: app.model, group: group, credentials: credentials
         ) else {
@@ -357,26 +346,52 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 group: group
             )
             deliverProxyError(requestId: app.requestId, code: "PROVIDER_UNAVAILABLE", message: message)
-            return Used()
+            return
+        }
+        let first: UpstreamCall
+        do {
+            first = try prepare(app, routing)
+        } catch {
+            deliverFailure(requestId: app.requestId, error: error)
+            return
         }
 
+        // Check the allowance and hold what this request may use until it
+        // ends, so parallel requests can't all start on what's left.
+        let reservation: TokenReservation
+        switch wallet.reserveTokens(origin: appOrigin, providerId: app.providerId, estimatedTokens: estimate.total,
+                                    price: first.price(for: estimate, at: wallet.now)) {
+        case .success(let held):
+            reservation = held
+        case .failure(let exceeded):
+            deliverProxyError(requestId: app.requestId, code: "QUOTA_EXCEEDED", message: exceeded.reason)
+            return
+        }
+
+        var used = Used()
+        defer { wallet.settleReservation(reservation, usedTokens: used.tokens, cost: used.cost) }
         var running: UpstreamCall?
         do {
-            let first = try prepare(app, routing)
             // Cancelled before anything went out: nothing to charge.
             try Task.checkCancellation()
             let served = try await UpstreamCall.fetch(
                 first,
-                backup: { prepareBackup(app, instead: routing, group: group, credentials: credentials) },
+                backup: {
+                    guard let backup = prepareBackup(app, instead: routing, group: group, credentials: credentials),
+                          wallet.coverBackup(reservation, price: backup.price(for: estimate, at: wallet.now)) else { return nil }
+                    return backup
+                },
                 limited: wallet.limitedKeys,
                 over: upstream,
                 willSend: { running = $0 }
             )
-            return await relay(served, app: app)
+            used = await relay(served, app: app)
         } catch {
-            if let running, Task.isCancelled { return chargeCancelledRequest(app, call: running) }
-            deliverFailure(requestId: app.requestId, error: error)
-            return Used()
+            if let running, Task.isCancelled {
+                used = chargeCancelledRequest(app, call: running)
+            } else {
+                deliverFailure(requestId: app.requestId, error: error)
+            }
         }
     }
 
@@ -550,14 +565,12 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         _ app: AppRequest, call: UpstreamCall, statusCode: Int,
         usage: UsageParser.TokenUsage?, backupFor: BackupReason? = nil
     ) -> Used {
-        let cost = usage.flatMap {
-            TranslationEngine.shared.costOf($0, providerId: call.providerId, model: call.model,
-                                            authMethod: call.credential.authMethod, at: wallet.now)
-        }
+        let cost = usage.flatMap { call.cost(of: $0, at: wallet.now) }
         wallet.logRequest(
             appOrigin: appOrigin, providerId: app.providerId,
             method: app.method, url: call.loggedURL,
             statusCode: statusCode,
+            model: app.model,
             requestBody: app.body?.asText.map { Data($0.utf8) }, usage: usage,
             actualProviderId: call.actualProviderId,
             actualModel: call.actualModel,

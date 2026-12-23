@@ -69,7 +69,7 @@ class RoutingResolverTest {
     fun geminiAppsAreTranslatedUsingTheModelFromTheUrl() {
         val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse".toHttpUrl()
         val body = "{\"contents\":[]}".toByteArray()
-        val model = RoutingResolver.requestModel("gemini", url, body)
+        val model = RoutingResolver.requestModel(url, body)
         assertEquals("gemini-2.5-pro", model)
 
         val group = Group(id = "g", name = "To OpenAI", providerId = "openai", model = "gpt-5.4")
@@ -93,11 +93,16 @@ class RoutingResolverTest {
         assertFalse(RoutingResolver.isStreamingRequest("openai", openaiUrl, "{}".toByteArray()))
     }
 
+    /** Gemini goes by the URL, whatever the body says, escaped or not. */
     @Test
-    fun theBodyModelWinsAndOtherProvidersDontReadTheUrl() {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/from-url:generateContent".toHttpUrl()
-        assertEquals("from-body", RoutingResolver.requestModel("gemini", url, "{\"model\":\"from-body\"}".toByteArray()))
-        assertNull(RoutingResolver.requestModel("openai", "https://api.openai.com/v1/models/gpt-4o".toHttpUrl(), null))
+    fun aModelInTheUrlWinsOverTheBodys() {
+        val base = "https://generativelanguage.googleapis.com/v1beta"
+        val named = "{\"model\":\"from-body\"}".toByteArray()
+        assertEquals("from-url", RoutingResolver.requestModel("$base/models/from-url:generateContent".toHttpUrl(), named))
+        assertEquals("from-url", RoutingResolver.requestModel("$base/models/from-url%3AgenerateContent".toHttpUrl(), named))
+        assertEquals("from-body", RoutingResolver.requestModel("$base/openai/chat/completions".toHttpUrl(), named))
+        assertNull(RoutingResolver.requestModel("$base/models/:generateContent".toHttpUrl(), null))
+        assertNull(RoutingResolver.requestModel("https://api.openai.com/v1/models/gpt-4o".toHttpUrl(), null))
     }
 
     // ── Pins must belong to the group's provider (F010) ──────────────────

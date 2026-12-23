@@ -2,6 +2,7 @@ package com.byoky.app.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * Running token usage per app origin and provider, the numbers token
@@ -36,6 +37,8 @@ class UsageLedger {
         val providerId: String,
         internal val tokens: Long,
         internal val epoch: Long,
+        /** What the call that is running may cost; raised for a dearer backup. */
+        internal var microDollars: Long,
     )
 
     sealed class Admission {
@@ -55,14 +58,20 @@ class UsageLedger {
      */
     private var spendMonth = ""
     private val spent = mutableMapOf<String, Long>()
+    /** What running requests may still cost. */
+    private val reservedSpend = mutableMapOf<String, Long>()
 
     /**
      * Admit one request of [origin] to [providerId] under [allowance], or
-     * deny it. [estimate] (tokens to hold while it runs) is only evaluated
-     * when there is an allowance to enforce.
+     * deny it. [estimate] (tokens to hold while it runs) and [price] are only
+     * evaluated when there is an allowance to enforce. [now] is when.
      */
-    fun admit(allowance: TokenAllowance?, origin: String, providerId: String, estimate: () -> Long): Admission {
+    fun admit(
+        allowance: TokenAllowance?, origin: String, providerId: String,
+        now: Long = System.currentTimeMillis(), price: () -> RequestPrice = { RequestPrice(RequestCost(0)) }, estimate: () -> Long,
+    ): Admission {
         val hold = if (allowance == null) 0L else estimate().coerceAtLeast(0)
+        val priced = if (allowance == null) null else price()
         synchronized(lock) {
             if (allowance != null) {
                 val usedByProvider = used[origin].orEmpty()
@@ -76,13 +85,50 @@ class UsageLedger {
                 if (providerLimit != null && forProvider >= providerLimit) {
                     return Admission.Denied("Token allowance for $providerId exceeded")
                 }
+                overCap(allowance, priced!!, now)?.let { return Admission.Denied(it) }
             }
+            val dollars = priced?.cost?.microDollars ?: 0
+            if (dollars > 0) reservedSpend[origin] = (reservedSpend[origin] ?: 0) + dollars
             if (hold > 0) {
                 val held = reserved.getOrPut(origin) { mutableMapOf() }
                 held[providerId] = (held[providerId] ?: 0) + hold
             }
-            return Admission.Allowed(Reservation(origin, providerId, hold, epoch))
+            return Admission.Allowed(Reservation(origin, providerId, hold, epoch, dollars))
         }
+    }
+
+    /** Why [allowance]'s dollar cap refuses a request at [price], or null. Core's texts (`computeAllowanceCheck`). */
+    private fun overCap(allowance: TokenAllowance, price: RequestPrice, now: Long): String? {
+        val cap = allowance.monthlyLimit ?: return null
+        val origin = allowance.origin
+        if (price.cost == null) {
+            return "$origin has a monthly dollar cap, and Byoky doesn't know the price of ${price.unpriced}. Set a token limit instead to allow it."
+        }
+        if (spent(origin, SpendMonth.of(now)) + (reservedSpend[origin] ?: 0) < cap) return null
+        val amount = String.format(Locale.US, "%d.%02d", cap / 1_000_000, cap / 10_000 % 100)
+        return "$origin has reached its cap of $$amount for this month (estimated). It starts again on ${SpendMonth.resetsOn(now)}."
+    }
+
+    /**
+     * Hold what the group's backup may cost, if that is more: the first key
+     * may have cost nothing. The check and the hold are one step. False when
+     * the app's cap leaves no room, or can't be kept because the call has no
+     * known price; then it mustn't run.
+     */
+    fun cover(reservation: Reservation, allowance: TokenAllowance?, price: RequestPrice, now: Long): Boolean = synchronized(lock) {
+        if (reservation.epoch != epoch) return@synchronized false
+        val held = reservedSpend[reservation.origin] ?: 0
+        val cap = allowance?.monthlyLimit
+        if (cap != null) {
+            val others = held - reservation.microDollars
+            if (price.cost == null || spent(reservation.origin, SpendMonth.of(now)) + others >= cap) return@synchronized false
+        }
+        val more = (price.cost?.microDollars ?: 0) - reservation.microDollars
+        if (more > 0) {
+            reservedSpend[reservation.origin] = held + more
+            reservation.microDollars += more
+        }
+        true
     }
 
     /**
@@ -101,6 +147,10 @@ class UsageLedger {
                 if (left > 0) held[reservation.providerId] = left else held.remove(reservation.providerId)
                 if (held.isEmpty()) reserved.remove(reservation.origin)
             }
+        }
+        if (reservation.microDollars > 0) {
+            val left = (reservedSpend[reservation.origin] ?: 0) - reservation.microDollars
+            if (left > 0) reservedSpend[reservation.origin] = left else reservedSpend.remove(reservation.origin)
         }
         if (counted == null) return@synchronized false
         val byProvider = used.getOrPut(reservation.origin) { mutableMapOf() }
@@ -133,6 +183,7 @@ class UsageLedger {
         used.clear()
         reserved.clear()
         spent.clear()
+        reservedSpend.clear()
         epoch++
     }
 
@@ -204,10 +255,11 @@ class UsageLedger {
          * requests without a JSON body (GETs, binary uploads). The
          * extension's `estimateRequestTokens`.
          */
-        fun estimate(body: ByteArray?, binaryBody: Boolean = false): Long {
-            if (body == null || body.isEmpty() || binaryBody) return 0
-            return promptTokens(body) + maxOutputTokens(body)
-        }
+        fun estimate(body: ByteArray?, binaryBody: Boolean = false): Long = estimatedUsage(body, binaryBody).tokens
+
+        /** [estimate] as the usage of one request, for its price. */
+        fun estimatedUsage(body: ByteArray?, binaryBody: Boolean = false): Usage =
+            if (body == null || body.isEmpty() || binaryBody) Usage(1) else Usage(1, promptTokens(body), maxOutputTokens(body))
 
         /** About a token per 4 bytes of prompt, rounded up. */
         fun promptTokens(body: ByteArray): Long = (body.size + 3L) / 4

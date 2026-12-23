@@ -558,6 +558,10 @@ final class NativeBridgeE2ETests: XCTestCase {
             XCTAssertEqual((replies.last?["error"] as? [String: Any])?["code"] as? String, "ROUTING_UNSUPPORTED", encoding)
         }
         XCTAssertTrue(StubUpstream.requests.isEmpty)
+        // An escaped chat URL is one too: the app's own model never goes out.
+        _ = try await h.proxy(url: "https://api.openai.com/v1/chat/%63ompletions", body: #"{"model":"gpt-6","messages":[]}"#)
+        XCTAssertFalse(StubUpstream.bodies.contains { String(decoding: $0, as: UTF8.self).contains("gpt-6\"") })
+        StubUpstream.forget()
         _ = try await h.proxy(url: "https://api.openai.com/v1/audio/transcriptions", body: named, encoding: "base64")
         XCTAssertEqual(StubUpstream.bodies, [Data(base64Encoded: named)])
     }
@@ -950,15 +954,16 @@ final class BridgeHarness: NSObject, WKNavigationDelegate {
         requestId: String = "req-\(UUID().uuidString.prefix(8))",
         sessionKey: String? = nil,
         encoding: String? = nil,
+        method: String = "POST",
         timeoutMs: Int = 5_000
     ) async throws -> [[String: Any]] {
         let key: String
         if let sessionKey { key = sessionKey } else { key = try await connect() }
         var message: [String: Any] = [
             "type": "BYOKY_PROXY_REQUEST", "requestId": requestId, "sessionKey": key,
-            "providerId": providerId, "url": url, "method": "POST",
-            "headers": ["content-type": "application/json"], "body": body,
-        ]
+            "providerId": providerId, "url": url, "method": method,
+            "headers": ["content-type": "application/json"], "body": method == "GET" ? nil : body,
+        ].compactMapValues { $0 }
         message["bodyEncoding"] = encoding
         return try await send(message, timeoutMs: timeoutMs)
     }

@@ -189,7 +189,7 @@ struct AppsView: View {
                             Button {
                                 editingAllowanceFor = session
                             } label: {
-                                Label("Set token limit", systemImage: "gauge.with.dots.needle.33percent")
+                                Label("Set limits", systemImage: "gauge.with.dots.needle.33percent")
                             }
                             Button(role: .destructive) {
                                 try? wallet.revokeSession(session)
@@ -421,7 +421,7 @@ private struct AppSessionRow: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel("Set token limit for \(displayHost)")
+        .accessibilityLabel("Set limits for \(displayHost)")
         .accessibilityIdentifier("session.setLimit")
     }
 
@@ -464,7 +464,42 @@ private struct AppSessionRow: View {
                     .font(.mono(11, relativeTo: .caption2))
                     .foregroundStyle(Theme.dim)
             }
+            spending
         }
+    }
+
+    /// What the app has spent this month, against its cap if it has one.
+    @ViewBuilder
+    private var spending: some View {
+        let spent = wallet.spentThisMonth(origin: session.appOrigin)
+        let cap = allowance?.monthlyLimit
+        if spent > 0 || cap != nil {
+            Text("\(Dollars.estimated(spent)) this month\(cap.map { " / " + Dollars.format($0) } ?? "")")
+                // Wraps at large sizes; an amount must never be cut off.
+                .fixedSize(horizontal: false, vertical: true)
+                .font(.mono(11, relativeTo: .caption2))
+                .foregroundStyle(cap.map { spent >= $0 } == true ? Theme.amber : Theme.fog)
+            if let cap {
+                // A cap of 0 blocks the app: full, not 0/0.
+                let used = cap > 0 ? min(Double(spent) / Double(cap), 1) : 1
+                ProgressView(value: used)
+                    .tint(used >= 0.8 ? Theme.amber : Theme.violet)
+                    .accessibilityLabel("Spent of this month’s cap")
+            }
+            if hasUnpricedRequests {
+                Text("Without some of this month’s requests: Byoky doesn’t know their price.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.fog)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var hasUnpricedRequests: Bool {
+        let month = MonthlySpend.month(of: wallet.now)
+        return CostSum(wallet.requestLogs.filter {
+            $0.appOrigin == session.appOrigin && MonthlySpend.month(of: $0.timestamp) == month
+        }).unpriced > 0
     }
 
     private var faviconBadge: some View {
@@ -933,8 +968,11 @@ struct AllowanceFormView: View {
     let providers: [String]
     let allowance: TokenAllowance?
 
+    @State private var monthlyLimit: String = ""
     @State private var totalLimit: String = ""
     @State private var providerLimits: [String: String] = [:]
+
+    private var monthlyIsInvalid: Bool { Dollars.parse(monthlyLimit) == .invalid }
 
     var body: some View {
         NavigationStack {
@@ -947,6 +985,28 @@ struct AllowanceFormView: View {
                     ListHeader("App")
                 }
                 .retroRow()
+
+                Section {
+                    TextField("No cap", text: $monthlyLimit)
+                        .font(.mono(15))
+                        .keyboardType(.decimalPad)
+                        .accessibilityLabel("Monthly cap in US dollars")
+                        .accessibilityIdentifier("allowance.monthly")
+                } header: {
+                    ListHeader("Monthly cap in US dollars")
+                } footer: {
+                    ListFooter {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if monthlyIsInvalid {
+                                Text("Enter dollars like 5 or 2.50, without a thousands separator, or leave it empty for no cap.")
+                                    .foregroundStyle(Theme.alarm)
+                                    .accessibilityIdentifier("allowance.monthly.error")
+                            }
+                            Text("Estimated from list prices, and starts again each month. Models without a known price are refused.")
+                        }
+                    }
+                }
+                .retroRow(border: monthlyIsInvalid ? Theme.alarm : Theme.seam)
 
                 Section {
                     TextField("Unlimited", text: $totalLimit)
@@ -987,19 +1047,21 @@ struct AllowanceFormView: View {
                 }
             }
             .retroList()
-            .retroNavigationTitle("Token Limit")
+            .retroNavigationTitle("Limits")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
+                        .disabled(monthlyIsInvalid)
+                        .accessibilityIdentifier("allowance.save")
                 }
             }
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
                     if allowance != nil {
-                        Button("Remove Limit", role: .destructive) {
+                        Button("Remove Limits", role: .destructive) {
                             wallet.removeAllowance(origin: origin)
                             dismiss()
                         }
@@ -1011,6 +1073,7 @@ struct AllowanceFormView: View {
         }
         .onAppear {
             if let allowance {
+                monthlyLimit = Dollars.field(allowance.monthlyLimit)
                 if let limit = allowance.totalLimit {
                     totalLimit = String(limit)
                 }
@@ -1029,8 +1092,9 @@ struct AllowanceFormView: View {
     }
 
     private func save() {
+        guard case .amount(let cap) = Dollars.parse(monthlyLimit) else { return }
         // Every field emptied: no allowance record that limits nothing.
-        if let edited = TokenAllowance.fromFields(origin: origin, total: totalLimit, perProvider: providerLimits) {
+        if let edited = TokenAllowance.fromFields(origin: origin, total: totalLimit, perProvider: providerLimits, monthlyLimit: cap) {
             wallet.setAllowance(edited)
         } else if allowance != nil {
             wallet.removeAllowance(origin: origin)

@@ -29,11 +29,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.byoky.app.data.BackupDraft
+import com.byoky.app.data.CostSum
 import com.byoky.app.data.DEFAULT_GROUP_ID
+import com.byoky.app.data.Dollars
 import com.byoky.app.data.Group
 import com.byoky.app.data.Provider
 import com.byoky.app.data.RequestLog
 import com.byoky.app.data.Session
+import com.byoky.app.data.SpendMonth
 import com.byoky.app.data.TokenAllowance
 import com.byoky.app.data.WalletStore
 import com.byoky.app.data.CapabilityWarning
@@ -310,6 +313,7 @@ fun AppsScreen(wallet: WalletStore) {
             onSave = { wallet.setAllowance(it); editingAllowanceFor = null },
             onRemove = { wallet.removeAllowance(session.appOrigin); editingAllowanceFor = null },
             onDismiss = { editingAllowanceFor = null },
+            canPrice = TranslationEngine.get(LocalContext.current).isSupported,
         )
     }
 
@@ -357,14 +361,20 @@ internal fun parseTokenLimit(field: String): Int? {
  * The allowance the dialog's fields describe, or null when every field is
  * empty: then there is nothing to limit, and no record should say otherwise.
  */
-internal fun allowanceFromFields(origin: String, total: String, perProvider: Map<String, String>): TokenAllowance? {
+internal fun allowanceFromFields(
+    origin: String,
+    total: String,
+    perProvider: Map<String, String>,
+    /** The dollar field's amount ([Dollars.parse]). */
+    monthlyLimit: Long? = null,
+): TokenAllowance? {
     val totalLimit = parseTokenLimit(total)
     val providerLimits = perProvider
         .mapNotNull { (id, v) -> parseTokenLimit(v)?.let { id to it } }
         .toMap()
         .takeIf { it.isNotEmpty() }
-    if (totalLimit == null && providerLimits == null) return null
-    return TokenAllowance(origin = origin, totalLimit = totalLimit, providerLimits = providerLimits)
+    if (totalLimit == null && providerLimits == null && monthlyLimit == null) return null
+    return TokenAllowance(origin = origin, totalLimit = totalLimit, providerLimits = providerLimits, monthlyLimit = monthlyLimit)
 }
 
 /** The Disconnect all prompt's title, or null when no app is left to disconnect. */
@@ -535,6 +545,8 @@ private fun GroupBucket(
                         session = session,
                         allowance = allowances.firstOrNull { it.origin == session.appOrigin },
                         tokensUsed = wallet.tokenUsage(session.appOrigin),
+                        spent = wallet.spentThisMonth(session.appOrigin),
+                        hasUnpriced = hasUnpricedRequests(wallet, session.appOrigin),
                         onMove = { onMove(session) },
                         onEditAllowance = { onEditAllowance(session) },
                         onRevoke = { onRevoke(session) },
@@ -545,15 +557,25 @@ private fun GroupBucket(
     }
 }
 
+/** Whether [origin] made requests this month that Byoky knows no price for. */
+private fun hasUnpricedRequests(wallet: WalletStore, origin: String): Boolean {
+    val month = SpendMonth.of(wallet.now())
+    return CostSum.of(wallet.requestLogs.value.filter { it.appOrigin == origin && SpendMonth.of(it.timestamp) == month }).unpriced > 0
+}
+
 /**
  * Connected app card. Tap = move to group; trailing icons = set limit, revoke.
  * Same content as the old SessionsScreen card but tighter and group-aware.
  */
 @Composable
-private fun AppSessionCard(
+internal fun AppSessionCard(
     session: Session,
     allowance: TokenAllowance?,
     tokensUsed: Int,
+    /** Estimated, this month, in millionths of a dollar. */
+    spent: Long,
+    /** Some of this month's requests have no known price. */
+    hasUnpriced: Boolean,
     onMove: () -> Unit,
     onEditAllowance: () -> Unit,
     onRevoke: () -> Unit,
@@ -652,6 +674,40 @@ private fun AppSessionCard(
                     style = MonoStyle.copy(fontSize = 11.sp),
                     color = Dim,
                 )
+            }
+
+            val cap = allowance?.monthlyLimit
+            if (spent > 0 || cap != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${Dollars.estimated(spent)} this month" + (cap?.let { " / ${Dollars.format(it)}" } ?: ""),
+                    style = MonoStyle.copy(fontSize = 11.sp),
+                    color = if (cap != null && spent >= cap) Amber else Dim,
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+                if (cap != null) {
+                    // A cap of 0 blocks the app: full, not 0/0.
+                    val used = if (cap <= 0) 1f else (spent.toFloat() / cap).coerceIn(0f, 1f)
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { used },
+                        modifier = Modifier.fillMaxWidth().padding(end = 8.dp).height(4.dp),
+                        color = if (used >= 0.8f) Amber else Violet,
+                        trackColor = Seam,
+                        strokeCap = StrokeCap.Butt,
+                        gapSize = 0.dp,
+                        drawStopIndicator = {},
+                    )
+                }
+                if (hasUnpriced) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Without some of this month’s requests: Byoky doesn’t know their price.",
+                        color = Dim,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -1177,7 +1233,13 @@ internal fun AllowanceDialog(
     onSave: (TokenAllowance) -> Unit,
     onRemove: () -> Unit,
     onDismiss: () -> Unit,
+    /** Whether this phone knows prices: without the engine there is nothing to hold a cap to. */
+    canPrice: Boolean = true,
 ) {
+    var monthlyLimit by remember { mutableStateOf(Dollars.field(allowance?.monthlyLimit)) }
+    val monthly = Dollars.parse(monthlyLimit)
+    // One set earlier stays visible, so that it can be removed.
+    val showsMonthly = canPrice || allowance?.monthlyLimit != null
     var totalLimit by remember { mutableStateOf(allowance?.totalLimit?.toString() ?: "") }
     var providerLimits by remember {
         mutableStateOf(
@@ -1189,10 +1251,28 @@ internal fun AllowanceDialog(
 
     RetroDialog(
         onDismissRequest = onDismiss,
-        title = "Token Limit",
+        title = if (showsMonthly) "Limits" else "Token Limit",
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(origin, color = Fog, style = MonoStyle.copy(fontSize = 13.sp))
+
+                if (showsMonthly) {
+                    RetroTextField(
+                        value = monthlyLimit,
+                        onValueChange = { monthlyLimit = it },
+                        label = "Monthly cap in US dollars",
+                        placeholder = "No cap",
+                        mono = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        isError = monthly is Dollars.Field.Invalid,
+                        supportingText = if (monthly is Dollars.Field.Invalid) {
+                            "Enter dollars like 5 or 2.50, without a thousands separator, or leave it empty for no cap."
+                        } else {
+                            "Estimated from list prices, and starts again each month. Models without a known price are refused."
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    )
+                }
 
                 RetroTextField(
                     value = totalLimit,
@@ -1222,8 +1302,9 @@ internal fun AllowanceDialog(
             }
         },
         confirmButton = {
-            DialogButton("Save", onClick = {
-                val edited = allowanceFromFields(origin, totalLimit, providerLimits)
+            DialogButton("Save", enabled = monthly is Dollars.Field.Amount, onClick = {
+                val cap = (monthly as? Dollars.Field.Amount)?.microDollars
+                val edited = allowanceFromFields(origin, totalLimit, providerLimits, cap)
                 when {
                     edited != null -> onSave(edited)
                     allowance != null -> onRemove()

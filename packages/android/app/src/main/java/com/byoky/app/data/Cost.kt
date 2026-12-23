@@ -39,6 +39,34 @@ data class RequestCost(val microDollars: Long, val covered: Coverage? = null) {
     }
 }
 
+/** What a request's price depends on, as core's `requestPricing` reads it. */
+data class RequestPricing(
+    val model: String? = null,
+    /** A model list or a token count: no provider charges for these. */
+    val free: Boolean = false,
+    /** Why it has no known price whatever its model: "Byoky doesn't know the price of ...". */
+    val unpriced: String? = null,
+) {
+    companion object {
+        /** For a request core couldn't be asked about: no engine, or a body too large for it. */
+        val UNREADABLE = RequestPricing(unpriced = "a request it can't read")
+
+        fun fromJson(json: String): RequestPricing? = try {
+            val parsed = JSONObject(json)
+            fun text(name: String) = if (parsed.isNull(name)) null else parsed.getString(name)
+            RequestPricing(text("model"), parsed.optBoolean("free"), text("unpriced"))
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * What a request may cost, for the check of a dollar cap: [cost] is null when
+ * it has no known price, and [unpriced] says what has none then.
+ */
+data class RequestPrice(val cost: RequestCost?, val unpriced: String = "this request")
+
 /**
  * What requests cost together, as far as the wallet knows. The same rules
  * and texts as the extension's `popup/utils/cost.ts`.

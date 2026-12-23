@@ -19,7 +19,7 @@ struct AppRequest {
         self.method = method
         self.headers = headers
         self.body = body
-        model = RoutingResolver.requestedModel(body: body?.asText.map { Data($0.utf8) }, url: url, providerId: providerId)
+        model = RoutingResolver.requestedModel(body: body?.asText.map { Data($0.utf8) }, url: url)
     }
 }
 
@@ -38,8 +38,9 @@ struct UpstreamCall {
     let credential: Credential
     /// Who is called: the destination of a routed request, else the app's provider.
     let providerId: String
-    /// The model that is asked for, if the request names one.
+    /// The model the request names as it goes out, if any.
     let model: String?
+    let pricing: RequestPricing
     let request: URLRequest
     /// Tool names to give back in the reply (`ClaudeCodeShaping`).
     let toolNameMap: [String: String]
@@ -109,7 +110,6 @@ struct UpstreamCall {
         var target = app.url
         var body = app.body
         if let pin {
-            try refuseEncodedBody(app, pinned: pin)
             // Gemini names the model in the URL (and ignores one in the
             // body), so the pin goes there. The log keeps the app's URL.
             if providerId == "gemini", let pinned = RoutingResolver.geminiURL(app.url, pinning: pin) { target = pinned }
@@ -134,6 +134,8 @@ struct UpstreamCall {
             }
         }
         guard let url = URL(string: target) else { throw UpstreamRefusal(code: "INVALID_URL", message: "URL doesn't parse") }
+        let sent = read(app.method, target, body)
+        if let pin { try checkPin(pin, on: app, model: sent.model) }
 
         let key = try apiKey(credential)
 
@@ -151,7 +153,7 @@ struct UpstreamCall {
         // Embeddings, audio and the like keep the app's model.
         let pinned = pin.flatMap { ProxyPolicy.isModelPinnableRequest(url: app.url) ? $0 : nil }
         return UpstreamCall(
-            credential: credential, providerId: providerId, model: pinned ?? app.model,
+            credential: credential, providerId: providerId, model: sent.model, pricing: sent.pricing,
             request: request(app, to: url, body: body, providerId: providerId, credential: credential, key: key, timeout: timeout),
             toolNameMap: toolNameMap, translationContext: nil, appURL: appURL,
             loggedURL: appURL, actualProviderId: nil, actualModel: pinned
@@ -195,6 +197,7 @@ struct UpstreamCall {
             throw UpstreamRefusal(code: "TRANSLATION_FAILED", message: "No destination URL for \(destination)")
         }
         let url = try checked(rewritten, for: destination, credential: credential)
+        let sent = read(app.method, rewritten, .text(body))
         let key = try apiKey(credential)
 
         // A setup-token destination needs the translated (now Anthropic-
@@ -208,7 +211,7 @@ struct UpstreamCall {
         body = injectStreamUsageOptions(providerId: destination, body: body) ?? body
 
         return UpstreamCall(
-            credential: credential, providerId: destination, model: translation.dstModel,
+            credential: credential, providerId: destination, model: sent.model, pricing: sent.pricing,
             // The app's anthropic-version belongs to the source dialect.
             request: request(app, to: url, body: .text(body), providerId: destination, credential: credential, key: key,
                              timeout: timeout, excluding: ["anthropic-version"]),
@@ -236,17 +239,18 @@ struct UpstreamCall {
         }
         let url = try checked(rewritten, for: destination, credential: credential)
 
-        if let pin = pin?.nilIfEmpty { try refuseEncodedBody(app, pinned: pin) }
         // Only JSON bodies are touched (model pin, stream usage).
         var body = app.body
         if let text = body?.asText {
             let forwarded = try pin?.nilIfEmpty.map { try pinModel(text, to: $0, providerId: destination, url: app.url) } ?? text
             body = injectStreamUsageOptions(providerId: destination, body: forwarded).map(ProxyBody.text)
         }
+        let sent = read(app.method, rewritten, body)
+        if let pin = pin?.nilIfEmpty { try checkPin(pin, on: app, model: sent.model) }
         let key = try apiKey(credential)
 
         return UpstreamCall(
-            credential: credential, providerId: destination, model: pin?.nilIfEmpty ?? app.model,
+            credential: credential, providerId: destination, model: sent.model, pricing: sent.pricing,
             request: request(app, to: url, body: body, providerId: destination, credential: credential, key: key,
                              timeout: timeout, excluding: ["anthropic-version"]),
             toolNameMap: [:], translationContext: nil, appURL: app.url,
@@ -256,14 +260,22 @@ struct UpstreamCall {
 
     // MARK: - Pieces
 
-    /// A binary or form body can't be read, so the model it names would get
-    /// past the one the group pins. Not for a Gemini URL, which takes the
-    /// pin, nor for what a pin leaves alone (audio, files).
-    private static func refuseEncodedBody(_ app: AppRequest, pinned model: String) throws {
-        guard let body = app.body, body.asText == nil, ProxyPolicy.isModelPinnableRequest(url: app.url),
-              !(app.providerId == "gemini" && RoutingResolver.geminiURL(app.url, pinning: model) != nil) else { return }
+    /// An encoded body, or an oddly escaped URL, must not carry the app's own
+    /// model past the group's. What a pin leaves alone (audio, files) goes
+    /// out as it is.
+    private static func checkPin(_ pin: String, on app: AppRequest, model: String?) throws {
+        guard app.method.uppercased() == "POST", ProxyPolicy.isModelPinnableRequest(url: app.url), model != pin else { return }
         throw UpstreamRefusal(code: "ROUTING_UNSUPPORTED",
-                              message: "This app's group pins the model \(model), and a binary request body can't be sent to a pinned model")
+                              message: "This app is set to use \(pin), and its request can't be changed to that model")
+    }
+
+    /// The model a request names as it goes out, and what core reads from it for its price.
+    private static func read(_ method: String, _ url: String, _ body: ProxyBody?) -> (model: String?, pricing: RequestPricing) {
+        let text = body?.asText
+        return (
+            RoutingResolver.requestedModel(body: text.map { Data($0.utf8) }, url: url),
+            TranslationEngine.shared.requestPricing(method: method, url: url, body: text, encoded: body != nil && text == nil)
+        )
     }
 
     /// The destination, checked before any key is attached.
@@ -323,6 +335,25 @@ struct UpstreamCall {
         json["model"] = newModel
         guard let rewritten = try? JSONSerialization.data(withJSONObject: json) else { return body }
         return String(decoding: rewritten, as: UTF8.self)
+    }
+}
+
+// MARK: - Price
+
+extension UpstreamCall {
+    /// What this call cost with `usage`, or nil without a known price. A
+    /// local server and a setup token cost nothing extra whatever was asked.
+    func cost(of usage: UsageParser.TokenUsage, at date: Date) -> RequestCost? {
+        if !Provider.isLocal(providerId), credential.authMethod != .oauth {
+            if pricing.free { return .microDollars(0) }
+            if pricing.unpriced != nil { return nil }
+        }
+        return TranslationEngine.shared.costOf(usage, providerId: providerId, model: pricing.model, authMethod: credential.authMethod, at: date)
+    }
+
+    /// What it may cost, for the check of a dollar cap.
+    func price(for estimate: UsageParser.TokenUsage, at date: Date) -> RequestPrice {
+        RequestPrice(cost: cost(of: estimate, at: date), unpriced: pricing.unpriced ?? pricing.model ?? RequestPricing.unreadable.unpriced!)
     }
 }
 

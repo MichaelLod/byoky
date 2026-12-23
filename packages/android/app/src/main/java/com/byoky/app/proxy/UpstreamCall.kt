@@ -3,6 +3,7 @@ package com.byoky.app.proxy
 import com.byoky.app.data.BackupReason
 import com.byoky.app.data.Credential
 import com.byoky.app.data.LimitedKeys
+import com.byoky.app.data.RequestPricing
 import okhttp3.Request
 import okhttp3.Response
 
@@ -15,7 +16,7 @@ internal class UpstreamCall(
     val credential: Credential,
     /** Who is called: the destination of a routed request, else the app's provider. */
     val providerId: String,
-    /** The model that is asked for, if the request names one. */
+    /** The model the request names as it goes out, if any. */
     val model: String?,
     val request: Request,
     val url: String,
@@ -26,6 +27,8 @@ internal class UpstreamCall(
     /** What the log says answered; null for the app's own provider and model. */
     val actualProviderId: String? = null,
     val actualModel: String? = null,
+    /** What its price depends on. */
+    val pricing: RequestPricing = RequestPricing.UNREADABLE,
 ) {
     class Translation(val contextJson: String, val isStreaming: Boolean)
 

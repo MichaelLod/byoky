@@ -95,7 +95,7 @@ enum ProxyPolicy {
 
     /// Trailing path segments of text-generation endpoints.
     static let generationPathSuffixes: [[String]] = [
-        "chat/completions", "completions", "responses", "messages", "chat", "complete", "generate",
+        "chat/completions", "completions", "responses", "responses/compact", "messages", "chat", "complete", "generate",
     ].map { $0.split(separator: "/").map(String.init) }
 
     /// Whether a response with no readable usage should be charged an
@@ -107,10 +107,19 @@ enum ProxyPolicy {
     static func shouldEstimateUsage(upstreamProviderId: String, appUrl: String, contentType: String) -> Bool {
         if Provider.isLocal(upstreamProviderId) { return false }
         let type = contentType.lowercased()
-        guard type.contains("json") || type.contains("text/event-stream"),
-              let path = URLComponents(string: appUrl)?.percentEncodedPath else { return false }
-        let last = path.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? ""
-        if last.range(of: #":(stream)?[Gg]enerateContent$"#, options: .regularExpression) != nil { return true }
+        guard type.contains("json") || type.contains("text/event-stream") else { return false }
+        return isGeneration(path: decodedPath(appUrl))
+    }
+
+    /// The path of `url` as the provider reads it: servers decode %-escapes,
+    /// so `/v1/chat/%63ompletions` is `/v1/chat/completions`. Empty when it
+    /// doesn't decode. Core's `decodedPath`.
+    static func decodedPath(_ url: String) -> String {
+        URLComponents(string: url)?.percentEncodedPath.removingPercentEncoding ?? ""
+    }
+
+    private static func isGeneration(path: String) -> Bool {
+        if path.range(of: #":(stream)?[Gg]enerateContent$"#, options: .regularExpression) != nil { return true }
         let segments = path.lowercased().split(separator: "/").map(String.init)
         return generationPathSuffixes.contains { endsWith(segments, $0) }
     }
@@ -130,12 +139,11 @@ enum ProxyPolicy {
     /// `isModelPinnableRequest` in core's proxy-utils.ts, which the bundled
     /// engine applies itself; this copy is for when it can't.
     static func isModelPinnableRequest(url: String) -> Bool {
-        guard let path = URLComponents(string: url)?.percentEncodedPath else { return false }
-        let last = path.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? ""
-        if last.range(of: #":(stream)?[Gg]enerateContent$|:countTokens$"#, options: .regularExpression) != nil { return true }
+        let path = decodedPath(url)
         let segments = path.lowercased().split(separator: "/").map(String.init)
         if endsWith(segments, ["fim", "completions"]) { return false }
-        return (generationPathSuffixes + tokenCountPathSuffixes).contains { endsWith(segments, $0) }
+        return isGeneration(path: path) || path.hasSuffix(":countTokens")
+            || tokenCountPathSuffixes.contains { endsWith(segments, $0) }
     }
 
     private static func endsWith(_ segments: [String], _ suffix: [String]) -> Bool {

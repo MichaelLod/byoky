@@ -402,23 +402,16 @@ struct RoutingResolver {
         return model
     }
 
-    /// The model a request is for: the body's `model`, or for Gemini, which
-    /// names it in the path (`/v1beta/models/{model}:generateContent`), the
-    /// URL.
-    static func requestedModel(body: Data?, url: String, providerId: String) -> String? {
-        if let model = parseModel(from: body) { return model }
-        guard providerId == "gemini" else { return nil }
-        return geminiModel(fromURL: url)
-    }
-
-    /// `{model}` from a Gemini `…/models/{model}:{action}` URL.
-    static func geminiModel(fromURL url: String) -> String? {
-        guard let path = URLComponents(string: url)?.path else { return nil }
-        let segments = path.split(separator: "/")
-        guard segments.count >= 2, segments[segments.count - 2] == "models",
-              let colon = segments[segments.count - 1].lastIndex(of: ":") else { return nil }
-        let model = segments[segments.count - 1][..<colon]
-        return model.isEmpty ? nil : String(model)
+    /// The model a request is for. Gemini's own API names it in the path
+    /// (`/v1beta/models/{model}:generateContent`) and goes by that, whatever
+    /// the body says; the others name it in the body. Core's `requestedModel`.
+    static func requestedModel(body: Data?, url: String) -> String? {
+        let path = ProxyPolicy.decodedPath(url)
+        if let last = path.split(separator: "/", omittingEmptySubsequences: false).last, let colon = last.firstIndex(of: ":"),
+           colon > last.startIndex, last[last.index(after: colon)...].range(of: "^[A-Za-z]+$", options: .regularExpression) != nil {
+            return String(last[..<colon])
+        }
+        return parseModel(from: body)
     }
 
     /// `url` naming `model` instead of the app's in a Gemini

@@ -266,6 +266,8 @@ struct TokenAllowance: Codable {
     let origin: String
     var totalLimit: Int?
     var providerLimits: [String: Int]?
+    /// What the app may spend in a calendar month, in millionths of a dollar.
+    var monthlyLimit: Int?
 }
 
 extension TokenAllowance {
@@ -287,14 +289,25 @@ extension TokenAllowance {
 
     /// The allowance a limit form's fields describe, or nil when every field
     /// is empty: then there is nothing to limit, and no record should say
-    /// otherwise.
-    static func fromFields(origin: String, total: String, perProvider: [String: String]) -> TokenAllowance? {
+    /// otherwise. `monthlyLimit` is the dollar field's amount (`Dollars.parse`).
+    static func fromFields(origin: String, total: String, perProvider: [String: String], monthlyLimit: Int? = nil) -> TokenAllowance? {
         var allowance = TokenAllowance(origin: origin)
+        allowance.monthlyLimit = monthlyLimit
         allowance.totalLimit = limit(fromField: total)
         let limits = perProvider.compactMapValues { limit(fromField: $0) }
         allowance.providerLimits = limits.isEmpty ? nil : limits
-        return allowance.totalLimit == nil && allowance.providerLimits == nil ? nil : allowance
+        return allowance.totalLimit == nil && allowance.providerLimits == nil && monthlyLimit == nil ? nil : allowance
     }
+}
+
+/// What the check of a dollar cap goes by. Mirrors `AllowanceSpend` in core.
+struct AllowanceSpend {
+    /// Spent this month, with what running requests may still cost.
+    let microDollars: Int
+    /// What the wallet has no price for, when the request can't be priced.
+    let unpriced: String?
+    /// The first day of the next month, as text.
+    let resetsOn: String
 }
 
 struct AllowanceCheck {
@@ -303,7 +316,9 @@ struct AllowanceCheck {
 
     /// `totalUsed` and `providerUsed` include tokens held by requests still
     /// in flight. Mirrors `computeAllowanceCheck` in core proxy-utils.ts.
-    static func compute(allowance: TokenAllowance?, totalUsed: Int, providerUsed: Int, providerId: String) -> AllowanceCheck {
+    static func compute(
+        allowance: TokenAllowance?, totalUsed: Int, providerUsed: Int, providerId: String, spend: AllowanceSpend? = nil
+    ) -> AllowanceCheck {
         guard let allowance else { return AllowanceCheck(allowed: true, reason: nil) }
 
         if let totalLimit = allowance.totalLimit, totalUsed >= totalLimit {
@@ -312,6 +327,16 @@ struct AllowanceCheck {
 
         if let providerLimit = allowance.providerLimits?[providerId], providerUsed >= providerLimit {
             return AllowanceCheck(allowed: false, reason: "Token allowance for \(providerId) exceeded")
+        }
+
+        if let cap = allowance.monthlyLimit, let spend {
+            if let unpriced = spend.unpriced {
+                return AllowanceCheck(allowed: false, reason: "\(allowance.origin) has a monthly dollar cap, and Byoky doesn't know the price of \(unpriced). Set a token limit instead to allow it.")
+            }
+            if spend.microDollars >= cap {
+                let amount = String(format: "%d.%02d", cap / 1_000_000, cap / 10_000 % 100)
+                return AllowanceCheck(allowed: false, reason: "\(allowance.origin) has reached its cap of $\(amount) for this month (estimated). It starts again on \(spend.resetsOn).")
+            }
         }
 
         return AllowanceCheck(allowed: true, reason: nil)
@@ -363,13 +388,15 @@ struct TokenUsageLedger: Codable, Equatable {
     }
 }
 
-/// Tokens held against an app's allowance while one of its requests runs.
-/// Settled with the real count when the request ends.
+/// Tokens and dollars held against an app's allowance while one of its
+/// requests runs. Settled with the real count when the request ends.
 struct TokenReservation: Hashable {
     let id = UUID()
     let origin: String
     let providerId: String
     let tokens: Int
+    /// What the call that is running may cost; raised for a dearer backup.
+    var microDollars = 0
 }
 
 struct AllowanceExceeded: Error {

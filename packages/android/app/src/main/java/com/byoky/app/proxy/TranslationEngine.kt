@@ -9,6 +9,7 @@ import androidx.javascriptengine.JavaScriptSandbox
 import androidx.javascriptengine.SandboxDeadException
 import com.byoky.app.data.AuthMethod
 import com.byoky.app.data.RequestCost
+import com.byoky.app.data.RequestPricing
 import com.byoky.app.data.UsageParser
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.atomic.AtomicReference
@@ -290,6 +291,22 @@ class TranslationEngine private constructor(private val appContext: Context) {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /**
+     * What the price of a request depends on, read by core (`requestPricing`)
+     * from the request as it goes to the provider. [body] is null for one
+     * that isn't plain text, with [encoded] true. A body too large for the
+     * sandbox can't be read, and has no known price then.
+     */
+    fun requestPricing(method: String, url: String, body: String?, encoded: Boolean): RequestPricing {
+        return try {
+            val expr = "(function(){var b=BYOKY_TRANSLATE;if(typeof b.requestPricing!=='function')return '';" +
+                "return b.requestPricing(${jsLiteral(method)},${jsLiteral(url)},${body?.let(::jsLiteral) ?: "null"},$encoded);})()"
+            RequestPricing.fromJson(evalSync(expr))
+        } catch (_: Throwable) {
+            null
+        } ?: RequestPricing.UNREADABLE
     }
 
     /**

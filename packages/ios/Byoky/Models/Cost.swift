@@ -34,6 +34,38 @@ enum RequestCost: Equatable {
     }
 }
 
+/// What a request's price depends on, as core's `requestPricing` reads it.
+struct RequestPricing: Equatable {
+    var model: String?
+    /// A model list or a token count: no provider charges for these.
+    var free = false
+    /// Why it has no known price whatever its model: "Byoky doesn't know the
+    /// price of ...".
+    var unpriced: String?
+
+    /// For a request core couldn't be asked about.
+    static let unreadable = RequestPricing(unpriced: "a request it can't read")
+
+    init(model: String? = nil, free: Bool = false, unpriced: String? = nil) {
+        self.model = model
+        self.free = free
+        self.unpriced = unpriced
+    }
+
+    init?(json: String) {
+        guard let parsed = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return nil }
+        self.init(model: parsed["model"] as? String, free: parsed["free"] as? Bool == true, unpriced: parsed["unpriced"] as? String)
+    }
+}
+
+/// What a request may cost, for the check of a dollar cap.
+struct RequestPrice: Equatable {
+    /// Its estimate; nil when it has no known price.
+    var cost: RequestCost?
+    /// What has no price then: the model, or why.
+    var unpriced = "this request"
+}
+
 /// What requests cost together, as far as the wallet knows. The same rules
 /// and texts as the extension's `popup/utils/cost.ts`.
 struct CostSum: Equatable {
