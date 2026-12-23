@@ -12,11 +12,14 @@ and waiting for its release or out.
 | 4 ✓ | [ease-wallet-unlock](changes/archive/2026-12-23-ease-wallet-unlock/proposal.md) | Face ID and fingerprint unlock, a choice of auto-lock time | M | – |
 | 5 ✓ | [add-key-fallback](changes/archive/2026-12-23-add-key-fallback/proposal.md) | A backup key takes over when the first is out of quota or down | L | 1 |
 | 6 ✓ | [add-cost-tracking](changes/archive/2026-12-23-add-cost-tracking/proposal.md) | Usage in dollars and a monthly dollar cap per app | M | 1, 2 |
+| 7 | [drop-claude-subscription](changes/drop-claude-subscription/proposal.md) | No more setup tokens: their accounts were at risk, and Anthropic's terms forbid it | M | – |
+| 8 | [choose-key-on-approval](changes/choose-key-on-approval/proposal.md) | Pick the key and model while approving an app; `byoky-bridge run --use gpt-6-luna claude` | L | 3b |
 
 ## Suggested releases
 
 - **1.1.4**: changes 1 and 2, released 2026-12-22 (Firefox and the Mac app follow: Mozilla's agreement has to be accepted, Apple is reviewing the Mac app's 1.1.3).
 - **1.2.0**: changes 3, 3b, 4, 5 and 6, released 2026-12-23 (the Mac app and Firefox follow, for the same reasons).
+- **1.3.0**: changes 7 and 8.
 
 ## Why this order
 

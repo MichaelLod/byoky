@@ -1,11 +1,12 @@
 # Spec Delta
 
-## RENAMED Requirements
+## REMOVED Requirements
 
-- FROM: `### Requirement: Subscriptions and local models cost nothing extra`
-- TO: `### Requirement: Local models cost nothing extra`
+### Requirement: Subscriptions and local models cost nothing extra
+**Reason**: Claude subscriptions are no longer supported.
+**Migration**: "Local models cost nothing extra" covers what is left.
 
-## MODIFIED Requirements
+## ADDED Requirements
 
 ### Requirement: Local models cost nothing extra
 The wallet SHALL count requests to a local model server as 0 dollars and label them as local. Requests that an earlier version logged as covered by a subscription keep that label.

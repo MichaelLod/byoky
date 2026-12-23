@@ -22,14 +22,14 @@
 ## 4. Bridge and plugin
 
 - [x] 4.1 The bridge makes no calls of its own; an old extension's token request gets an error that says to update; tests cover it
-- [ ] 4.2 Texts of the bridge, its approval pages and the OpenClaw plugin; the plugin scan passes
+- [x] 4.2 Texts of the bridge, its approval pages and the OpenClaw plugin; the plugin scan passes
 
 ## 5. Telling people
 
-- [ ] 5.1 Docs, READMEs, SECURITY.md, privacy page; delete `docs/ANTHROPIC_OAUTH_SETUP_TOKENS.md`; the web tests pass
+- [x] 5.1 Docs, READMEs, SECURITY.md, privacy page; delete `docs/ANTHROPIC_OAUTH_SETUP_TOKENS.md`; the web tests pass
 - [ ] 5.2 Store listings and release notes
 
 ## 6. Whole
 
-- [ ] 6.1 End to end: a wallet with a token from 1.2.0 is updated, its app is refused, an API key brings it back
+- [x] 6.1 End to end: a wallet with a token from 1.2.0 is updated, its app is refused, an API key brings it back
 - [ ] 6.2 No reference to setup tokens is left outside of the handling of old data; checked with a search
