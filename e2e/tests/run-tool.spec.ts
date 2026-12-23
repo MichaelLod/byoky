@@ -1,0 +1,149 @@
+import { test, expect, type Page } from '@playwright/test';
+import { LIVE, bridgeBin, cleanupWallet, launchWallet, loadApiKeys, startServer, type Wallet } from '../fixtures';
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// `byoky-bridge run codex` for real: the command → its approval page in the
+// browser → the wallet → the bridge host → the (fake) provider, and what
+// happens when the wallet locks while the tool runs.
+//
+// The command and the bridge host share a HOME of their own. `codex` is a
+// stand-in that takes its settings from the same flags, and `open` one that
+// notes the page's address for this spec to open in the wallet's browser.
+
+declare const chrome: {
+  runtime: { sendMessage: (message: unknown) => Promise<unknown> };
+};
+
+const PASSWORD = 'Run-Tool-e2e-1';
+
+const CODEX = `#!/usr/bin/env node
+const fs = require('node:fs');
+const dir = process.env.BYOKY_E2E_DIR;
+const url = /base_url="([^"]+)"/.exec(process.argv.join(' '))[1];
+const ask = async (n) => {
+  const res = await fetch(url + '/responses', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + process.env.BYOKY_API_KEY },
+    body: JSON.stringify({ model: 'gpt-5.4-mini', input: 'Reply with OK.', store: false }),
+  });
+  fs.writeFileSync(dir + '/answer-' + n + '.tmp', JSON.stringify({ status: res.status, body: await res.json(), key: process.env.BYOKY_API_KEY }));
+  fs.renameSync(dir + '/answer-' + n + '.tmp', dir + '/answer-' + n);
+};
+const waitFor = async (name) => { while (!fs.existsSync(dir + '/' + name)) await new Promise((r) => setTimeout(r, 50)); };
+(async () => { await ask(1); await waitFor('go'); await ask(2); process.exit(3); })();
+`;
+
+const internal = <T = Record<string, unknown>>(popup: Page, action: string, payload?: Record<string, unknown>) => popup.evaluate(
+  async ({ action: a, payload: p }) => (await chrome.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: a, payload: p })) as T,
+  { action, payload },
+);
+
+test.describe.configure({ mode: 'serial' });
+
+test.describe('byoky-bridge run', () => {
+  test.skip(LIVE, 'runs against the fakes');
+
+  let dir: string;
+  let wallet: Wallet;
+  let command: ChildProcess;
+  let exit: Promise<number | null>;
+  let said = '';
+
+  const answer = (n: number) => path.join(dir, `answer-${n}`);
+  const opened = () => (fs.existsSync(path.join(dir, 'opened')) ? fs.readFileSync(path.join(dir, 'opened'), 'utf8').trim().split('\n') : []);
+
+  test.beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'byoky-e2e-run-'));
+    // A browser to register the bridge with, by its folder.
+    fs.mkdirSync(path.join(dir, process.platform === 'darwin' ? 'Library/Application Support/Google/Chrome' : '.config/google-chrome'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'bin'));
+    const program = (name: string, text: string) => fs.writeFileSync(path.join(dir, 'bin', name), text, { mode: 0o755 });
+    program('codex', CODEX);
+    for (const name of ['open', 'xdg-open']) program(name, `#!/bin/sh\necho "$1" >> '${dir}/opened'\n`);
+
+    wallet = await launchWallet('run-tool', await startServer(), { bridgeEnv: { HOME: dir } });
+    const { popup } = wallet;
+    await popup.bringToFront();
+    await popup.click('button:has-text("Get Started")');
+    await popup.fill('#password', PASSWORD);
+    await popup.click('button:has-text("Continue")');
+    await popup.fill('#confirm', PASSWORD);
+    await popup.click('button:has-text("Create wallet")');
+    await expect(popup.locator('text=No API keys or tokens yet')).toBeVisible({ timeout: 30_000 });
+    const added = await internal<{ error?: string }>(popup, 'addCredential', {
+      providerId: 'openai', label: 'OpenAI', value: loadApiKeys().openai, authMethod: 'api_key',
+    });
+    expect(added.error ?? null).toBeNull();
+
+    command = spawn(process.execPath, [bridgeBin(), 'run', 'codex', 'exec', 'hello'], {
+      env: { HOME: dir, BYOKY_E2E_DIR: dir, PATH: `${dir}/bin:${path.dirname(process.execPath)}:/usr/bin:/bin` },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    for (const stream of [command.stdout!, command.stderr!]) stream.on('data', (c: Buffer) => { said += c.toString(); });
+    exit = new Promise((resolve) => command.once('exit', resolve));
+  });
+
+  test.afterAll(async () => {
+    command?.kill('SIGKILL');
+    if (wallet) await cleanupWallet(wallet);
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Opens the page the command asked for, and presses its button. */
+  async function openPage(n: number): Promise<{ page: Page; hosts: Set<string> }> {
+    await expect.poll(() => opened().length, { timeout: 15_000, message: said }).toBe(n);
+    const page = await wallet.ctx.newPage();
+    const hosts = new Set<string>();
+    page.on('request', (r) => hosts.add(new URL(r.url()).host));
+    await page.goto(opened()[n - 1]);
+    await page.click('#connect-btn');
+    return { page, hosts };
+  }
+
+  test('starts the tool once the user approved it by name', async () => {
+    const { page, hosts } = await openPage(1);
+    await expect(page).toHaveTitle('Byoky — Connect Codex');
+    await wallet.popup.bringToFront();
+    await expect(wallet.popup.locator('text=Codex · 127.0.0.1:19285').first()).toBeVisible({ timeout: 15_000 });
+    await wallet.popup.click('button:has-text("Approve")');
+
+    await expect.poll(() => fs.existsSync(answer(1)), { timeout: 20_000, message: said }).toBe(true);
+    const { status, body, key } = JSON.parse(fs.readFileSync(answer(1), 'utf8'));
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(JSON.stringify(body)).toContain('OK');
+    expect(key).not.toBe(fs.readFileSync(path.join(dir, '.byoky-bridge', 'token'), 'utf8').trim());
+    expect([...hosts]).toEqual(['127.0.0.1:19285']);
+    expect(said).toContain("Registered Byoky's bridge with Chrome");
+    await page.close();
+  });
+
+  test('a wallet that locks holds the next request until it is unlocked', async () => {
+    const { popup, fakes } = wallet;
+    await internal(popup, 'lock');
+    const before = fakes!.requests.length;
+    fs.writeFileSync(path.join(dir, 'go'), '');
+
+    const { page } = await openPage(2);
+    await popup.bringToFront();
+    await popup.reload();
+    await popup.fill('input[type="password"]', PASSWORD);
+    await popup.click('button:has-text("Unlock")');
+    expect(fs.existsSync(answer(2))).toBe(false);
+    await popup.click('button:has-text("Approve")', { timeout: 15_000 });
+
+    await expect.poll(() => fs.existsSync(answer(2)), { timeout: 20_000, message: said }).toBe(true);
+    expect(JSON.parse(fs.readFileSync(answer(2), 'utf8')).status).toBe(200);
+    // Sent once, not again for having waited.
+    expect(fakes!.requests.length).toBe(before + 1);
+    await page.close();
+  });
+
+  test('the command ends with the tool, with its exit code', async () => {
+    expect(await exit).toBe(3);
+    const { sessions } = await internal<{ sessions: Array<{ appOrigin: string }> }>(wallet.popup, 'getSessions');
+    expect(sessions.map((s) => s.appOrigin)).toEqual(['http://127.0.0.1:19285']);
+  });
+});

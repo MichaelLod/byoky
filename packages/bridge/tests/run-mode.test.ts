@@ -1,0 +1,132 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ConnectOptions } from '../src/connect-mode.js';
+import { anyProgram, runTool, toolKey, TOOLS, type Tool } from '../src/run-mode.js';
+import { LOCAL_TOOLS } from '../../extension/lib/local-tools.js';
+
+// The token file is the user's own; these tests must not make one.
+vi.mock('../src/token.js', () => ({ loadOrCreateToken: () => 'bridge-token' }));
+
+let dir: string;
+let bridge: Server | undefined;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'byoky-run-')); });
+afterEach(() => {
+  bridge?.close();
+  bridge?.closeAllConnections();
+  bridge = undefined;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** A program that writes what it was given, asks its address something, and exits with 7. */
+function program(name = 'tool'): string {
+  const path = join(dir, name);
+  writeFileSync(path, `#!/usr/bin/env node
+const { writeFileSync } = require('node:fs');
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /BYOKY|OPENAI|ANTHROPIC|GEMINI|GOOGLE|OPENCODE/.test(k)));
+const url = process.env.OPENAI_BASE_URL ?? process.env.ANTHROPIC_BASE_URL ?? /base_url="([^"]+)"/.exec(process.argv.join(' '))?.[1];
+const key = process.env.OPENAI_API_KEY ?? process.env.ANTHROPIC_API_KEY ?? process.env.BYOKY_API_KEY;
+fetch(url + '/ask', { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: '{}' }).then(async (r) => {
+  writeFileSync(${JSON.stringify(join(dir, 'seen.json'))}, JSON.stringify({ args: process.argv.slice(2), env, status: r.status, answer: await r.text() }));
+  process.exit(7);
+});
+`);
+  chmodSync(path, 0o755);
+  return path;
+}
+const seen = () => JSON.parse(readFileSync(join(dir, 'seen.json'), 'utf8')) as { args: string[]; env: Record<string, string>; status: number; answer: string };
+
+function startBridge(port: number, providers: string[]): Promise<void> {
+  bridge = createServer((req, res) => {
+    if (req.url === '/health') return void res.end(JSON.stringify({ status: 'ok', providers }));
+    res.end(JSON.stringify({ path: req.url, token: req.headers['x-api-key'] }));
+  });
+  return new Promise((resolve) => bridge!.listen(port, '127.0.0.1', resolve));
+}
+
+/** `tool` on a port of its own, so a bridge running on this computer isn't touched. */
+const isolated = (tool: Tool, port: number): Tool => ({ ...tool, command: program(tool.command.split('/').at(-1)), port, handshakePort: port + 1 });
+const tool = (id: string) => TOOLS.find((t) => t.id === id)!;
+
+describe('run', () => {
+  it('starts Codex on a provider of its own, with the user\'s arguments after', async () => {
+    const connect = vi.fn(async (opts: ConnectOptions) => { await startBridge(opts.port, opts.providers); return { providers: opts.providers }; });
+    const say = vi.fn();
+    const code = await runTool({ tool: isolated(tool('codex'), 29384), args: ['exec', '--json', 'fix "it"'], connect, say, stdio: 'ignore' });
+    expect(code).toBe(7);
+    const { args, env, answer } = seen();
+    expect(args.slice(0, 2)).toEqual(['-c', 'model_provider="byoky"']);
+    expect(args[3]).toMatch(/^model_providers\.byoky=\{name="Byoky",base_url="http:\/\/127\.0\.0\.1:\d+\/openai\/v1",env_key="BYOKY_API_KEY",wire_api="responses"\}$/);
+    expect(args.slice(4)).toEqual(['exec', '--json', 'fix "it"']);
+    expect(args.join(' ')).not.toContain(env.BYOKY_API_KEY);
+    expect(JSON.parse(answer)).toEqual({ path: '/openai/v1/ask', token: 'bridge-token' });
+    expect(connect.mock.calls[0][0]).toMatchObject({ port: 29384, handshakePort: 29385, providers: ['openai'], required: true, appName: 'Codex' });
+    expect(say.mock.calls.flat().join(' ')).toContain('Approve Codex in your Byoky wallet');
+  });
+
+  it('gives the tool neither the bridge token nor a key of another tool', async () => {
+    await startBridge(29484, ['anthropic']);
+    await runTool({ tool: isolated(tool('claude'), 29484), args: [], connect: vi.fn(), stdio: 'ignore' });
+    const { env } = seen();
+    expect(JSON.stringify(env)).not.toContain('bridge-token');
+    expect(env.ANTHROPIC_API_KEY).toBe(toolKey('bridge-token', 'claude'));
+    expect(toolKey('bridge-token', 'codex')).not.toBe(env.ANTHROPIC_API_KEY);
+    expect(env.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/anthropic$/);
+  });
+
+  it('doesn\'t ask again while the bridge still runs for the tool', async () => {
+    await startBridge(29494, ['anthropic']);
+    const connect = vi.fn();
+    await runTool({ tool: isolated(tool('claude'), 29494), args: [], connect, stdio: 'ignore' });
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('starts any program with what the SDKs read, whatever keys the user has set', async () => {
+    vi.stubEnv('OPENAI_API_KEY', 'sk-the-users-own');
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'the-users-own');
+    try {
+      await startBridge(29584, ['openai', 'anthropic']);
+      await runTool({ tool: isolated(anyProgram('agent'), 29584), args: ['--x'], connect: vi.fn(), stdio: 'ignore' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const { env, args } = seen();
+    expect(args).toEqual(['--x']);
+    expect(Object.keys(env).sort()).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL', 'OPENAI_API_KEY', 'OPENAI_BASE_URL']);
+    expect(JSON.stringify(env)).not.toContain('the-users-own');
+  });
+
+  it('sets OpenCode up for every provider without touching its files', () => {
+    const { env } = tool('opencode').launch('http://127.0.0.1:1', 'k');
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT!).provider).toEqual({
+      openai: { options: { baseURL: 'http://127.0.0.1:1/openai/v1', apiKey: 'k' } },
+      anthropic: { options: { baseURL: 'http://127.0.0.1:1/anthropic/v1', apiKey: 'k' } },
+      google: { options: { baseURL: 'http://127.0.0.1:1/gemini/v1beta', apiKey: 'k' } },
+    });
+  });
+
+  it('says how to get a tool that isn\'t installed', async () => {
+    await startBridge(29684, ['openai']);
+    await expect(runTool({ tool: { ...tool('codex'), command: 'byoky-no-such-program', port: 29684 }, args: [], connect: vi.fn(), stdio: 'ignore' }))
+      .rejects.toThrow('npm install -g @openai/codex');
+  });
+
+  it('stops before starting the tool when the user declines', async () => {
+    const connect = vi.fn(async () => { throw new Error('User rejected'); });
+    await expect(runTool({ tool: isolated(tool('codex'), 29784), args: [], connect, stdio: 'ignore' })).rejects.toThrow('User rejected');
+    expect(() => seen()).toThrow();
+  });
+});
+
+describe('the tools\' ports', () => {
+  it('are all different, and the wallet knows them by the same numbers', () => {
+    const all = [...TOOLS, anyProgram('x')];
+    const ports = all.flatMap((t) => [t.port, t.handshakePort]);
+    expect(new Set([...ports, 19282, 19283]).size).toBe(ports.length + 2);
+    expect(Object.fromEntries(all.map((t) => [t.handshakePort, t.name]))).toEqual(
+      Object.fromEntries(Object.entries(LOCAL_TOOLS).filter(([, name]) => name !== 'OpenClaw')),
+    );
+  });
+});

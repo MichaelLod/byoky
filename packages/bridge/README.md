@@ -22,7 +22,25 @@ byoky-bridge install --dev
 byoky-bridge install --extension-id <your-extension-id>
 ```
 
-## Connect (Claude Code / generic CLI)
+## Run a coding tool
+
+```bash
+byoky-bridge run codex
+byoky-bridge run claude --model claude-sonnet-5-6
+byoky-bridge run opencode
+byoky-bridge run -- python agent.py   # any program that uses the OpenAI, Anthropic or Google SDK
+```
+
+This registers the bridge if no browser has it yet, asks for approval in the wallet, and starts the program with its address and key in the environment (Codex: in `-c` flags). Arguments after the name go to the tool, and its exit code comes back. No file of the tool's is changed.
+
+- Each named tool is an app of its own in the wallet, so it can have its own group, model and spending cap.
+- Requests go through a small relay that lives as long as the tool. When the wallet has locked, the session has expired or the browser was restarted, the relay opens the approval page again, holds the request, and sends it once you have approved.
+- The tool's key only works on that relay, while it runs. The tool gets neither your API keys nor the bridge token.
+- With an unpacked build of the extension: `byoky-bridge run --dev codex`.
+
+Desktop apps that aren't started from a terminal don't see the environment. Use `connect` for those.
+
+## Connect (generic)
 
 One command to open the wallet, approve a session, and start the HTTP proxy on `127.0.0.1:19280`:
 
@@ -56,7 +74,7 @@ byoky-bridge connect --port 19280 --providers anthropic
 # comma-separated for multi-provider:
 byoky-bridge connect --providers anthropic,openai
 # serve the approval page on another port (the wallet sees a new app):
-byoky-bridge connect --handshake-port 19291
+byoky-bridge connect --handshake-port 19299
 ```
 
 ## Bridge token
@@ -109,6 +127,8 @@ curl http://127.0.0.1:19280/anthropic/v1/messages \
 | `byoky-bridge install` | Register native messaging host with browsers (`--dev` adds the unpacked build) |
 | `byoky-bridge uninstall` | Remove native messaging registration |
 | `byoky-bridge status` | Check registration status |
+| `byoky-bridge run <tool>` | Start `codex`, `claude` or `opencode` with your wallet behind it |
+| `byoky-bridge run -- <command>` | The same for any other program |
 | `byoky-bridge connect` | Open browser, approve a session, start the proxy on `:19280` |
 | `byoky-bridge token` | Print the bridge token clients use as their API key |
 | `byoky-bridge hermes-setup` | Patch `~/.hermes/config.yaml` so Hermes Agent routes through the bridge (writes the token as `api_key`) |

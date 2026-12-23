@@ -196,6 +196,8 @@ function customToolParameters(tool: Json): unknown {
   };
 }
 
+const MAX_USER_LENGTH = 64;
+
 /**
  * Built-in tools a request can do without: they hold nothing of the app's,
  * unlike a file store or an MCP server, and Codex offers web search with
@@ -547,7 +549,9 @@ function serializeRequest(ctx: TranslationContext, ir: IRRequest): string {
     if (typeof ir.topP === 'number') out.top_p = ir.topP;
   }
   if (typeof ir.stream === 'boolean') out.stream = ir.stream;
-  if (ir.userId) out.user = ir.userId;
+  // Longer is a 400 here (not on Chat Completions), and Claude Code's is.
+  // Left out, not cut: two users could end up with the same one.
+  if (ir.userId && ir.userId.length <= MAX_USER_LENGTH) out.user = ir.userId;
   if (shared.serviceTier) out.service_tier = shared.serviceTier;
   if (shared.promptCacheKey) out.prompt_cache_key = shared.promptCacheKey;
 

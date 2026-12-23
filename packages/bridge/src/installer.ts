@@ -42,6 +42,20 @@ export function getRegistrationStatus(): RegistrationStatus {
   return getRegistrationStatusAt(homedir(), platform());
 }
 
+/**
+ * Registers the host when no browser has a working registration, for a
+ * command that needs one. Returns the browsers it was registered with now.
+ */
+export function ensureRegistered(opts: ManifestOptions = {}): string[] {
+  if (!opts.dev && getRegistrationStatus().registered.length > 0) return [];
+  const { browsers, unsupported } = registerHost(opts);
+  if (unsupported) throw new Error('Byoky Bridge supports macOS and Linux only — Windows isn\'t supported yet.');
+  if (browsers.length === 0) {
+    throw new Error('No supported browser found (Chrome, Chromium, Brave, Edge, Vivaldi or Firefox). Start your browser once, then try again.');
+  }
+  return browsers;
+}
+
 export function install(opts: ManifestOptions = {}): void {
   const result = registerHost(opts);
 

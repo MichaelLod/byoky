@@ -287,7 +287,7 @@ async function launchWallet(label: string, port: number, opts: LaunchOptions = {
       '--password-store=basic',
       // Default mode: nothing leaves the machine. The fakes answer the
       // provider hosts before DNS; anything they don't cover fails here.
-      ...(LIVE ? [] : ['--host-resolver-rules=MAP * 127.0.0.1:9, EXCLUDE localhost']),
+      ...(LIVE ? [] : ['--host-resolver-rules=MAP * 127.0.0.1:9, EXCLUDE localhost, EXCLUDE 127.0.0.1']),
     ],
   });
   const fakes = LIVE ? null : await installFakeProviders(ctx, FAKE_KEYS);

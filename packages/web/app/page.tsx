@@ -431,7 +431,7 @@ const connectTargets: Array<{
   {
     badge: 'CLI & desktop',
     title: 'Terminal tools and agents',
-    desc: '@byoky/bridge is a localhost proxy that hands requests to the extension over native messaging. Works with OpenClaw, Claude Code and Hermes.',
+    desc: '@byoky/bridge is a localhost proxy that hands requests to the extension over native messaging. One command starts Codex, Claude Code or OpenCode with your wallet behind it, each with its own model and cap.',
     flow: [
       { label: 'CLI', sub: 'HTTP' },
       { label: 'Bridge', sub: 'localhost' },
@@ -547,8 +547,8 @@ function OpenClawCTA() {
                 <a href="/openclaw" className="btn btn-primary">
                   Read the 5-minute setup
                 </a>
-                <a href="/claude-code" className="btn btn-secondary">
-                  Claude Code guide
+                <a href="/coding-tools" className="btn btn-secondary">
+                  Codex, Claude Code and more
                 </a>
               </div>
             </div>

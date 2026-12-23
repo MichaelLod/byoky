@@ -166,7 +166,7 @@ export function toNativeMessages(msg: ProxyRequestOut): Array<ProxyRequestOut | 
  * Where clients put the bridge token: wherever their SDK puts an API key.
  * The bridge strips all of these before forwarding.
  */
-const TOKEN_HEADERS = ['x-api-key', 'x-goog-api-key', 'api-key'];
+export const TOKEN_HEADERS = ['x-api-key', 'x-goog-api-key', 'api-key'];
 
 function presentedTokens(req: IncomingMessage): string[] {
   const tokens: string[] = [];
@@ -180,7 +180,7 @@ function presentedTokens(req: IncomingMessage): string[] {
 }
 
 /** Constant-time check; hashing first keeps differing lengths from leaking. */
-function hasValidToken(req: IncomingMessage, token: string): boolean {
+export function hasValidToken(req: IncomingMessage, token: string): boolean {
   const expected = createHash('sha256').update(token).digest();
   return presentedTokens(req).some((presented) =>
     timingSafeEqual(createHash('sha256').update(presented).digest(), expected),
@@ -206,7 +206,7 @@ function hasValidToken(req: IncomingMessage, token: string): boolean {
  *     or clear it. Anything but `none`/`same-origin` came from a document
  *     on another site.
  */
-function isBrowserCrossSiteRequest(req: IncomingMessage): boolean {
+export function isBrowserCrossSiteRequest(req: IncomingMessage): boolean {
   const origin = req.headers['origin'];
   if (typeof origin === 'string' && origin.length > 0) return true;
   const site = req.headers['sec-fetch-site'];
@@ -256,7 +256,7 @@ export function handleProxyResponse(msg: ProxyResponseMessage): void {
         pending.res.end(JSON.stringify({
           error: 'Byoky bridge session expired or revoked',
           code: 'bridge_session_expired',
-          hint: 'Run `byoky-bridge connect` to reconnect the wallet.',
+          hint: 'Run `byoky-bridge connect` to reconnect the wallet. A tool started with `byoky-bridge run` is reconnected by itself.',
         }));
       } else {
         const status = typeof msg.status === 'number' && msg.status >= 400 && msg.status < 600
@@ -497,7 +497,7 @@ export function startProxyServer(config: ProxyConfig): Promise<Server> {
   });
 }
 
-const MAX_BODY_SIZE = 10 * 1024 * 1024; // 10 MB
+export const MAX_BODY_SIZE = 10 * 1024 * 1024; // 10 MB
 const MAX_URI_LENGTH = 8192;
 
 /**
@@ -513,7 +513,7 @@ function encodeBody(body: Buffer): Pick<ProxyRequestOut, 'body' | 'bodyEncoding'
   return { body: body.toString('base64'), bodyEncoding: 'base64' };
 }
 
-function readBody(req: IncomingMessage): Promise<Buffer> {
+export function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;

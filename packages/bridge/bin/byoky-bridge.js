@@ -66,6 +66,35 @@ if (command === 'install' || command === 'uninstall' || command === 'status') {
     console.error(`\n✗ ${(e && e.message) ? e.message : String(e)}`);
     process.exit(1);
   }
+} else if (command === 'run') {
+  // Start a tool with the wallet behind it.
+  //
+  //   byoky-bridge run codex [the tool's own arguments]
+  //   byoky-bridge run -- python agent.py
+  const args = process.argv.slice(3);
+  const dev = args[0] === '--dev';
+  if (dev) args.shift();
+  const [name, ...rest] = args;
+  const { TOOLS, anyProgram, runTool } = await import('../dist/run-mode.js');
+  const tool = name === '--' ? (rest.length > 0 ? anyProgram(rest.shift()) : undefined) : TOOLS.find((t) => t.id === name);
+  if (!tool) {
+    if (name && name !== '--') console.error(`Byoky doesn't know the tool "${name}". For any other program: byoky-bridge run -- ${name}\n`);
+    console.error(`Usage: byoky-bridge run <tool> [arguments]
+       byoky-bridge run -- <command> [arguments]
+
+Tools:
+${TOOLS.map((t) => `  ${t.id.padEnd(10)} ${t.name}`).join('\n')}`);
+    process.exit(1);
+  }
+  try {
+    const { ensureRegistered } = await import('../dist/installer.js');
+    const registered = ensureRegistered({ dev });
+    if (registered.length > 0) console.error(`Registered Byoky's bridge with ${registered.join(', ')}. If the page says it isn't installed, restart the browser once.`);
+    process.exit(await runTool({ tool, args: rest, say: (message) => console.error(message) }));
+  } catch (e) {
+    console.error(`✗ ${(e && e.message) ? e.message : String(e)}`);
+    process.exit(1);
+  }
 } else if (command === 'hermes-setup') {
   // Patch ~/.hermes/config.yaml so Hermes Agent routes through the byoky bridge.
   // Hermes's built-in `anthropic` provider goes direct to api.anthropic.com and
@@ -113,10 +142,12 @@ Commands:
   install        Register native messaging host with browsers (--dev: also allow the unpacked build)
   uninstall      Remove native messaging registration
   status         Check registration status
+  run <tool>     Start codex, claude or opencode with your wallet behind it
+  run -- <cmd>   The same for any program that uses an OpenAI, Anthropic or Google SDK
   connect        Open browser, approve a session, start the HTTP proxy on :19280
   token          Print the bridge token clients send as their API key
   hermes-setup   Patch ~/.hermes/config.yaml so Hermes Agent routes through the bridge
 
 The bridge runs automatically when called by the Byoky extension.
-Use \`connect\` for CLI tools like Claude Code that need the proxy running on demand.`);
+Use \`connect\` for tools you set up yourself, with \`token\` as their API key.`);
 }

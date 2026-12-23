@@ -1,7 +1,8 @@
+import { localToolName } from '../../../lib/local-tools';
 import { isInsecureOrigin } from '../../../lib/origin';
 
 export interface OriginDescription {
-  /** Host with any non-default port ("localhost:3000"), or the raw string if it doesn't parse. */
+  /** Host with any non-default port ("localhost:3000"), behind the name of a known local tool ("Codex · 127.0.0.1:19285"), or the raw string if it doesn't parse. */
   label: string;
   /** Plain http to a host that isn't this machine: anyone on the network path can be the page. */
   insecure: boolean;
@@ -16,7 +17,8 @@ export function describeOrigin(origin: string): OriginDescription {
   try {
     const url = new URL(origin);
     if (!url.host) return { label: origin, insecure: false };
-    return { label: url.host, insecure: isInsecureOrigin(origin) };
+    const tool = localToolName(url);
+    return { label: tool ? `${tool} · ${url.host}` : url.host, insecure: isInsecureOrigin(origin) };
   } catch {
     return { label: origin, insecure: false };
   }

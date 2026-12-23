@@ -476,3 +476,11 @@ describe('an agent\'s prompt on Claude', () => {
     expect(events(streamed(ctx, cached('tool-call.sse'))).find((e) => e.type === 'message_delta')!.usage).toMatchObject({ input_tokens: 32, cache_read_input_tokens: 20 });
   });
 });
+
+describe('the user id of a Claude app', () => {
+  it('goes along when it fits, and is left out when Responses would refuse it', () => {
+    expect(toLuna({ ...CLAUDE_APP, metadata: { user_id: 'u'.repeat(64) } }).user).toBe('u'.repeat(64));
+    // Claude Code's: 176 characters.
+    expect(toLuna({ ...CLAUDE_APP, metadata: { user_id: 'u'.repeat(65) } })).not.toHaveProperty('user');
+  });
+});

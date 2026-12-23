@@ -37,6 +37,14 @@ export interface ConnectOptions {
   providers: string[];
   /** Port the approval page is served on; see DEFAULT_HANDSHAKE_PORT. */
   handshakePort?: number;
+  /** Who asks, on the approval page. */
+  appName?: string;
+  /** Whether every provider has to be there; false takes those the wallet has. */
+  required?: boolean;
+  /** Tells the user where the page is. Defaults to printing it. */
+  announce?: (url: string) => void;
+  /** What the page advises after an error. */
+  onRetryCommand?: string;
   /** Opens the approval page. Defaults to the system browser. */
   openBrowser?: (url: string) => void;
   /** For tests. */
@@ -54,6 +62,8 @@ export interface ConnectResult {
  */
 export const DEFAULT_HANDSHAKE_PORT = 19281;
 
+const DEFAULT_APP_NAME = 'your command-line tool';
+
 /**
  * What `byoky-bridge connect` prints once the bridge listens: set up by the
  * providers the wallet granted, which can be fewer than those requested.
@@ -70,7 +80,7 @@ export function formatConnectSummary(requested: string[], result: ConnectResult)
   }
   if (granted.includes('anthropic')) {
     lines.push(
-      '\nRun Claude Code:',
+      '\nRun Claude Code (or let `byoky-bridge run claude` do all of this):',
       `  export ANTHROPIC_BASE_URL=http://127.0.0.1:${result.port}/anthropic`,
       '  export ANTHROPIC_API_KEY=$(byoky-bridge token)',
       '  claude',
@@ -212,7 +222,8 @@ export function runHandshake(opts: ConnectOptions): Promise<void> {
 
     server.listen(handshakePort, '127.0.0.1', () => {
       const url = `http://127.0.0.1:${handshakePort}`;
-      process.stderr.write(`Open this URL to approve the Claude Code session in your Byoky wallet:\n  ${url}\n`);
+      if (opts.announce) opts.announce(url);
+      else process.stderr.write(`Open this URL to approve ${opts.appName ?? DEFAULT_APP_NAME} in your Byoky wallet:\n  ${url}\n`);
       openBrowser(url);
       timer = setTimeout(() => {
         if (resolved) return;
@@ -277,21 +288,24 @@ function readAuthSdkBundle(): string {
   return authSdkCache;
 }
 
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
 function buildConnectPage(opts: ConnectOptions, nonce: string): string {
   const providersJson = JSON.stringify(
-    opts.providers.map((id) => ({ id, required: true })),
+    opts.providers.map((id) => ({ id, required: opts.required ?? true })),
   );
   const portJson = JSON.stringify(opts.port);
   const nonceJson = JSON.stringify(nonce);
+  const app = escapeHtml(opts.appName ?? DEFAULT_APP_NAME);
+  const retryJson = JSON.stringify(opts.onRetryCommand ?? 'Run byoky-bridge connect again in your terminal.').replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Byoky — Connect Claude Code</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <title>Byoky — Connect ${app}</title>
   <style>
     /* Byoky's brand (docs/brand/README.md): dark, violet, square. */
     :root {
@@ -308,12 +322,12 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
       --phosphor: #A78BFA;
       --green: #4ADE80;
       --red: #F87171;
-      --display: 'Chakra Petch', system-ui, -apple-system, sans-serif;
+      --display: system-ui, -apple-system, sans-serif;
     }
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
     html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
     body {
-      font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+      font-family: system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
       min-height: 100vh;
@@ -412,8 +426,8 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
 </head>
 <body>
   <div class="card">
-    <div class="eyebrow">Claude Code × Byoky</div>
-    <h1>Connect <span class="grad">Claude Code</span></h1>
+    <div class="eyebrow">On this computer</div>
+    <h1>Connect <span class="grad">${app}</span></h1>
     <p class="subtitle">Approve the session in your Byoky wallet. Your keys stay local.</p>
     <div id="status" class="status">
       <span class="dot"></span>
@@ -421,7 +435,7 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
     </div>
     <button id="connect-btn" class="connect-btn" type="button">Connect wallet</button>
     <p class="info">
-      The Byoky extension must be installed in this browser. Your API keys never leave the wallet — Claude Code talks to the local bridge, which asks the extension to inject the credential.
+      The Byoky extension must be installed in this browser. Opened in another one? Copy this page&apos;s address there. Your API keys stay in the wallet: ${app} talks to Byoky&apos;s bridge on this computer, and the wallet makes the calls.
     </p>
   </div>
   <script src="/auth-sdk.js"></script>
@@ -510,7 +524,7 @@ function buildConnectPage(opts: ConnectOptions, nonce: string): string {
           } else {
             // The CLI stops on this error; a retry here would reach nobody.
             await reportDone({ error: msg });
-            setStatus('Error: ' + msg + ' — run byoky-bridge connect again in your terminal.', 'error');
+            setStatus('Error: ' + msg + '. ' + ${retryJson}, 'error');
             btn.style.display = 'none';
           }
         }

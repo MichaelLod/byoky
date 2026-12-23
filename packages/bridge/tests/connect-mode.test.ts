@@ -172,7 +172,7 @@ describe('connect handshake', () => {
 
   it('tells the page to rerun the command after an error instead of offering a retry', async () => {
     const h = await start();
-    expect(h.page.body).toContain('run byoky-bridge connect again in your terminal');
+    expect(h.page.body).toContain('Run byoky-bridge connect again in your terminal');
     await h.post({ nonce: h.nonce });
     await h.done;
   });
@@ -235,6 +235,34 @@ beforeEach(() => {
   process.stderr.write = ((chunk: string | Uint8Array, ...rest: unknown[]) =>
     typeof chunk === 'string' && chunk.startsWith('Open this URL') ? true : (write as (...a: unknown[]) => boolean)(chunk, ...rest)) as typeof process.stderr.write;
   return () => { process.stderr.write = write; };
+});
+
+describe('the approval page', () => {
+  const page = async (opts: { appName?: string; onRetryCommand?: string } = {}) => {
+    const port = await freePort();
+    const announced: string[] = [];
+    const opened: string[] = [];
+    const done = runHandshake({ port: 19280, providers: ['openai'], handshakePort: port, openBrowser: (u) => opened.push(u), announce: (u) => announced.push(u), handshakeTimeoutMs: 500, ...opts });
+    done.catch(() => {});
+    await expect.poll(() => opened.length).toBe(1);
+    const { body } = await send(port, '/');
+    await expect(done).rejects.toThrow('Timed out');
+    return { body, announced, url: `http://127.0.0.1:${port}` };
+  };
+
+  it('names who asks, as text', async () => {
+    const { body, announced, url } = await page({ appName: 'Codex <b>', onRetryCommand: 'Ask </script> again.' });
+    expect(body).toContain('Connect Codex &#60;b&#62;</title>');
+    expect(body).not.toContain('Codex <b>');
+    expect(body).not.toContain('Ask </script>');
+    expect(announced).toEqual([url]);
+  });
+
+  it('loads nothing from another host', async () => {
+    const { body } = await page();
+    expect(body.match(/(?:src|href)="[^"]*"/g)).toEqual(['src="/auth-sdk.js"']);
+    expect(body).not.toMatch(/https?:\/\//);
+  });
 });
 
 // F077: the Claude Code setup was printed whenever anthropic was asked for,

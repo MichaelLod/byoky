@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { platform, tmpdir } from 'node:os';
@@ -12,7 +12,7 @@ import {
   wrapperTarget,
   PUBLISHED_EXTENSION_ID,
 } from '../src/native-manifest.js';
-import { registerHost } from '../src/installer.js';
+import { ensureRegistered, registerHost } from '../src/installer.js';
 
 /** The bridge's own bin script, which the wrapper must run. */
 const BRIDGE_BIN = resolve(dirname(fileURLToPath(import.meta.url)), '../bin/byoky-bridge.js');
@@ -170,5 +170,27 @@ describe('byoky-bridge install', () => {
     const wrapper = JSON.parse(readFileSync(chrome.path, 'utf8')).path;
     expect(wrapperTarget(readFileSync(wrapper, 'utf8'))?.host).toBe(BRIDGE_BIN);
     expect(getRegistrationStatusAt(home, platform())).toEqual({ registered: ['Chrome'], missing: [], broken: [] });
+  });
+});
+
+describe.skipIf(platform() === 'win32')('ensureRegistered', () => {
+  beforeEach(() => { vi.stubEnv('HOME', home); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('says what to do when there is no browser to register with', () => {
+    expect(() => ensureRegistered()).toThrow('Start your browser once, then try again.');
+    expect(existsSync(join(home, 'Library'))).toBe(false);
+  });
+
+  it('registers once, and leaves a working registration alone', () => {
+    const chrome = location(platform(), 'Chrome').path;
+    mkdirSync(dirname(dirname(chrome)), { recursive: true });
+    expect(ensureRegistered()).toEqual(['Chrome']);
+    const written = readFileSync(chrome, 'utf8');
+    expect(ensureRegistered()).toEqual([]);
+    expect(readFileSync(chrome, 'utf8')).toBe(written);
+    // The unpacked build's id is only allowed when asked for.
+    expect(ensureRegistered({ dev: true })).toEqual(['Chrome']);
+    expect(JSON.parse(readFileSync(chrome, 'utf8')).allowed_origins.length).toBeGreaterThan(JSON.parse(written).allowed_origins.length);
   });
 });

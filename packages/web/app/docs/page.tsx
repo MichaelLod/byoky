@@ -327,6 +327,7 @@ In-wallet apps → SDK (createFetch) → Native bridge → iOS / Android app →
         hands each request to the extension over native messaging. See{' '}
         <a href="#bridge" style={{ color: 'var(--phosphor)' }}>Bridge</a>, and the{' '}
         <a href="/openclaw" style={{ color: 'var(--phosphor)' }}>OpenClaw</a>,{' '}
+        <a href="/coding-tools" style={{ color: 'var(--phosphor)' }}>coding tools</a>,{' '}
         <a href="/claude-code" style={{ color: 'var(--phosphor)' }}>Claude Code</a> and{' '}
         <a href="/hermes-agent" style={{ color: 'var(--phosphor)' }}>Hermes</a> guides.
       </p>
@@ -1566,7 +1567,19 @@ function Bridge() {
 
       <Code lang="text">{`CLI App → HTTP → Bridge (localhost:19280) → Native Messaging → Extension → LLM API`}</Code>
 
-      <h3>Setup</h3>
+      <h3>Start a tool</h3>
+      <Code lang="bash">{`npm install -g @byoky/bridge
+byoky-bridge run codex                 # or claude, opencode
+byoky-bridge run -- python agent.py    # any program that uses the OpenAI, Anthropic or Google SDK`}</Code>
+      <p>
+        <code>run</code> registers the bridge, asks for approval in the wallet and starts the program
+        with the address and a key in its environment. It changes no files. Each named tool is an
+        app of its own in the wallet, with its own group and cap. If the wallet locks while the
+        program runs, its next request waits until the user has unlocked. See the{' '}
+        <a href="/coding-tools" style={{ color: 'var(--phosphor)' }}>coding tools guide</a>.
+      </p>
+
+      <h3>Set a tool up yourself</h3>
       <Code lang="bash">{`npm install -g @byoky/bridge
 byoky-bridge install   # register native messaging host (macOS, Linux)
 byoky-bridge connect   # approve a session, start the proxy on 127.0.0.1:19280

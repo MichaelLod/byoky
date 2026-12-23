@@ -8,6 +8,15 @@ describe('describeOrigin (F093)', () => {
     expect(describeOrigin('http://localhost:8080').label).toBe('localhost:8080');
   });
 
+  it('names the tools of `byoky-bridge run`, with their address', () => {
+    expect(describeOrigin('http://127.0.0.1:19285')).toEqual({ label: 'Codex · 127.0.0.1:19285', insecure: false });
+    // Not these: another host, another scheme, another port.
+    expect(describeOrigin('http://localhost:19285').label).toBe('localhost:19285');
+    expect(describeOrigin('https://127.0.0.1:19285').label).toBe('127.0.0.1:19285');
+    expect(describeOrigin('http://127.0.0.1.evil.example:19285').label).toBe('127.0.0.1.evil.example:19285');
+    expect(describeOrigin('http://127.0.0.1:19284').label).toBe('127.0.0.1:19284');
+  });
+
   it('drops a default port', () => {
     expect(describeOrigin('https://example.com:443').label).toBe('example.com');
     expect(describeOrigin('http://example.com:80').label).toBe('example.com');
