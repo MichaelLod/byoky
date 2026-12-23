@@ -27,10 +27,14 @@ touch_sensor() {
   "$ADB" emu finger remove >/dev/null
 }
 
+# Empty while the phone is too busy to describe its screen, as a freshly
+# started one is: no reason to stop.
 screen() {
-  "$ADB" shell uiautomator dump /data/local/tmp/window.xml >/dev/null 2>&1 || true
-  "$ADB" shell cat /data/local/tmp/window.xml 2>/dev/null | tr '>' '\n'
+  "$ADB" shell uiautomator dump /data/local/tmp/window.xml >/dev/null 2>&1 || return 0
+  "$ADB" shell cat /data/local/tmp/window.xml 2>/dev/null | tr '>' '\n' || true
 }
+
+open_enrollment() { "$ADB" shell am start -W -a android.settings.FINGERPRINT_ENROLL >/dev/null || true; }
 
 enroll() {
   local finger="${1:-1}" before want page button x y
@@ -42,7 +46,7 @@ enroll() {
   fi
   # Or it goes on where an earlier walk stopped.
   "$ADB" shell am force-stop com.android.settings
-  "$ADB" shell am start -W -a android.settings.FINGERPRINT_ENROLL >/dev/null
+  open_enrollment
   for _ in $(seq 1 60); do
     if [ "$(count)" = "$want" ]; then
       "$ADB" shell input keyevent KEYCODE_HOME
@@ -50,20 +54,28 @@ enroll() {
       return 0
     fi
     page="$(screen)"
-    if grep -q 'password_entry' <<<"$page"; then
-      "$ADB" shell input text "$PIN"
-      "$ADB" shell input keyevent KEYCODE_ENTER
+    if [ -z "$page" ]; then
       sleep 1
       continue
     fi
-    # The pages before the sensor: scroll to the end, agree, start.
-    button="$(grep -iE 'text="(more|i agree|agree|next|start|continue)"' <<<"$page" | grep 'clickable="true"' | head -1 || true)"
+    if grep -q 'password_entry' <<<"$page"; then
+      "$ADB" shell input text "$PIN" || true
+      "$ADB" shell input keyevent KEYCODE_ENTER || true
+      sleep 1
+      continue
+    fi
+    # The pages before the sensor: scroll to the end, agree, start. "Wait" is
+    # for a phone that says an app isn't responding.
+    button="$(grep -iE 'text="(more|i agree|agree|next|start|continue|wait)"' <<<"$page" | grep 'clickable="true"' | head -1 || true)"
     if [ -n "$button" ]; then
       read -r x y < <(sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' <<<"$button" | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
-      "$ADB" shell input tap "$x" "$y"
+      "$ADB" shell input tap "$x" "$y" || true
       sleep 1
+    elif ! grep -q 'package="com.android.settings"' <<<"$page"; then
+      # Just after the start the home screen can come up over it.
+      open_enrollment
     else
-      touch_sensor "$finger"
+      touch_sensor "$finger" || true
     fi
   done
   echo "Could not enroll a fingerprint; the screen shows:" >&2
