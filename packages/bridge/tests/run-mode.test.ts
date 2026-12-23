@@ -3,7 +3,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConnectOptions } from '../src/connect-mode.js';
+import { PageOpenError, type ConnectOptions } from '../src/connect-mode.js';
 import { anyProgram, runTool, toolKey, TOOLS, type Tool } from '../src/run-mode.js';
 import { LOCAL_TOOLS } from '../../extension/lib/local-tools.js';
 
@@ -71,9 +71,47 @@ describe('run', () => {
     await runTool({ tool: isolated(tool('claude'), 29484), args: [], connect: vi.fn(), stdio: 'ignore' });
     const { env } = seen();
     expect(JSON.stringify(env)).not.toContain('bridge-token');
-    expect(env.ANTHROPIC_API_KEY).toBe(toolKey('bridge-token', 'claude'));
-    expect(toolKey('bridge-token', 'codex')).not.toBe(env.ANTHROPIC_API_KEY);
     expect(env.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/anthropic$/);
+    // It asks the user about every key it hasn't seen.
+    expect(env.ANTHROPIC_API_KEY).toBe(toolKey('bridge-token', tool('claude')));
+  });
+
+  it('gives every other tool a new key on each run', async () => {
+    await startBridge(29474, ['openai']);
+    const keys: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      await runTool({ tool: isolated(tool('codex'), 29474), args: [], connect: vi.fn(), stdio: 'ignore' });
+      expect(seen().status).toBe(200);
+      keys.push(seen().env.BYOKY_API_KEY);
+    }
+    expect(keys[0]).toMatch(/^byoky-[\w-]{43}$/);
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
+  it('waits for the approval another terminal is asking for already', async () => {
+    let approved = false;
+    let asked = 0;
+    // The bridge's session ended; the other terminal's page gets it back.
+    bridge = createServer((req, res) => {
+      if (req.url === '/health') return void res.end(JSON.stringify({ status: 'ok', providers: ['openai'] }));
+      if (approved) return void res.end('answered');
+      asked++;
+      res.writeHead(401).end(JSON.stringify({ code: 'bridge_session_expired' }));
+    });
+    await new Promise<void>((resolve) => bridge!.listen(29464, '127.0.0.1', resolve));
+    const page = createServer((_req, res) => res.end('approve me'));
+    await new Promise<void>((resolve) => page.listen(29465, '127.0.0.1', resolve));
+    const connect = vi.fn(async () => { throw new PageOpenError('Port 29465 is already in use'); });
+    const run = runTool({ tool: isolated(tool('codex'), 29464), args: [], connect, stdio: 'ignore' });
+    await vi.waitFor(() => expect(connect).toHaveBeenCalled(), 10_000);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(asked).toBe(1);
+    approved = true;
+    page.close();
+    page.closeAllConnections();
+    expect(await run).toBe(7);
+    expect(seen()).toMatchObject({ status: 200, answer: 'answered' });
+    expect(connect).toHaveBeenCalledTimes(1);
   });
 
   it('doesn\'t ask again while the bridge still runs for the tool', async () => {

@@ -1354,9 +1354,11 @@ function Errors() {
       <p>
         When the user has set a spending cap for your app in their wallet and it runs out, requests
         fail with HTTP 429 and <code>code: 'QUOTA_EXCEEDED'</code>. A cap is a number of tokens, or
-        dollars per calendar month, which the wallet estimates from list prices. Under a dollar cap a
-        model without a known price is refused the same way. The message says which it was and when a
-        monthly cap starts again. Surface this to the user rather than retrying:
+        dollars per calendar month, which the wallet estimates from list prices. Under a dollar cap,
+        requests whose price the wallet doesn&apos;t know are refused the same way: models it has no
+        price for, images, and options that cost extra, such as a priority service tier. The message
+        says what it was, or when a monthly cap starts again. Surface this to the user rather than
+        retrying:
       </p>
       <Code lang="typescript">{`const fetch = session.createFetch('anthropic');
 const res = await fetch(url, { method: 'POST', headers, body });

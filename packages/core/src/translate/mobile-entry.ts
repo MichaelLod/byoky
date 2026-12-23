@@ -46,7 +46,7 @@ import { installURLFallback } from './url-fallback.js';
 import { modelsForProvider, findModel } from '../models.js';
 import { chatModels, modelListRequest as _modelListRequest, parseModelsList } from '../list-models.js';
 import { autoRouteModelFor as _autoRouteModelFor } from '../routing.js';
-import { costOf as _costOf } from '../cost.js';
+import { costOf as _costOf, requestPricing as _requestPricing } from '../cost.js';
 import type { TokenUsage } from '../proxy-utils.js';
 import type { AuthMethod } from '../types.js';
 import {
@@ -294,6 +294,18 @@ interface MobileBridge {
   costOf(usageJson: string, providerId: string, model: string | null, authMethod: string, atMs: number): string | null;
 
   /**
+   * What the price of a request depends on (core requestPricing), as JSON:
+   * `{"model":"..."}`, with `"free":true` for a model list or a token count,
+   * or `"unpriced":"..."` when it has no known price whatever its model, which
+   * completes "Byoky doesn't know the price of ...". Pass the request as it
+   * goes to the provider, after routing. `encoded` is true for a body that
+   * isn't plain text. A free request costs nothing; for an unpriced one don't
+   * call costOf. Under a dollar cap, refuse what is unpriced and what costOf
+   * has no price for.
+   */
+  requestPricing(method: string, url: string, body: string | null, encoded: boolean): string;
+
+  /**
    * Point a request at the model a group pins within the app's own family
    * (a model override or same-family swap) and fit it to that model's
    * request rules. Mirrors `rewriteRequestModel` in the translate layer.
@@ -470,6 +482,9 @@ const bridge: MobileBridge = {
   costOf(usageJson, providerId, model, authMethod, atMs) {
     const cost = _costOf(JSON.parse(usageJson) as TokenUsage, { providerId, model: model ?? undefined, authMethod: authMethod as AuthMethod }, new Date(atMs));
     return cost && JSON.stringify(cost);
+  },
+  requestPricing(method, url, body, encoded) {
+    return JSON.stringify(_requestPricing({ method, url, body: body ?? undefined, ...(encoded ? { bodyEncoding: 'base64' as const } : {}) }));
   },
   rewriteRequestModel(dstProviderId, url, body, model) {
     return orRefusal(() => _rewriteRequestModel({ dstProviderId, dstModel: model, url }, body));

@@ -62,16 +62,37 @@ The user SHALL be able to set a dollar cap per app that applies to each calendar
 - **WHEN** an app close to its cap sends several requests at the same time
 - **THEN** the estimated cost of running requests counts towards the cap
 
+#### Scenario: The backup costs more than the first key
+- **WHEN** a request goes to the group's backup
+- **THEN** the backup's estimated cost is held before it is called
+- **AND** a backup the cap has no room for isn't called, and the app gets the first key's error
+
+#### Scenario: Request cancelled
+- **WHEN** the app, or a tool on the computer, cancels a request before its reply starts
+- **THEN** it is charged the estimated cost of the call that was running, the backup's included
+
 #### Scenario: Token limit and dollar cap
 - **WHEN** an app has both, and either is reached
 - **THEN** its requests are refused
 
-### Requirement: A dollar cap can't be bypassed with an unpriced model
-While an app has a dollar cap, the wallet MUST refuse its requests to a model without a known price, and say that a token limit can be used for that model instead.
+### Requirement: A dollar cap can't be bypassed with an unpriced request
+The wallet MUST price the request it sends to the provider, not what the app wrote. While an app has a dollar cap, the wallet MUST refuse its requests without a known price, name the model or the reason, and say that a token limit can be used instead. Only model lists and token counts, which no provider charges for, are exempt.
 
 #### Scenario: Capped app asks for an unknown model
 - **WHEN** an app with a dollar cap requests a model that has no price
 - **THEN** the request is refused with a message that names the model
+
+#### Scenario: The wallet can't tell what it costs
+- **WHEN** an app with a dollar cap sends a body the wallet can't read, a request that names no model, a batch, an image or a reply made in the background
+- **THEN** the request is refused
+
+#### Scenario: Option that costs extra
+- **WHEN** an app with a dollar cap asks for a faster service tier, a fast mode or a region, or for a tier the wallet doesn't know
+- **THEN** the request is refused with a message that names the option
+
+#### Scenario: Two models in one request
+- **WHEN** a request to Gemini's own API names one model in its address and another in its body
+- **THEN** the price is that of the one in the address, which is the one that answers
 
 ### Requirement: Spending totals are protected
 The extension MUST protect monthly spending totals and dollar caps with the same integrity check as token usage and limits. Wallets from before this change MUST open without being paused.

@@ -54,3 +54,4 @@ No stored data changes. Undoing the change is a release with `dialectForModel` r
 - `-pro` and `-codex` models answer Chat Completions with a 404 ("This is not a chat model"), so they always go to Responses.
 - Codex (0.179.0) sends its tools in an `additional_tools` item of the conversation, in namespaces, some as free-form `custom` tools, and offers `web_search` unless told not to. Refusing that one would have refused Codex, so optional tools are left out with a note to the model.
 - Without caching, a four-turn Codex session on Claude Haiku 5.5 paid for 49,666 input tokens in full; with it for 10, plus 12,986 written to the cache and 36,670 read from it, about 60% less.
+- OpenClaw 2026.5.6 with the plugin's settings (`api: openai-responses`) read, edited and answered on GPT-6 Luna in four requests; its install scanner (2026.3.24) reports nothing critical.

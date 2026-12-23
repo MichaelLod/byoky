@@ -29,4 +29,4 @@
 ## 5. Whole-system check
 
 - [x] 5.1 e2e: the fake provider answers 429, the app gets the backup's answer, the next request skips the first key, and the app's usage counts one request each time
-- [ ] 5.2 Live: an app whose key is refused gets its answer from another real provider
+- [x] 5.2 Live: an app whose key is refused gets its answer from another real provider

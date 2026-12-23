@@ -303,7 +303,7 @@ function sortedEntries<T>(map: Record<string, T>): Array<[string, T]> {
 /**
  * What the routing MAC covers: the epoch and every field the wallet uses, in
  * order. A backup or a dollar cap is added only where there is one, so what
- * versions before 1.3.0 signed still verifies.
+ * versions before 1.2.0 signed still verifies.
  */
 function routingMacInput(state: RoutingState, epoch: number): string {
   return JSON.stringify([

@@ -111,6 +111,20 @@ describe('form fields have names, not just placeholders (F064)', () => {
     expect(form.querySelector('label:not([for])')).toBeNull();
   });
 
+  it('an app\'s spending says when some of the month\'s requests aren\'t in it', async () => {
+    const entry = (over: Record<string, unknown>) => ({ id: Math.random().toString(36), sessionId: 's1', appOrigin: 'https://chat.example', providerId: 'openai', url: '', method: 'POST', status: 200, timestamp: Date.now(), inputTokens: 10, outputTokens: 1, ...over });
+    const note = 'Without some of this month’s requests';
+    bg.handlers.getAllowances = () => ({ allowances: [{ origin: 'https://chat.example', monthlyLimit: 5_000_000 }], usage: {}, spend: { 'https://chat.example': 120_000 } });
+    const lastMonth = Date.now() - 40 * 86_400_000;
+    bg.handlers.getRequestLog = () => ({ log: [entry({ cost: 120_000 }), entry({ covered: 'local' }), entry({ timestamp: lastMonth }), entry({ appOrigin: 'https://other.example' })] });
+    const container = await openConnectedApps();
+    expect(container.textContent).toContain('≈ $0.12 this month');
+    expect(container.textContent).not.toContain(note);
+    bg.handlers.getRequestLog = () => ({ log: [entry({ cost: 120_000 }), entry({})] });
+    await run(() => useWalletStore.getState().refreshData());
+    expect(container.textContent).toContain(note);
+  });
+
   it('the credential rename field', async () => {
     view = await mount(App);
     const card = [...view.container.querySelectorAll('.credential-card')].find((c) => c.textContent?.includes('Work'))!;

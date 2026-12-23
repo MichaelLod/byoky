@@ -21,7 +21,7 @@
 
 - [x] 3.1 Add `dialectForModel` and use it for translated and pinned requests; tests cover GPT-6 with and without tools, GPT-5.5, Groq and Azure
 - [x] 3.2 Extension: page path and command-line path accept Responses requests for routing; background tests cover both, and an unrouted request is unchanged byte for byte
-- [ ] 3.3 Add shared vectors for source and destination styles; core, Swift and Kotlin tests read them
+- [x] 3.3 Add shared vectors for source and destination styles; core, Swift and Kotlin tests read them
 - [x] 3.4 Extend the bundle's context builder with the URL and sync the bundle; a bundle test passes
 - [ ] 3.5 iOS and Android: use the bundle's URL and context; unit tests and the in-wallet browser tests pass
 - [x] 3.6 Mark the GPT-6 models as able to use tools; the warning when moving an app no longer appears for them
@@ -30,7 +30,7 @@
 
 ## 4. OpenClaw and docs
 
-- [ ] 4.1 Switch the plugin's OpenAI entry to `openai-responses` and add the GPT-6 models; the OpenClaw e2e flow runs a tool call on one, and the plugin scan passes
+- [x] 4.1 Switch the plugin's OpenAI entry to `openai-responses` and add the GPT-6 models; the OpenClaw e2e flow runs a tool call on one, and the plugin scan passes
 - [x] 4.2 Update `/docs` and the SDK README with a Responses example and the list of refused features; the docs snippet tests pass
 
 ## 5. Whole-system check

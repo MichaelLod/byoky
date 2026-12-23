@@ -16,7 +16,8 @@ export function backupDraft(group: Group | undefined, credentials: CredentialMet
   const backup = group?.backup;
   if (!backup) return { credentialId: '', model: '', leavesDevice: false };
   const credentialId = backup.credentialId ?? credentials.find((c) => c.providerId === backup.providerId && c.authMethod === 'api_key')?.id ?? '';
-  return { credentialId, model: backup.model ?? '', leavesDevice: true };
+  // Read when it was saved, if it applied to the group then.
+  return { credentialId, model: backup.model ?? '', leavesDevice: leavesDevice(group.providerId, backup.providerId) };
 }
 
 /** Why the draft can't be saved for a group on `providerId`, or the backup to save (null: none). */
@@ -36,8 +37,10 @@ const needsModel = (backupProvider: string, providerId: string) => backupProvide
 const leavesDevice = (providerId: string, backupProvider: string) => isLocalServerProvider(providerId) && !isLocalServerProvider(backupProvider);
 
 /** The part of the group editor that picks what serves requests the group's own key can't. */
-export function BackupFields({ providerId, credentialId, credentials, draft, onChange }: {
+export function BackupFields({ providerId, credentialId, model, credentials, draft, onChange }: {
   providerId: string;
+  /** The group's own model; empty for the one the app asks for. */
+  model: string;
   /** The group's own key; empty for any of the provider's. */
   credentialId: string;
   credentials: CredentialMeta[];
@@ -57,7 +60,8 @@ export function BackupFields({ providerId, credentialId, credentials, draft, onC
   const key = keys.find((c) => c.id === draft.credentialId);
   const gone = !!draft.credentialId && !credentials.some((c) => c.id === draft.credentialId);
   const required = !!key && needsModel(key.providerId, providerId);
-  const routingDefault = key && key.providerId !== providerId ? autoRouteModelFor(key.providerId) : undefined;
+  // What routing takes without one (core's resolveBackupRoute).
+  const defaultModel = key && (key.providerId === providerId ? model : autoRouteModelFor(key.providerId));
 
   return (
     <>
@@ -98,7 +102,7 @@ export function BackupFields({ providerId, credentialId, credentials, draft, onC
           <div id={`${uid}-backup-model-hint`} className="card-subtitle" style={{ marginTop: '4px' }}>
             {required
               ? `${nameOf(key.providerId)} needs to know which model to use.`
-              : routingDefault ? `Leave empty for ${routingDefault}.` : 'Leave empty for the model the app asks for.'}
+              : `Leave empty for ${defaultModel || 'the model the app asks for'}.`}
           </div>
         </div>
       )}

@@ -28,7 +28,7 @@ import {
   detectRequestCapabilities,
   computeAllowanceCheck,
   costOf,
-  hasPrice,
+  requestedModel,
   spendMonth,
   shouldEstimateUsage,
   isModelPinnableRequest,
@@ -63,10 +63,8 @@ import {
   LimitedKeys,
   UpstreamRefusal,
   applyResponseTranslation,
-  calledWith,
   buildResponseStreamRewriter,
   fetchWithBackup,
-  loggedModel,
   prepareUpstream,
   rebaseOntoCredential,
   translateErrorBody,
@@ -956,15 +954,8 @@ export default defineBackground(() => {
       // The request as logged and charged, and who answered it: both follow
       // the call that served it (below).
       let appRequest: ProxyRequest = msg;
-      let call = calledWith(sessionProvider, credential, msg);
-
-      // Check the token allowance and hold what this request may use in one
-      // step, so a burst of parallel requests can't all pass the check.
-      const reservation = await checkAndReserveAllowance(session.appOrigin, msg.providerId, msg, calledWith(sessionProvider, credential, msg));
-      if (!reservation.allowed) {
-        await refuse(429, 'QUOTA_EXCEEDED', reservation.reason);
-        return;
-      }
+      let call: PricedCall | undefined;
+      let reservation: Reservation | undefined;
       let logEntryId: string | undefined;
       let responseStatus = 0;
       let responseContentType = '';
@@ -974,7 +965,7 @@ export default defineBackground(() => {
       // Counts the reply, once, however often it is asked to.
       let usageRecorded: Promise<void> | undefined;
       const recordUsage = (entryId: string, chunks: string[]) =>
-        (usageRecorded ??= recordProxyUsage(session.appOrigin, appRequest, call, entryId, responseStatus, responseContentType, chunks.join(''), streamComplete));
+        (usageRecorded ??= recordProxyUsage(session.appOrigin, appRequest, call!, entryId, responseStatus, responseContentType, chunks.join(''), streamComplete));
       // Until the response is through and counted: a slow upstream (a
       // reasoning model, a long non-streamed answer) sends nothing for a while.
       const releaseWorker = holdWorker();
@@ -996,6 +987,15 @@ export default defineBackground(() => {
           appRequest = called.appUrl === msg.url ? msg : { ...msg, url: called.appUrl };
         };
         use(upstream);
+
+        // Check the app's limits and hold what this request may use in one
+        // step, so a burst of parallel requests can't all pass the check.
+        const checked = await checkAndReserveAllowance(session.appOrigin, msg.providerId, msg, upstream.call);
+        if (!checked.allowed) {
+          await refuse(429, 'QUOTA_EXCEEDED', checked.reason);
+          return;
+        }
+        reservation = checked;
 
         // OAuth tokens for Anthropic route through the bridge (Node.js) to bypass TLS fingerprint detection.
         // Setup tokens require the Claude Code system prompt + Claude-Code-shaped tool names.
@@ -1034,7 +1034,7 @@ export default defineBackground(() => {
         // went upstream, so nothing is charged; finally only releases the hold.
         if (upstreamAbort.signal.aborted) return;
         fetchSent = true;
-        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, msg, { pricedOnly: reservation.capped }), limitedKeys, upstreamAbort.signal);
+        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, msg, checked), limitedKeys, upstreamAbort.signal, use);
         use(served.upstream);
         const { response } = served;
         const { translation } = served.upstream;
@@ -1172,13 +1172,13 @@ export default defineBackground(() => {
         try {
           if (logEntryId && responseChunks) {
             await recordUsage(logEntryId, responseChunks);
-          } else if (fetchSent && upstreamAbort.signal.aborted) {
+          } else if (fetchSent && call && upstreamAbort.signal.aborted) {
             // Cancelled before the response headers (for a non-streaming
             // reply that's until generation ends): the provider still bills.
             await chargeCancelledRequest(session, appRequest, call);
           }
         } catch { /* usage bookkeeping must not break the response */ }
-        reservation.release();
+        reservation?.release();
         releaseWorker();
       }
     };
@@ -2337,7 +2337,7 @@ export default defineBackground(() => {
       return;
     }
 
-    const call: PricedCall = { providerId: msg.providerId, model: loggedModel(msg), authMethod: 'oauth' };
+    const call: PricedCall = { providerId: msg.providerId, model: requestedModel(msg), authMethod: 'oauth' };
     let bridgeResponded = false;
     let status = 0;
     let contentType = '';
@@ -2986,7 +2986,7 @@ export default defineBackground(() => {
               if (!outputTokens) outputTokens = Math.ceil(responseChars / 4);
             }
             const logId = await logRequest(session, appRequest, status);
-            await updateLogEntry(logId, { inputTokens, outputTokens, model: loggedModel(appRequest), covered: 'subscription' });
+            await updateLogEntry(logId, { inputTokens, outputTokens, model: requestedModel(appRequest), covered: 'subscription' });
             browser.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: 'usageUpdated' }).catch(() => {});
             await addUsage(session.appOrigin, providerId, (inputTokens ?? 0) + (outputTokens ?? 0));
           };
@@ -2998,7 +2998,7 @@ export default defineBackground(() => {
         } else {
           // Older bridges don't report back; log what is known now.
           reservation.release();
-          const model = loggedModel(appRequest);
+          const model = requestedModel(appRequest);
           logRequest(session, appRequest, 200).then((logId) => {
             if (model) updateLogEntry(logId, { model });
           });
@@ -3030,13 +3030,20 @@ export default defineBackground(() => {
       let responseStatus = 0;
       let responseContentType = '';
       let complete = false;
+      let fetchSent = false;
       const chunks: string[] = [];
+      const use = (called: Upstream) => {
+        upstream = called;
+        appRequest = loggedAs(called);
+      };
       try {
+        // The client hung up already: nothing sent, nothing charged.
+        if (signal.aborted) return;
+        fetchSent = true;
         // `signal` stops the upstream call when the client hangs up; the
         // finally below still charges what it used.
-        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, request, { fitToModel: true, pricedOnly: reservation.capped }), limitedKeys, signal);
-        upstream = served.upstream;
-        appRequest = loggedAs(upstream);
+        const served = await fetchWithBackup(upstream, () => prepareBackup(sessionProvider, request, reservation, { fitToModel: true }), limitedKeys, signal, use);
+        use(served.upstream);
         const { response } = served;
         const { translation } = upstream;
         responseStatus = response.status;
@@ -3148,6 +3155,9 @@ export default defineBackground(() => {
         if (logEntryId) {
           await recordProxyUsage(session.appOrigin, appRequest, upstream.call, logEntryId, responseStatus, responseContentType, chunks.join(''), complete)
             .catch(() => {});
+        } else if (fetchSent && signal.aborted) {
+          // Cancelled before the response headers, as on the page path.
+          await chargeCancelledRequest(session, appRequest, upstream.call).catch(() => {});
         }
         reservation.release();
       }
@@ -3335,17 +3345,14 @@ export default defineBackground(() => {
   // Keys that answered 429, left alone for a while when there is a backup.
   const limitedKeys = new LimitedKeys();
 
-  /** The call for the backup of `sp`'s group; null without a usable one. */
-  async function prepareBackup(sp: SessionProvider, req: AppRequest, opts: {
-    fitToModel?: boolean;
-    /** The app has a dollar cap, which only a model with a known price can be held to. */
-    pricedOnly?: boolean;
-  }): Promise<Upstream | null> {
+  /** The call for the backup of `sp`'s group; null without a usable one, or when the app's cap has no room for it. */
+  async function prepareBackup(sp: SessionProvider, req: AppRequest, reservation: Reservation, opts: { fitToModel?: boolean } = {}): Promise<Upstream | null> {
     const route = sp.backup;
     if (!route) return null;
     const credential = (await getStoredCredentials()).find((c) => c.id === route.credentialId);
-    if (!credential || (opts.pricedOnly && !hasPrice(calledWith(route, credential, req), new Date()))) return null;
-    return prepareUpstream(req, route, credential, await decryptCredentialKey(credential), opts);
+    if (!credential) return null;
+    const upstream = prepareUpstream(req, route, credential, await decryptCredentialKey(credential), opts);
+    return await reservation.cover(upstream.call) ? upstream : null;
   }
 
   async function logRequest(
@@ -3446,7 +3453,7 @@ export default defineBackground(() => {
     if (loggedRefusals.has(key)) return;
     loggedRefusals.set(key, now);
     const entryId = await logRequest(session, req, status, message);
-    const model = loggedModel(req);
+    const model = requestedModel(req);
     if (model) await updateLogEntry(entryId, { model });
     browser.runtime.sendMessage({ type: 'BYOKY_INTERNAL', action: 'usageUpdated' }).catch(() => {});
   }
@@ -3547,23 +3554,54 @@ export default defineBackground(() => {
   // ... and what they may cost, per app.
   const reservedSpend = new Map<string, number>();
 
-  function reserve(origin: string, providerId: string, tokens: number, microDollars: number): () => void {
-    reservedSpend.set(origin, (reservedSpend.get(origin) ?? 0) + microDollars);
+  /** What one request holds until its usage is counted. */
+  interface Reservation {
+    /**
+     * Hold what `call`, the backup's, may cost, if that is more: the first
+     * key may have cost nothing. False when the app's cap leaves no room, or
+     * can't be kept because the call has no known price; then it mustn't run.
+     */
+    cover(call: PricedCall): Promise<boolean>;
+    release(): void;
+  }
+
+  function reserve(origin: string, providerId: string, tokens: number, microDollars: number) {
+    let held = 0;
+    const hold = (amount: number) => {
+      const total = (reservedSpend.get(origin) ?? 0) + amount - held;
+      if (total > 0) reservedSpend.set(origin, total);
+      else reservedSpend.delete(origin);
+      held = amount;
+    };
+    hold(microDollars);
     const app = reservedTokens.get(origin) ?? new Map<string, number>();
     reservedTokens.set(origin, app);
     app.set(providerId, (app.get(providerId) ?? 0) + tokens);
     let released = false;
-    return () => {
+    const release = () => {
       if (released) return;
       released = true;
       const left = (app.get(providerId) ?? 0) - tokens;
       if (left > 0) app.set(providerId, left);
       else app.delete(providerId);
       if (app.size === 0) reservedTokens.delete(origin);
-      const spend = (reservedSpend.get(origin) ?? 0) - microDollars;
-      if (spend > 0) reservedSpend.set(origin, spend);
-      else reservedSpend.delete(origin);
+      hold(0);
     };
+    return {
+      release,
+      /** What the app's other running requests hold. */
+      others: () => (reservedSpend.get(origin) ?? 0) - held,
+      raise: (amount: number) => { if (!released && amount > held) hold(amount); },
+    };
+  }
+
+  /** What `origin` has spent this month, counted or still to be written. */
+  function spentThisMonth(origin: string, stored: SpendTotals): number {
+    const of = (totals: SpendTotals) => {
+      const month = spendThisMonth(totals);
+      return Object.hasOwn(month, origin) ? month[origin] : 0;
+    };
+    return of(stored) + of(pendingSpend);
   }
 
   /**
@@ -3579,7 +3617,7 @@ export default defineBackground(() => {
     providerId: string,
     req: ProxyRequest,
     call: PricedCall,
-  ): Promise<{ allowed: true; release: () => void; capped: boolean } | { allowed: false; reason: string }> {
+  ): Promise<({ allowed: true } & Reservation) | { allowed: false; reason: string }> {
     const now = new Date();
     const estimate = estimateRequest(req);
     const cost = costOf(estimate, call, now);
@@ -3597,22 +3635,26 @@ export default defineBackground(() => {
           inputTokens: tokens,
           outputTokens: 0,
         }));
-        const spent = (totals: SpendTotals) => {
-          const month = spendThisMonth(totals);
-          return Object.hasOwn(month, origin) ? month[origin] : 0;
-        };
         const check = computeAllowanceCheck(allowance, entries, providerId, {
-          microDollars: spent(spend) + spent(pendingSpend) + (reservedSpend.get(origin) ?? 0),
-          // A request that names no model (a model list) costs nothing.
-          ...(cost === null && call.model ? { unpricedModel: call.model } : {}),
+          microDollars: spentThisMonth(origin, spend) + (reservedSpend.get(origin) ?? 0),
+          ...(cost === null ? { unpriced: call.unpriced ?? call.model } : {}),
           resetsOn: new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString('en-US', { month: 'long', day: 'numeric' }),
         });
         if (!check.allowed) return { allowed: false as const, reason: check.reason ?? 'Token allowance exceeded' };
       }
+      const held = reserve(origin, providerId, estimate.inputTokens + estimate.outputTokens, cost?.microDollars ?? 0);
       return {
         allowed: true as const,
-        release: reserve(origin, providerId, estimate.inputTokens + estimate.outputTokens, cost?.microDollars ?? 0),
-        capped: allowance?.monthlyLimit !== undefined,
+        release: held.release,
+        cover: (other: PricedCall) => serializedStorage(async () => {
+          const now = await loadWalletState(key);
+          if (now.routing.hold) return false;
+          const otherCost = costOf(estimate, other, new Date());
+          const limit = now.routing.allowances.find((a) => a.origin === origin)?.monthlyLimit;
+          if (limit !== undefined && (otherCost === null || spentThisMonth(origin, now.spend) + held.others() >= limit)) return false;
+          held.raise(otherCost?.microDollars ?? 0);
+          return true;
+        }),
       };
     });
   }
@@ -3622,7 +3664,7 @@ export default defineBackground(() => {
     const { inputTokens, outputTokens } = estimateRequest(req);
     const cost = costOf({ inputTokens, outputTokens }, call, new Date());
     const logEntryId = await logRequest(session, req, 499);
-    await updateLogEntry(logEntryId, { inputTokens, outputTokens, model: loggedModel(req), ...loggedCost(cost) });
+    await updateLogEntry(logEntryId, { inputTokens, outputTokens, model: requestedModel(req), ...loggedCost(cost) });
     await addUsage(session.appOrigin, req.providerId, inputTokens + outputTokens, cost);
   }
 
@@ -3683,7 +3725,7 @@ export default defineBackground(() => {
     responseText: string,
     complete: boolean,
   ) {
-    const model = loggedModel(req);
+    const model = requestedModel(req);
     const ok = status >= 200 && status < 300;
     const parsed = ok ? parseUsage(call.providerId, responseText) : undefined;
     let inputTokens = parsed?.inputTokens;

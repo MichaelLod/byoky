@@ -530,6 +530,15 @@ describe('local OpenAI-compatible servers (F032)', () => {
       .toBe('http://localhost:11434/v1/chat/completions');
     expect(rewriteProxyUrl('lm_studio', 'qwen', true, 'http://127.0.0.1:1234/'))
       .toBe('http://127.0.0.1:1234/v1/chat/completions');
+    // As LM Studio shows its address, and behind a path of the user's own.
+    expect(rewriteProxyUrl('lm_studio', 'qwen', false, 'http://localhost:1234/v1')).toBe('http://localhost:1234/v1/chat/completions');
+    expect(rewriteProxyUrl('ollama', 'llama3.1', false, 'http://localhost:11434/v1/')).toBe('http://localhost:11434/v1/chat/completions');
+    expect(rewriteProxyUrl('ollama', 'llama3.1', false, 'http://localhost:80/ai')).toBe('http://localhost:80/ai/v1/chat/completions');
+    expect(rewriteProxyUrl('ollama', 'llama3.1', false, 'http://localhost:80/dev1')).toBe('http://localhost:80/dev1/v1/chat/completions');
+    for (const base of ['https://x.openai.azure.com', 'https://x.openai.azure.com/openai', 'https://x.openai.azure.com/openai/v1']) {
+      expect(rewriteProxyUrl('azure_openai', 'mine', false, base)).toBe('https://x.openai.azure.com/openai/v1/chat/completions');
+      expect(rewriteProxyUrl('azure_openai', 'mine', false, base, 'openai-responses')).toBe('https://x.openai.azure.com/openai/v1/responses');
+    }
     expect(rewriteProxyUrl('ollama', 'llama3.1', false)).toBeNull();
     expect(rewriteProxyUrl('ollama', 'llama3.1', false, 'http://192.168.1.5:11434')).toBeNull();
   });

@@ -234,7 +234,7 @@ describe('security invariants', () => {
       const proxySection = bg.slice(bg.indexOf("if (port.name !== 'byoky-proxy') return;"), bg.indexOf('// --- Helpers ---'));
       expect(proxySection).toContain('upstreamAbort.abort()');
       // Handed to the call and to the backup's, which pass it to fetch.
-      expect(proxySection).toMatch(/fetchWithBackup\([^;]*upstreamAbort\.signal\);/);
+      expect(proxySection).toMatch(/fetchWithBackup\([^;]*upstreamAbort\.signal, use\);/);
       const upstream = readFile('packages/extension/lib/upstream.ts');
       expect(upstream).toMatch(/return fetch\(upstream\.url, \{[^}]*\bsignal \}\);/);
       expect(upstream.match(/fetchUpstream\(\w+, signal\)/g)).toHaveLength(2);

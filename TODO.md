@@ -59,13 +59,15 @@ too.
 
 ---
 
-## Models without checked rules
+## Gemini 4: two things to look at
 
-Gemini 4 (Argon, Carbon, Hydrogen, Neon, Helium) is not in
-`packages/core/src/models.ts`: Google's free quota barely covers it, so nobody
-has checked what it refuses. (Hydrogen answered a plain request, sampling and
-a JSON schema on 2026-12-22.) Users whose key lists it can pick it already.
-`pnpm models:check` names it until it is added there.
+- Carbon and Neon have no free tier, so only Hydrogen and Helium were tried
+  live (2026-12-23). Carbon's output limit is 32,768 in Google's API and
+  65,536 on its page; `models.ts` has the lower one.
+- From 12 January 2027 Google charges 1.25 times the input price for tokens
+  written to the cache. `models.ts` has the price, but nobody knows yet how a
+  reply reports them. Until `parseUsage` reads that field, estimates for new
+  long prompts are up to a fifth too low.
 
 ---
 

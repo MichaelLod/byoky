@@ -7,9 +7,9 @@
  */
 
 import { spawn } from 'node:child_process';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { constants } from 'node:os';
-import { runConnect, type ConnectOptions } from './connect-mode.js';
+import { PageOpenError, runConnect, type ConnectOptions } from './connect-mode.js';
 import { startRelay } from './relay.js';
 import { loadOrCreateToken } from './token.js';
 
@@ -32,6 +32,8 @@ export interface Tool {
   port: number;
   /** The approval page's port. The wallet knows the tool by it. */
   handshakePort: number;
+  /** It asks the user about every key it hasn't seen (see toolKey). */
+  keepsKey?: true;
   launch(url: string, key: string): Launch;
 }
 
@@ -69,6 +71,7 @@ export const TOOLS: readonly Tool[] = [
     // The ones `connect` has always used, so a cap or group set up there stays.
     port: 19280,
     handshakePort: 19281,
+    keepsKey: true,
     launch: (url, key) => {
       const { ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN } = sdkEnvironment(url, key);
       return { env: { ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN }, args: [] };
@@ -128,12 +131,13 @@ export function anyProgram(command: string): Tool {
 }
 
 /**
- * The tool's key. The same on every run, because Claude Code asks the user
- * about one it hasn't seen, and of no use without a run: only its relay
- * takes it.
+ * The key a run gives its tool; only that run's relay takes it. A new one
+ * each time, except for a tool that asks the user about every key it hasn't
+ * seen: that gets the same one again.
  */
-export function toolKey(token: string, toolId: string): string {
-  return `byoky-${createHmac('sha256', token).update(`run:${toolId}`).digest('base64url')}`;
+export function toolKey(token: string, tool: Pick<Tool, 'id' | 'keepsKey'>): string {
+  const secret = tool.keepsKey ? createHmac('sha256', token).update(`run:${tool.id}`).digest() : randomBytes(32);
+  return `byoky-${secret.toString('base64url')}`;
 }
 
 export interface RunOptions {
@@ -169,21 +173,35 @@ export async function runTool({ tool, args, say = () => {}, connect = runConnect
     say(`Connected: ${providers.join(', ')}.`);
   }
 
+  const key = toolKey(token, tool);
   const relay = await startRelay({
     bridgePort: tool.port,
     token,
-    key: toolKey(token, tool.id),
+    key,
     // The tool has the terminal now, so nothing is printed.
     reconnect: async (down) => {
       for (let i = 0; down && i < 8; i++) {
         await new Promise((resolve) => setTimeout(resolve, 250));
         if (await isConnected(tool, token)) return;
       }
-      await connect({ ...wallet, announce: () => {}, handshakeTimeoutMs: AWAY_TIMEOUT_MS });
+      const deadline = Date.now() + AWAY_TIMEOUT_MS;
+      for (;;) {
+        try {
+          await connect({ ...wallet, announce: () => {}, handshakeTimeoutMs: AWAY_TIMEOUT_MS });
+          return;
+        } catch (err) {
+          // The same tool in another terminal is asking already, and its
+          // approval counts for this one too.
+          if (!(err instanceof PageOpenError) || Date.now() > deadline) throw err;
+        }
+        do await new Promise((resolve) => setTimeout(resolve, 500));
+        while (Date.now() < deadline && await isPageOpen(tool));
+        if (await isConnected(tool, token)) return;
+      }
     },
   });
   try {
-    return await launch(tool, relay.port, toolKey(token, tool.id), args, stdio);
+    return await launch(tool, relay.port, key, args, stdio);
   } finally {
     relay.close();
   }
@@ -195,6 +213,15 @@ async function isConnected(tool: Tool, token: string): Promise<boolean> {
     const res = await fetch(`http://127.0.0.1:${tool.port}/health`, { headers: { 'x-api-key': token }, signal: AbortSignal.timeout(2_000) });
     const { providers } = await res.json() as { providers?: unknown };
     return Array.isArray(providers) && tool.providers.some((p) => providers.includes(p));
+  } catch {
+    return false;
+  }
+}
+
+async function isPageOpen(tool: Tool): Promise<boolean> {
+  try {
+    await fetch(`http://127.0.0.1:${tool.handshakePort}/`, { signal: AbortSignal.timeout(2_000) });
+    return true;
   } catch {
     return false;
   }

@@ -5,6 +5,7 @@ import {
   jsonResponse,
   connectApproved,
   requestLog,
+  senderFor,
   type CredentialSpec,
 } from './helpers/background-harness';
 
@@ -31,7 +32,7 @@ const KEYS: CredentialSpec[] = [
   { id: 'g1', providerId: 'groq', key: 'gsk-G' },
 ];
 
-async function wallet(monthlyLimit?: number, extra: Record<string, unknown> = {}, start = DECEMBER) {
+async function wallet(monthlyLimit?: number, extra: Record<string, unknown> = {}, start = DECEMBER, keys = KEYS) {
   let now = start.getTime();
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   // `new Date()` reads the real clock, not Date.now.
@@ -43,13 +44,13 @@ async function wallet(monthlyLimit?: number, extra: Record<string, unknown> = {}
     }
   });
   const h = await startBackground({
-    local: await walletStorage(KEYS, {
+    local: await walletStorage(keys, {
       ...(monthlyLimit === undefined ? {} : { tokenAllowances: [{ origin: APP, monthlyLimit }] }),
       ...extra,
     }),
   });
   await h.unlock();
-  const { payload } = await connectApproved(h, APP, { providers: KEYS.map((k) => ({ id: k.providerId })) });
+  const { payload } = await connectApproved(h, APP, { providers: keys.map((k) => ({ id: k.providerId })) });
   const send = async (providerId: string, url: string, body: object) => {
     const { meta, error } = await h.proxy(APP, { sessionKey: payload.sessionKey, providerId, url, body: JSON.stringify(body) }).result;
     return { status: (meta?.status ?? error?.status) as number, error: error?.error as { code: string; message: string } | undefined };
@@ -166,6 +167,112 @@ describe('background: an app with a monthly dollar cap', () => {
     await h.internal('resetAppUsage', { origin: APP });
     expect(await spent()).toBe(0);
     expect((await ask()).status).toBe(200);
+  });
+});
+
+// What an app can do to be charged less than its requests cost, or nothing.
+describe('background: a dollar cap an app tries to get around', () => {
+  const CHAT = 'https://api.openai.com/v1/chat/completions';
+  const DEAR = { model: 'gpt-6-astra', max_completion_tokens: 100_000, messages: [{ role: 'user', content: 'hi' }] };
+  const dear = () => jsonResponse({
+    id: 'c', object: 'chat.completion', model: 'gpt-6-astra', choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 100_000, completion_tokens: 100_000 },
+  });
+  const inGroup = (group: Record<string, unknown>) => ({
+    groups: [{ id: 'default', name: 'Default', providerId: '', createdAt: 1 }, { id: 'g', name: 'g', createdAt: 1, ...group }], appGroups: { [APP]: 'g' },
+  });
+  const hangs = (_url: unknown, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+  });
+  const sessionKeyOf = async (h: Awaited<ReturnType<typeof wallet>>['h']) =>
+    (await h.session!.get('_sessions') as { _sessions: Array<[string, unknown]> })._sessions[0][0];
+
+  it.each([
+    ['an encoded body', CHAT, { body: btoa(JSON.stringify(DEAR)), bodyEncoding: 'base64' }, 'a request it can\'t read'],
+    ['a stored prompt', 'https://api.openai.com/v1/responses', { body: '{"prompt":{"id":"pmpt_1"}}' }, 'a request that names no model'],
+    ['a background reply', 'https://api.openai.com/v1/responses', { body: '{"model":"gpt-6-luna","input":"hi","background":true}' }, 'replies made in the background'],
+    ['a dearer tier', CHAT, { body: JSON.stringify({ ...DEAR, service_tier: 'priority' }) }, 'the "priority" service tier'],
+    ['an image', 'https://api.openai.com/v1/images/generations', { body: '{"model":"gpt-image-2","prompt":"x"}' }, 'this kind of request'],
+  ])('can\'t use %s', async (_name, url, request, why) => {
+    const { h } = await wallet(DOLLAR);
+    const { error } = await h.proxy(APP, { sessionKey: await sessionKeyOf(h), providerId: 'openai', url, ...request }).result;
+    expect(error).toMatchObject({ status: 429, error: { code: 'QUOTA_EXCEEDED' } });
+    expect(error?.error.message).toContain(`doesn't know the price of ${why}`);
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it('is charged for a body padded past the size the log reads', async () => {
+    const { h, spent } = await wallet(DOLLAR);
+    h.fetch.mockImplementation(async () => dear());
+    await h.proxy(APP, { sessionKey: await sessionKeyOf(h), providerId: 'openai', url: CHAT, body: JSON.stringify(DEAR) + ' '.repeat(10_485_760) }).result;
+    expect(await spent()).toBeGreaterThan(DOLLAR);
+  });
+
+  it('is charged for the model in Gemini\'s URL, whatever the body says', async () => {
+    const { h, spent } = await wallet(5 * DOLLAR, {}, DECEMBER, [...KEYS, { id: 'gem', providerId: 'gemini', key: 'AIza-G' }]);
+    h.fetch.mockImplementation(async () => jsonResponse({ candidates: [], usageMetadata: { promptTokenCount: 100_000, candidatesTokenCount: 50_000 } }));
+    const sessionKey = await sessionKeyOf(h);
+    await h.proxy(APP, { sessionKey, providerId: 'gemini', url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent', body: '{"model":"gemini-2.5-flash","contents":[]}' }).result;
+    expect(await spent()).toBe(125_000 + 500_000);
+  });
+
+  it('can\'t send its own model past the one its group sets', async () => {
+    const { h } = await wallet(undefined, inGroup({ providerId: 'openai', model: 'gpt-6-luna' }));
+    h.fetch.mockImplementation(async () => dear());
+    const sessionKey = await sessionKeyOf(h);
+    const { error } = await h.proxy(APP, { sessionKey, providerId: 'openai', url: CHAT, body: btoa(JSON.stringify(DEAR)), bodyEncoding: 'base64' }).result;
+    expect(error).toMatchObject({ status: 400, error: { code: 'ROUTING_UNSUPPORTED' } });
+    expect(h.fetch).not.toHaveBeenCalled();
+    // An escaped URL is the same endpoint to the provider.
+    await h.proxy(APP, { sessionKey, providerId: 'openai', url: 'https://api.openai.com/v1/chat/%63ompletions', body: JSON.stringify(DEAR) }).result;
+    expect(JSON.parse((h.fetch.mock.calls[0][1] as RequestInit).body as string).model).toBe('gpt-6-luna');
+  });
+
+  const LOCAL: CredentialSpec[] = [...KEYS, { id: 'l1', providerId: 'ollama', key: '', baseUrl: 'http://localhost:11434' }];
+  const LOCAL_FIRST = inGroup({ providerId: 'ollama', model: 'llama3', backup: { providerId: 'openai', credentialId: 'o1', model: 'gpt-6-astra' } });
+  const isLocal = (url: unknown) => String(url).includes('11434');
+
+  it('is held to it by a dear backup behind a free first key, also in parallel', async () => {
+    const { h, send, spent } = await wallet(DOLLAR, LOCAL_FIRST, DECEMBER, LOCAL);
+    const waiting: Array<() => void> = [];
+    h.fetch.mockImplementation((url: unknown) => (isLocal(url) ? Promise.reject(new TypeError('down')) : new Promise((resolve) => waiting.push(() => resolve(dear())))));
+    const all = Array.from({ length: 10 }, () => send('openai', CHAT, DEAR));
+    await h.until(() => waiting.length === 1);
+    // The others are answered while the first still holds what it may cost.
+    const refused = await Promise.race(all);
+    expect(refused.status).toBe(502);
+    waiting[0]();
+    expect((await Promise.all(all)).map((r) => r.status).sort()).toEqual([200, ...Array(9).fill(502)]);
+    expect(waiting).toHaveLength(1);
+    expect(await spent()).toBeGreaterThan(DOLLAR);
+  });
+
+  it('is charged for the backup when it hangs up while that works', async () => {
+    const { h, spent } = await wallet(100 * DOLLAR, LOCAL_FIRST, DECEMBER, LOCAL);
+    h.fetch.mockImplementation((url: unknown, init: RequestInit) => (isLocal(url) ? Promise.reject(new TypeError('down')) : hangs(url, init)));
+    const { port } = h.proxy(APP, { sessionKey: await sessionKeyOf(h), providerId: 'openai', url: CHAT, body: JSON.stringify(DEAR) });
+    await h.until(() => h.fetch.mock.calls.length === 2);
+    port.close();
+    await h.until(() => requestLog(h)[0]?.cost !== undefined);
+    expect(await spent()).toBeGreaterThan(DOLLAR);
+  });
+
+  it('is charged for a local tool\'s request that ends before the reply starts', async () => {
+    const { h, spent } = await wallet(100 * DOLLAR);
+    h.fetch.mockImplementation(hangs);
+    h.nativeHost = (msg, conn) => {
+      if (msg.type === 'ping') conn.reply({ type: 'pong' });
+      if (msg.type === 'start-proxy') conn.reply({ type: 'proxy-started' });
+    };
+    const sessionKey = await sessionKeyOf(h);
+    await h.internal('startBridgeProxy', { sessionKey, port: 19280 }, senderFor(APP));
+    const bridge = h.nativeConnections.find((c) => c.fromExtension.some((m) => m.type === 'start-proxy'))!;
+    bridge.reply({ type: 'proxy_http', requestId: 'b1', sessionKey, providerId: 'openai', url: CHAT, method: 'POST', headers: {}, body: JSON.stringify(DEAR) });
+    await h.until(() => h.fetch.mock.calls.length === 1);
+    bridge.crash();
+    await h.until(() => requestLog(h)[0]?.cost !== undefined);
+    expect(requestLog(h)[0]).toMatchObject({ status: 499 });
+    expect(await spent()).toBeGreaterThan(DOLLAR);
   });
 });
 

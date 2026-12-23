@@ -18,6 +18,13 @@ A group SHALL be able to name one backup key or provider. Without one, the walle
 - **THEN** the app receives the first key's error
 - **AND** the group shows that its backup is missing
 
+### Requirement: The backup's model
+A backup SHALL be able to name its own model. Without one, another key of the group's provider MUST get the group's model, and another provider the one routing uses for it; a provider without such a model MUST be given one before the group can be saved.
+
+#### Scenario: Second key of the same provider
+- **WHEN** a group is set to a model and its backup is another key of the same provider without a model
+- **THEN** the backup answers with the group's model
+
 ### Requirement: Failures that use the backup
 The wallet SHALL use the backup when the first key's provider can't be reached, or answers with status 401, 402, 403, 429 or any status from 500 to 599. It MUST NOT use it for other errors, or when the app cancelled the request.
 
@@ -57,6 +64,10 @@ When a group that uses a local model server is given a cloud provider as its bac
 #### Scenario: Cloud backup for a local group
 - **WHEN** the user picks an OpenAI key as the backup of a group that uses Ollama
 - **THEN** the wallet explains that prompts go to OpenAI when Ollama doesn't answer, and saves only after confirmation
+
+#### Scenario: Group with a cloud backup becomes local
+- **WHEN** the user changes the provider of a group that has an OpenAI backup from Anthropic to Ollama
+- **THEN** the wallet asks for the same confirmation before saving
 
 ### Requirement: Limits hold across both keys
 A request that uses the backup SHALL count once against the app's limits, with the tokens of the answer the app received. An app over its limit MUST be refused before either key is used.

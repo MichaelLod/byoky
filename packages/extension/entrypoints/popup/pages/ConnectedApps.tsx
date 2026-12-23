@@ -12,6 +12,7 @@ import {
   detectAppCapabilities,
   capabilityGaps,
   capabilityLabel,
+  spendMonth,
   findModel,
   modelsForProvider,
   autoRouteModelFor,
@@ -20,7 +21,7 @@ import {
 import { describeOrigin } from '../utils/origin';
 import { useFormInUse } from '../hooks/useFormInUse';
 import { parseTokenLimit } from '../utils/token-limit';
-import { dollarField, estimated, parseDollars } from '../utils/cost';
+import { dollarField, estimated, parseDollars, sumCosts } from '../utils/cost';
 
 function timeAgo(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
@@ -170,6 +171,8 @@ export function ConnectedApps() {
     const spent = appSpend[origin] ?? 0;
     const cap = allowance?.monthlyLimit;
     const capReached = cap != null && spent >= cap;
+    const now = new Date();
+    const unpriced = sumCosts(requestLog.filter((e) => e.appOrigin === origin && spendMonth(new Date(e.timestamp)) === spendMonth(now))).unpriced > 0;
     return (
       <>
         <div className="allowance-section">
@@ -203,6 +206,9 @@ export function ConnectedApps() {
               <span className="allowance-used">{estimated(spent)} this month</span>
               {cap != null && <span className={`allowance-limit ${capReached ? 'over' : ''}`}>/ {formatDollars(cap)}</span>}
             </div>
+          )}
+          {unpriced && (spent > 0 || cap != null) && (
+            <div className="card-subtitle">Without some of this month&rsquo;s requests: Byoky doesn&rsquo;t know their price.</div>
           )}
           {cap != null && (
             <div className="allowance-bar">
@@ -805,6 +811,8 @@ function GroupForm({
           onChange={(e) => {
             setProviderId(e.target.value);
             setCredentialId('');
+            // Asked again: it was about the other provider.
+            setBackup((b) => ({ ...b, leavesDevice: false }));
           }}
         >
           {Object.values(PROVIDERS).map((p) => (
@@ -862,7 +870,7 @@ function GroupForm({
           {modelInfo ?? (typedModel ? UNKNOWN_MODEL_HINT : modelHint)}
         </div>
       </div>
-      <BackupFields providerId={providerId} credentialId={credentialId} credentials={credentials} draft={backup} onChange={setBackup} />
+      <BackupFields providerId={providerId} credentialId={credentialId} model={typedModel} credentials={credentials} draft={backup} onChange={setBackup} />
       {error && <FormError id={`${uid}-error`}>{error}</FormError>}
       <div style={{ display: 'flex', gap: '8px' }}>
         <button className="btn btn-primary btn-sm" onClick={handleSave} disabled={!canSave}>Save</button>

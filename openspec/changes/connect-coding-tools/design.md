@@ -10,7 +10,7 @@
 
 **A relay per run, in front of the bridge.** The tool talks to `127.0.0.1:<free port>` in the `byoky-bridge run` process, which passes requests on to the bridge. It holds each request until the reply has started, so a request that finds the session gone can be sent again after the user has unlocked. Doing this in the bridge isn't possible: the browser starts and stops it.
 
-**A key per tool, not the bridge token.** The tool gets a key derived from the bridge token and the tool's name (HMAC), and the relay accepts only that. What a tool logs or hands to its children is then useless once the run ends. It must stay the same between runs, because Claude Code asks the user to approve a key it hasn't seen.
+**A key per tool, not the bridge token.** The tool gets a random key, new for each run, and the relay accepts only that. What a tool logs or hands to its children is then useless once the run ends. Claude Code asks the user to approve a key it hasn't seen, so it gets the same one each time, derived from the bridge token and its name (HMAC): a program left over from an earlier run could use it while a later one lasts.
 
 **A fixed pair of ports per tool.** The approval page's port is the app's identity in the wallet: Claude Code keeps 19281, which `connect` has always used. The wallet shows these by name next to the address ("Codex · 127.0.0.1:19285"), because the address is what it really checks.
 

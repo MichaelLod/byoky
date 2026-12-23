@@ -1,0 +1,6 @@
+Keep working when a key runs out, and see what your apps cost.
+• Backup keys: a second key answers when the first is over its limit or its provider is down.
+• Estimated costs in dollars, and a monthly cap for each app.
+• Unlock your phone's wallet with your face or fingerprint, and choose when it locks.
+• More apps can be moved between providers, and AI agents cost less there.
+• Fixed: streamed answers failed in some newer apps.
