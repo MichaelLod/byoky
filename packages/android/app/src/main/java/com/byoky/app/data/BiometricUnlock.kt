@@ -16,7 +16,7 @@ enum class BiometricNotice(val turnedOff: Boolean, val message: String) {
     FAILED(true, "Unlocking with your fingerprint or face stopped working and was turned off. Enter your master password. You can turn it on again in Settings."),
     PASSWORD_DUE(false, "It's been two weeks since you entered your master password. Enter it now, so you don't forget it: nobody can reset it."),
     CLOCK_SET_BACK(false, "This phone's clock was set back. Enter your master password to continue."),
-    NOT_RECOGNIZED(false, "Your fingerprint or face wasn't recognized. Enter your master password."),
+    NOT_RECOGNIZED(false, "Your fingerprint or face wasn't accepted. Enter your master password."),
 }
 
 /**
@@ -56,6 +56,14 @@ class BiometricUnlock(
 
     /** The biometrics changed since the key was made; it can never be used again. */
     class KeyInvalidatedException(cause: Throwable? = null) : Exception("Biometrics changed", cause)
+
+    /**
+     * The key wants biometrics and didn't get them for this use. After a
+     * prompt that succeeded this happens on Android 16 when the sensor was
+     * locked out: the prompt asks for the phone's PIN, goes on, and the
+     * Keystore counts the PIN for this use, which the key doesn't accept.
+     */
+    class NotAuthenticatedException(cause: Throwable) : Exception("Not authenticated", cause)
 
     sealed class Release {
         class Password(val value: String) : Release()
@@ -104,7 +112,7 @@ class BiometricUnlock(
         forgotten++
         _enabled.value = false
         _notice.value = null
-        store.write(mapOf(SEALED to null, TURNED_OFF to null))
+        store.write(mapOf(SEALED to null, TURNED_OFF to null, REFUSED to null))
         // Without the sealed password the key opens nothing, should a
         // failing Keystore keep it.
         try { box.deleteKey() } catch (_: Exception) {}
@@ -137,10 +145,21 @@ class BiometricUnlock(
                 // Another wallet's password (reset by a version that doesn't
                 // know this entry) would only count as a wrong attempt here.
                 .also { require(it.getString("wallet") == wallet) { "Another wallet" } }
+        } catch (e: NotAuthenticatedException) {
+            // Once can happen with a good key. Again, with no success in
+            // between, is a phone where this doesn't work.
+            if (store.read(REFUSED) != null) {
+                turnOff(e)
+            } else {
+                store.write(mapOf(REFUSED to "1"))
+                _notice.value = BiometricNotice.NOT_RECOGNIZED
+            }
+            return Release.Refused
         } catch (e: Exception) {
             turnOff(e)
             return Release.Refused
         }
+        if (store.read(REFUSED) != null) store.write(mapOf(REFUSED to null))
         val age = now() - secret.getLong("enteredAt")
         val due = when {
             // A clock set back would stretch the 14 days.
@@ -195,7 +214,7 @@ class BiometricUnlock(
         val why = if (error is KeyInvalidatedException) BiometricNotice.CHANGED else BiometricNotice.FAILED
         _enabled.value = false
         _notice.value = why
-        store.write(mapOf(SEALED to null, TURNED_OFF to why.name))
+        store.write(mapOf(SEALED to null, TURNED_OFF to why.name, REFUSED to null))
         try { box.deleteKey() } catch (_: Exception) {}
     }
 
@@ -211,6 +230,7 @@ class BiometricUnlock(
 
         const val SEALED = "biometric_unlock"
         const val TURNED_OFF = "biometric_unlock_off"
+        const val REFUSED = "biometric_unlock_refused"
 
         /**
          * Why this phone can't unlock Byoky with biometrics, or null when it

@@ -118,18 +118,17 @@ class BiometricUnlockEmulatorTest {
     fun anotherFingerOpensNothingAndThePasswordStillWorks() {
         turnOnAndLock()
         compose.onNode(useFingerprint).performClick()
-        repeat(2) {
-            Thread.sleep(1_500)
-            Fingerprints.touch(Fingerprints.NOT_ENROLLED)
-        }
         Thread.sleep(1_500)
-        assertEquals(WalletStatus.LOCKED, wallet.status.value)
+        Fingerprints.touch(Fingerprints.NOT_ENROLLED)
+        Thread.sleep(1_500)
         Fingerprints.leavePrompt()
         // The button is back once the prompt is gone.
         compose.waitUntil(10_000) { compose.onAllNodes(useFingerprint and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("cancelling needs no explanation", null, wallet.biometricNotice.value)
+        assertEquals(WalletStatus.LOCKED, wallet.status.value)
 
         assertEquals("a fingerprint counted as a password attempt", 0, attempts())
-        assertTrue("one wrong finger turned it off", wallet.biometricUnlock.value)
+        assertTrue("a wrong finger turned it off", wallet.biometricUnlock.value)
         compose.onNode(field("Master password")).performScrollTo().performTextInput(password)
         compose.onNode(field("Master password")).performImeAction()
         waitFor("the unlock") { wallet.isUnlocked }

@@ -13,7 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -45,10 +44,7 @@ class KeystoreSecretBoxTest {
         val sealed = box.seal(secret)
 
         val cipher = box.openingCipher()
-        val error = assertThrows(GeneralSecurityException::class.java) { box.open(cipher, sealed) }
-
-        val chain = generateSequence<Throwable>(error) { it.cause }.joinToString(" / ")
-        assertTrue(chain, chain.contains("not authenticated", ignoreCase = true))
+        assertThrows(BiometricUnlock.NotAuthenticatedException::class.java) { box.open(cipher, sealed) }
     }
 
     @Test

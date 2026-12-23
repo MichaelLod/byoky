@@ -1,9 +1,12 @@
 package com.byoky.app.data
 
 import android.os.Build
+import android.security.KeyStoreException
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -79,7 +82,11 @@ class KeystoreSecretBox(private val alias: String = ALIAS) : BiometricUnlock.Sec
 
     override fun open(cipher: Cipher, sealed: ByteArray): ByteArray {
         require(sealed.size > WRAPPED_BYTES + IV_BYTES) { "Invalid sealed secret" }
-        val dataKey = cipher.doFinal(sealed, 0, WRAPPED_BYTES)
+        val dataKey = try {
+            cipher.doFinal(sealed, 0, WRAPPED_BYTES)
+        } catch (e: GeneralSecurityException) {
+            throw if (isNotAuthenticated(e)) BiometricUnlock.NotAuthenticatedException(e) else e
+        }
         try {
             return Cipher.getInstance(AES).run {
                 init(
@@ -92,6 +99,14 @@ class KeystoreSecretBox(private val alias: String = ALIAS) : BiometricUnlock.Sec
         } finally {
             dataKey.fill(0)
         }
+    }
+
+    private fun isNotAuthenticated(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(16).any {
+        it is UserNotAuthenticatedException ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && it is KeyStoreException &&
+                it.numericErrorCode == KeyStoreException.ERROR_USER_AUTHENTICATION_REQUIRED) ||
+            // The class above is hidden before Android 13; its message was the same.
+            it.message.orEmpty().contains("user not authenticated", ignoreCase = true)
     }
 
     override fun deleteKey() = keyStore().deleteEntry(alias)

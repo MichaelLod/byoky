@@ -248,6 +248,41 @@ class BiometricUnlockTest {
         assertNothingStored()
     }
 
+    /**
+     * The key refused although the prompt succeeded, as after a detour over
+     * the phone's PIN: the password this time, and off when it goes on.
+     */
+    @Test
+    fun oneRefusalAfterThePromptIsForgivenTwoTurnItOff() {
+        val refused = BiometricUnlock.NotAuthenticatedException(GeneralSecurityException())
+        fun BiometricUnlock.unlockRefused() {
+            val cipher = openingCipher()!!
+            box.useError = refused
+            assertEquals(Release.Refused, release(cipher, wallet))
+            box.useError = null
+        }
+        biometric.enable(password, wallet)
+        biometric.unlockRefused()
+        assertTrue("one refusal turned it off", biometric.enabled.value)
+        assertEquals(BiometricNotice.NOT_RECOGNIZED, biometric.notice.value)
+        biometric.passwordTyped(password, wallet)
+        assertNull(biometric.notice.value)
+
+        // A success in between starts over.
+        assertEquals(password, biometric.unlock())
+        biometric.unlockRefused()
+        assertTrue(biometric.enabled.value)
+
+        // The password doesn't, nor does a restart: broken hardware stays broken.
+        biometric.passwordTyped(password, wallet)
+        val again = relaunched()
+        again.unlockRefused()
+        assertFalse(again.enabled.value)
+        assertEquals(BiometricNotice.FAILED, again.notice.value)
+        again.passwordTyped(password, wallet)
+        assertNothingStored()
+    }
+
     @Test
     fun aDamagedEntryTurnsItOff() {
         for (damaged in listOf("", "not base64!", "bm90IGpzb24=")) {

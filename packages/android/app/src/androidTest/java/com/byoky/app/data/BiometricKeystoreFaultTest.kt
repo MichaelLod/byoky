@@ -85,12 +85,21 @@ class BiometricKeystoreFaultTest {
         assertTurnedOffButThePasswordWorks(wallet)
     }
 
-    /** The real key, with the fault after the prompt: it was never unlocked. */
+    /**
+     * The real key, never unlocked by the prompt: it opens nothing. Once
+     * costs a password, as that also happens to a good key; twice in a row
+     * turns it off.
+     */
     @Test
-    fun aCipherTheKeystoreRefusesTurnsItOff() {
+    fun aKeyThatWasNotUnlockedOpensNothingAndTurnsItOffTheSecondTime() {
         Fingerprints.assumeEnrolled()
         val wallet = lockedWallet(KeystoreSecretBox())
         runBlocking {
+            assertNull(wallet.unlockWithBiometrics(wallet.biometricCipher()!!))
+            assertEquals(WalletStatus.LOCKED, wallet.status.value)
+            assertTrue(wallet.biometricUnlock.value)
+            assertEquals(BiometricNotice.NOT_RECOGNIZED, wallet.biometricNotice.value)
+
             assertNull(wallet.unlockWithBiometrics(wallet.biometricCipher()!!))
             assertEquals(WalletStatus.LOCKED, wallet.status.value)
         }
