@@ -31,7 +31,7 @@ afterEach(() => {
 /** A program that writes what it was given, asks its address something, and exits with 7. */
 function program(name = 'tool'): string {
   const path = join(dir, name);
-  writeFileSync(path, `#!/usr/bin/env node
+  const script = `#!/usr/bin/env node
 const { writeFileSync } = require('node:fs');
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /BYOKY|OPENAI|ANTHROPIC|GEMINI|GOOGLE|OPENCODE/.test(k)));
 const url = process.env.OPENAI_BASE_URL ?? process.env.ANTHROPIC_BASE_URL ?? /base_url="([^"]+)"/.exec(process.argv.join(' '))?.[1];
@@ -40,7 +40,14 @@ fetch(url + '/ask', { method: 'POST', headers: { authorization: 'Bearer ' + key 
   writeFileSync(${JSON.stringify(join(dir, 'seen.json'))}, JSON.stringify({ args: process.argv.slice(2), env, status: r.status, answer: await r.text() }));
   process.exit(7);
 });
-`);
+`;
+  // As npm puts one on Windows.
+  if (process.platform === 'win32') {
+    writeFileSync(`${path}.js`, script);
+    writeFileSync(`${path}.cmd`, `@"node" "%~dp0\\${name}.js" %*\r\n`);
+    return path;
+  }
+  writeFileSync(path, script);
   chmodSync(path, 0o755);
   return path;
 }

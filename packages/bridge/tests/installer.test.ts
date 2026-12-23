@@ -75,11 +75,11 @@ describe('registerHostAt', () => {
     const manifest = JSON.parse(readFileSync(brave.path, 'utf8'));
     expect(manifest.allowed_origins).toEqual([`chrome-extension://${PUBLISHED_EXTENSION_ID}/`]);
     expect(manifest.path).toBe(join(home, '.config/BraveSoftware/Brave-Browser/NativeMessagingHosts/byoky-bridge-host'));
-    expect(statSync(manifest.path).mode & 0o111).not.toBe(0);
+    if (platform() !== 'win32') expect(statSync(manifest.path).mode & 0o111).not.toBe(0);
     expect(existsSync(join(home, '.config/google-chrome'))).toBe(false);
   });
 
-  it('writes a wrapper that survives quotes and spaces in the path', () => {
+  it.skipIf(platform() === 'win32')('writes a wrapper that survives quotes and spaces in the path', () => {
     mkdirSync(join(home, '.config/chromium'), { recursive: true });
     const hostDir = join(home, "it's a dir");
     mkdirSync(hostDir);
@@ -149,7 +149,9 @@ describe('status and uninstall', () => {
 // F019: `byoky-bridge install` took the host from `which byoky-bridge`,
 // which under pnpm or Volta is a shim node can't run, so the browser could
 // never start the host.
-describe('byoky-bridge install', () => {
+// Not on Windows, where it would change the user's registry; the Windows job
+// runs the command itself.
+describe.skipIf(platform() === 'win32')('byoky-bridge install', () => {
   let savedHome: string | undefined;
   let savedPath: string | undefined;
 

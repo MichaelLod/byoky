@@ -8,7 +8,10 @@ import { dirname, join } from 'node:path';
 // touch the real token.
 const home = mkdtempSync(join(tmpdir(), 'byoky-bridge-token-'));
 process.env.HOME = home;
+process.env.USERPROFILE = home; // Windows
 if (homedir() !== home) throw new Error('HOME override not visible to os.homedir()');
+/** Windows has no such modes: files in the user's folder are the user's. */
+const expectMode = (mode: number, wanted: number) => { if (process.platform !== 'win32') expect(mode).toBe(wanted); };
 const { loadOrCreateToken, readUsedModels, rememberUsedModel, TOKEN_FILE } = await import('../src/token.js');
 
 describe('bridge token file', () => {
@@ -17,8 +20,8 @@ describe('bridge token file', () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(Buffer.from(token, 'base64url')).toHaveLength(32);
     expect(TOKEN_FILE).toBe(join(home, '.byoky-bridge', 'token'));
-    expect(statSync(TOKEN_FILE).mode & 0o777).toBe(0o600);
-    expect(statSync(dirname(TOKEN_FILE)).mode & 0o777).toBe(0o700);
+    expectMode(statSync(TOKEN_FILE).mode & 0o777, 0o600);
+    expectMode(statSync(dirname(TOKEN_FILE)).mode & 0o777, 0o700);
     // No temp file left behind.
     expect(readdirSync(dirname(TOKEN_FILE))).toEqual(['token']);
   });
@@ -34,7 +37,7 @@ describe('bridge token file', () => {
     const token = loadOrCreateToken();
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(readFileSync(TOKEN_FILE, 'utf8').trim()).toBe(token);
-    expect(statSync(TOKEN_FILE).mode & 0o777).toBe(0o600);
+    expectMode(statSync(TOKEN_FILE).mode & 0o777, 0o600);
   });
 });
 
@@ -47,7 +50,7 @@ describe('the models tools were approved with', () => {
     rememberUsedModel('codex', 'claude-opus-5-5');
     rememberUsedModel('claude', 'gpt-5.5');
     expect(readUsedModels()).toEqual({ claude: 'gpt-5.5', codex: 'claude-opus-5-5' });
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expectMode(statSync(file).mode & 0o777, 0o600);
   });
 
   it.each(['not json', '[]', 'null', '{"claude": 1}'])('are none when the file holds %s', (text) => {
