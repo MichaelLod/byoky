@@ -35,6 +35,9 @@ const waiting = async (h: Harness) => {
   await h.settle(30);
   return (await h.internal('getPendingApprovals')).approvals.length as number;
 };
+/** Waits until the wallet has asked the user `times` times: a request is in the queue before it knows whether to. */
+const asked = (h: Harness, times: number) =>
+  h.until(() => h.broadcasts.filter((b) => b.action === 'newPendingApproval').length === times, 10_000, 'the wallet asking the user');
 const groups = async (h: Harness) => ((await h.internal('getGroups')).groups as Group[]).filter((g) => g.id !== 'default');
 /** Where a request of the app goes: the host and the model it names. */
 async function goesTo(h: Harness, sessionKey: string, origin = APP) {
@@ -247,7 +250,7 @@ describe('a model the app proposes', () => {
     const h = await wallet();
     await h.internal('addTrustedSite', { origin: APP, allowedProviders: ['anthropic'] });
     const proposing = connect(h, APP, GPT);
-    expect(await waiting(h)).toBe(1);
+    await asked(h, 1);
     await approve(h);
     expect((await proposing.response).payload.usesSuggestedModel).toBe(false);
 
@@ -255,6 +258,7 @@ describe('a model the app proposes', () => {
     expect((await connect(h, 'https://b.example').response).type).toBe('BYOKY_CONNECT_RESPONSE');
     // Its session doesn't let a proposal through either.
     void connect(h, 'https://b.example', GPT);
+    await asked(h, 2);
     expect(await waiting(h)).toBe(1);
   });
 
