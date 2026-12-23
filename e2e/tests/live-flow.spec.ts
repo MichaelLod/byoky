@@ -85,7 +85,7 @@ async function connectFromPage(w: Wallet, providers: string[]) {
 // against the fakes, still applies.)
 const CALL_TIMEOUT = 150_000;
 
-async function sendFromPage(w: Wallet, method: 'sendAnthropic' | 'sendOpenAI' | 'sendGemini'): Promise<{ response: unknown; proxyError: { status?: number; code?: string; message?: string } | null }> {
+async function sendFromPage(w: Wallet, method: 'sendAnthropic' | 'sendOpenAI' | 'sendResponses' | 'sendGemini'): Promise<{ response: unknown; proxyError: { status?: number; code?: string; message?: string } | null }> {
   await w.page.bringToFront();
   await w.page.evaluate((m) => {
     const s = (window as unknown as { _testState: { response: null; proxyError: null } })._testState;
@@ -349,6 +349,36 @@ test.describe('Byoky end-to-end flow', () => {
       walletA.popup, 'setAppGroup', { origin: demoOrigin, groupId: 'default' },
     );
     expect(result.error ?? null).toBeNull();
+  });
+
+  // ── An app on OpenAI's Responses API ───────────────────
+
+  test('wallet A — a Responses app moves from OpenAI to Anthropic and back', async ({ walletA }) => {
+    const move = async (groupId: string) => {
+      const moved = await sendInternalFromPopup<{ error?: string }>(walletA.popup, 'setAppGroup', { origin: demoOrigin, groupId });
+      expect(moved.error ?? null).toBeNull();
+    };
+    const ask = async () => {
+      const { response, proxyError } = await sendFromPage(walletA, 'sendResponses');
+      expect(proxyError, `proxy error: ${JSON.stringify(proxyError)}`).toBeNull();
+      const last = response as { type: string; response: { output: Array<{ type: string; content?: Array<{ text: string }> }>; usage: { output_tokens: number } } };
+      expect(last.type).toBe('response.completed');
+      expect(last.response.output.find((o) => o.type === 'message')?.content?.[0].text).toBeTruthy();
+      expect(last.response.usage.output_tokens).toBeGreaterThan(0);
+      const { log } = await sendInternalFromPopup<{ log: Array<{ providerId: string; actualProviderId?: string; status: number }> }>(walletA.popup, 'getRequestLog');
+      expect(log[0]).toMatchObject({ providerId: 'openai', status: 200 });
+      return log[0].actualProviderId ?? 'openai';
+    };
+
+    expect(await ask()).toBe('openai');
+    const { group } = await sendInternalFromPopup<{ group: { id: string } }>(
+      walletA.popup, 'createGroup', { name: 'To Claude', providerId: 'anthropic', model: 'claude-haiku-4-5-20251001' },
+    );
+    await move(group.id);
+    expect(await ask()).toBe('anthropic');
+    await move('default');
+    expect(await ask()).toBe('openai');
+    await sendInternalFromPopup(walletA.popup, 'deleteGroup', { id: group.id });
   });
 
   // ── Token allowances ───────────────────────────────────

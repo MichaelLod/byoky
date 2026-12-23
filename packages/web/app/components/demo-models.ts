@@ -1,8 +1,8 @@
 import { DEFAULT_MODELS, MODELS, type ModelFamily } from '@byoky/core/models';
 
 /**
- * What a demo asks of a model besides text. `tools`: called with tools and
- * without `reasoning_effort`, as the tool demo does.
+ * What a demo asks of a model besides text. `tools`: called with tools on
+ * Chat Completions, without `reasoning_effort`, as the tool demo does.
  */
 type Need = 'tools';
 
@@ -13,7 +13,7 @@ type Need = 'tools';
 function listed(providerId: ModelFamily, need?: Need): string[] {
   const ids = MODELS
     .filter((m) => m.providerId === providerId && !m.deprecated)
-    .filter((m) => need !== 'tools' || (m.capabilities.tools && !m.toolsNeedReasoningOff))
+    .filter((m) => need !== 'tools' || (m.capabilities.tools && !m.chatTools))
     .map((m) => m.id);
   const first = DEFAULT_MODELS[providerId];
   return [first, ...ids.filter((id) => id !== first)];

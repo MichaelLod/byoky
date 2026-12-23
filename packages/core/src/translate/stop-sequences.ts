@@ -108,6 +108,7 @@ export function createStreamCutter(stops: readonly string[]): (events: IRStreamE
         return;
       case 'tool_input_delta':
       case 'thinking_delta':
+      case 'thinking_signature':
         if (open.has(event.index)) out.push(event);
         return;
       case 'message_delta':

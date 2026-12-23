@@ -11,6 +11,7 @@ import XCTest
 final class NativeBridgeE2ETests: XCTestCase {
 
     private static let chatURL = "https://api.openai.com/v1/chat/completions"
+    private static let responsesURL = "https://api.openai.com/v1/responses"
 
     // MARK: - Pass-through
 
@@ -552,7 +553,7 @@ final class NativeBridgeE2ETests: XCTestCase {
         )
         let h = try await BridgeHarness.make(self, pinnedModel: "gpt-6-astra")
 
-        let replies = try await h.proxy(body: #"{"model":"gpt-5.5","messages":[],"tools":[{"type":"function","function":{"name":"f"}}]}"#)
+        let replies = try await h.proxy(body: #"{"model":"gpt-5.5","n":2,"messages":[],"tools":[{"type":"function","function":{"name":"f"}}]}"#)
 
         let last = try XCTUnwrap(replies.last)
         XCTAssertEqual(last.type, "BYOKY_PROXY_RESPONSE_ERROR")
@@ -597,6 +598,76 @@ final class NativeBridgeE2ETests: XCTestCase {
         let translated = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(BridgeHarness.text(of: replies).utf8)) as? [String: Any])
         let message = ((translated["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])
         XCTAssertEqual(message?["content"] as? String, "first")
+    }
+
+    // MARK: - OpenAI's Responses API
+
+    private func json(_ data: Data?) throws -> [String: Any] {
+        try XCTUnwrap(try JSONSerialization.jsonObject(with: data ?? Data()) as? [String: Any])
+    }
+
+    /// The API refuses stream_options.include_usage (a 400, live 2026-12-23),
+    /// which the app added to every streamed OpenAI request.
+    @MainActor
+    func testAStreamedResponsesRequestGoesOutAsWritten() async throws {
+        let h = try await BridgeHarness.make(self)
+        let event = "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"response\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":5}}}\n\n"
+        StubUpstream.script(.init(headers: ["Content-Type": "text/event-stream"], chunks: [Data(event.utf8)]))
+        let body = #"{ "model":"gpt-6-luna", "stream":true, "input":"hi", "previous_response_id":"resp_1" }"#
+
+        let replies = try await h.proxy(url: Self.responsesURL, body: body)
+
+        XCTAssertEqual(StubUpstream.bodies.first.map { String(decoding: $0, as: UTF8.self) }, body)
+        XCTAssertEqual(BridgeHarness.text(of: replies), event)
+        XCTAssertEqual(h.wallet.tokenUsage(for: BridgeHarness.origin), 12, "a reply cut off at its limit counts too")
+    }
+
+    @MainActor
+    func testAResponsesAppIsRoutedToClaude() async throws {
+        let h = try await BridgeHarness.make(self, provider: "anthropic")
+        let reply = #"{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"18 degrees"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":4}}"#
+        StubUpstream.script(.init(chunks: [Data(reply.utf8)]))
+
+        let replies = try await h.proxy(url: Self.responsesURL, body: #"{"model":"gpt-5.5","instructions":"Be brief.","input":"Weather?"}"#)
+
+        XCTAssertEqual(StubUpstream.requests.first?.url?.absoluteString, "https://api.anthropic.com/v1/messages")
+        XCTAssertEqual(try json(StubUpstream.bodies.first)["system"] as? String, "Be brief.")
+        let response = try json(Data(BridgeHarness.text(of: replies).utf8))
+        XCTAssertEqual(response["object"] as? String, "response")
+        XCTAssertEqual(response["status"] as? String, "completed")
+        let message = (response["output"] as? [[String: Any]])?.first
+        XCTAssertEqual((message?["content"] as? [[String: Any]])?.first?["text"] as? String, "18 degrees")
+    }
+
+    /// What exists only at OpenAI is refused by name, before any provider is asked.
+    @MainActor
+    func testAStoredConversationCantBeRouted() async throws {
+        let h = try await BridgeHarness.make(self, provider: "anthropic")
+
+        let replies = try await h.proxy(url: Self.responsesURL, body: #"{"model":"gpt-5.5","input":"hi","previous_response_id":"resp_1"}"#)
+
+        XCTAssertEqual(replies.last?["status"] as? Int, 400)
+        let error = try XCTUnwrap(replies.last?["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? String, "UNSUPPORTED_FEATURE")
+        XCTAssertTrue((error["message"] as? String ?? "").contains("previous_response_id"))
+        XCTAssertTrue(StubUpstream.requests.isEmpty)
+    }
+
+    /// Tools on a model that takes them only on the Responses API.
+    @MainActor
+    func testAChatAppReachesAModelThatTakesToolsOnlyOnResponses() async throws {
+        let h = try await BridgeHarness.make(self, pinnedModel: "gpt-6.3-astra")
+        let reply = #"{"id":"resp_1","object":"response","status":"completed","model":"gpt-6.3-astra","output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":"f","arguments":"{}"}],"usage":{"input_tokens":3,"output_tokens":4}}"#
+        StubUpstream.script(.init(chunks: [Data(reply.utf8)]))
+
+        let replies = try await h.proxy(body: #"{"model":"gpt-5.5","messages":[{"role":"user","content":"hi"}],"tools":[{"type":"function","function":{"name":"f"}}]}"#)
+
+        XCTAssertEqual(StubUpstream.requests.first?.url?.absoluteString, Self.responsesURL)
+        XCTAssertEqual(try json(StubUpstream.bodies.first)["store"] as? Bool, false)
+        let choice = (try json(Data(BridgeHarness.text(of: replies).utf8))["choices"] as? [[String: Any]])?.first
+        XCTAssertEqual(choice?["finish_reason"] as? String, "tool_calls")
+        XCTAssertEqual(h.wallet.requestLogs.first?.actualModel, "gpt-6.3-astra")
+        XCTAssertEqual(h.wallet.tokenUsage(for: BridgeHarness.origin), 7)
     }
 
     /// A routed request's error that isn't JSON (a gateway's HTML page) is

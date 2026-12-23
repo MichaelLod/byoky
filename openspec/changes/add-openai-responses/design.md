@@ -38,3 +38,19 @@ What already works: the wallets allow `/v1/responses` for unrouted requests, and
 ## Migration Plan
 
 No stored data changes. Undoing the change is a release with `dialectForModel` returning Chat Completions.
+
+## Findings (live, 2026-12-23)
+
+| | Chat Completions with tools | Responses with tools | `effort: none` | `temperature` on Responses |
+|---|---|---|---|---|
+| gpt-6.3-astra, gpt-6.2-sol | 400 | reasons and calls | 400 | 400 |
+| gpt-6-luna | 400 (200 with reasoning off) | reasons and calls | 200 | 400 |
+| gpt-5.5 | 200 | reasons and calls | 200 | 400 |
+| gpt-5.4-nano | 200 | calls (reasons only when asked) | 200 | 200 |
+| gpt-4.1-mini | 200 | calls | 400 (`reasoning.effort` unknown) | 200 |
+
+- With `store: false`, a tool result is accepted with its reasoning item, without it, with the item's id left out, and by another OpenAI model than the one that wrote it. A made-up `encrypted_content` is a 400, so nobody else's reasoning may be sent.
+- `max_output_tokens` below 16 is a 400. A schema without `strict` must be a strict one, so the adapter always says which.
+- `-pro` and `-codex` models answer Chat Completions with a 404 ("This is not a chat model"), so they always go to Responses.
+- Codex (0.179.0) sends its tools in an `additional_tools` item of the conversation, in namespaces, some as free-form `custom` tools, and offers `web_search` unless told not to. Refusing that one would have refused Codex, so optional tools are left out with a note to the model.
+- Without caching, a four-turn Codex session on Claude Haiku 5.5 paid for 49,666 input tokens in full; with it for 10, plus 12,986 written to the cache and 36,670 read from it, about 60% less.

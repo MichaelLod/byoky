@@ -5,20 +5,24 @@
  * than the SDK called. Translates the request body, response body, and SSE
  * event stream so the calling app sees its native dialect throughout.
  *
- * Supported families: anthropic, openai, gemini, cohere. Adding a new family
+ * Supported families: anthropic, openai (Chat Completions and Responses),
+ * gemini, cohere. Adding a new family
  * is a single-file drop-in: implement the FamilyAdapter interface (see
  * adapter.ts) and register it below. No pair-specific code.
  */
 
 import type { ProviderId } from '../types.js';
-import type { TranslationContext } from './types.js';
+import type { Dialect, TranslationContext } from './types.js';
 import { getAdapter, hasAdapter } from './adapter.js';
-import { familyOf } from './families.js';
+import type { FamilyAdapter } from './adapter.js';
+import { dialectForDestination, dialectOfRequest, familyOf } from './families.js';
+import type { RoutedRequest } from './families.js';
 import type { IRResponseOrError, IRStreamEvent } from './ir.js';
 import { isIRError } from './ir.js';
 import { registerAdapter } from './adapter.js';
 import { anthropicAdapter } from './adapters/anthropic.js';
 import { openaiAdapter } from './adapters/openai.js';
+import { openaiResponsesAdapter } from './adapters/openai-responses.js';
 import { geminiAdapter } from './adapters/gemini.js';
 import { cohereAdapter } from './adapters/cohere.js';
 import { isModelPinnableRequest } from '../proxy-utils.js';
@@ -28,10 +32,55 @@ import { createStreamCutter, cutResponse } from './stop-sequences.js';
 
 registerAdapter(anthropicAdapter);
 registerAdapter(openaiAdapter);
+registerAdapter(openaiResponsesAdapter);
 registerAdapter(geminiAdapter);
 registerAdapter(cohereAdapter);
 
 // ─── Top-level dispatch ───────────────────────────────────────────────────
+
+const sourceAdapter = (ctx: TranslationContext) => getAdapter(ctx.srcDialect ?? ctx.srcFamily);
+const destinationAdapter = (ctx: TranslationContext) => getAdapter(ctx.dstDialect ?? ctx.dstFamily);
+
+/**
+ * The context for translating one routed request, the same in all three
+ * wallets: the APIs on both sides (read from the app's URL, and from what
+ * the destination model needs), and what the reply has to know of the
+ * request. Null when either provider is outside every family.
+ *
+ * `srcModel` is the model the app asked for, echoed back to it. Build it
+ * again for the reply or keep it: the same request gives the same context.
+ */
+export function createTranslationContext(
+  request: RoutedRequest & { srcModel?: string; isStreaming: boolean; requestId: string },
+): TranslationContext | null {
+  const srcFamily = familyOf(request.srcProviderId);
+  const dstFamily = familyOf(request.dstProviderId);
+  const srcDialect = dialectOfRequest(request.srcProviderId, request.url);
+  const dstDialect = dialectForDestination(request);
+  if (!srcFamily || !dstFamily || !srcDialect || !dstDialect) return null;
+  const ctx: TranslationContext = {
+    srcFamily,
+    dstFamily,
+    srcDialect,
+    dstDialect,
+    srcModel: request.srcModel || undefined,
+    dstModel: request.dstModel,
+    // Tells providers of one family apart: only OpenAI itself wants
+    // max_completion_tokens, for one.
+    dstProviderId: request.dstProviderId,
+    isStreaming: request.isStreaming,
+    requestId: request.requestId,
+  };
+  ctx.stopSequences = stopSequencesToCut(ctx, request.body);
+  if (request.body) {
+    try {
+      Object.assign(ctx, sourceAdapter(ctx).requestContext?.(request.body));
+    } catch {
+      // translateRequest reports what is wrong with the request.
+    }
+  }
+  return ctx;
+}
 
 /**
  * Translate a request body from the source family dialect to the destination
@@ -41,13 +90,19 @@ registerAdapter(cohereAdapter);
  * feature of the source request (e.g. n > 1 → anthropic).
  */
 export function translateRequest(ctx: TranslationContext, body: string): string {
-  const src = getAdapter(ctx.srcFamily);
-  const dst = getAdapter(ctx.dstFamily);
+  const src = sourceAdapter(ctx);
+  const dst = destinationAdapter(ctx);
   const ir = src.parseRequest(body);
   // Gemini asks for a stream in the URL (:streamGenerateContent), so its
   // body carries no flag; the caller's context does.
   if (ctx.isStreaming) ir.stream = true;
   return dst.serializeRequest(ctx, ir);
+}
+
+/** The adapter for the API a request to `url` is written for. */
+function adapterForUrl(providerId: ProviderId, url: string): FamilyAdapter | undefined {
+  const dialect: Dialect | null = dialectOfRequest(providerId, url);
+  return dialect && hasAdapter(dialect) ? getAdapter(dialect) : undefined;
 }
 
 /**
@@ -82,8 +137,7 @@ export function rewriteRequestModel(
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return body;
   const request = parsed as Record<string, unknown>;
   if (request.model === ctx.dstModel) return body;
-  const family = familyOf(ctx.dstProviderId);
-  const adapter = family && hasAdapter(family) ? getAdapter(family) : undefined;
+  const adapter = adapterForUrl(ctx.dstProviderId, ctx.url);
   // A URL that names the model (Gemini's generateContent and the like) is
   // where the pin goes (rewriteRequestUrl); the body has none. Other URLs of
   // such a family name it in the body as usual, e.g. Gemini's
@@ -155,8 +209,8 @@ export function fitRequestToModel(ctx: { providerId: ProviderId; url: string }, 
  * (what the SDK expects).
  */
 export function translateResponse(ctx: TranslationContext, body: string): string {
-  const dst = getAdapter(ctx.dstFamily);
-  const src = getAdapter(ctx.srcFamily);
+  const dst = destinationAdapter(ctx);
+  const src = sourceAdapter(ctx);
   const ir = dst.parseResponse(body);
   return src.serializeResponse(ctx, ctx.stopSequences?.length && !isIRError(ir) ? cutResponse(ir, ctx.stopSequences) : ir);
 }
@@ -170,13 +224,13 @@ export function stopSequencesToCut(ctx: TranslationContext, body: string | undef
   if (!body) return undefined;
   let stops: string[] | undefined;
   try {
-    stops = getAdapter(ctx.srcFamily).parseRequest(body).stopSequences?.filter((s) => typeof s === 'string' && s.length > 0);
+    stops = sourceAdapter(ctx).parseRequest(body).stopSequences?.filter((s) => typeof s === 'string' && s.length > 0);
   } catch {
     // translateRequest reports what is wrong with the request.
     return undefined;
   }
   if (!stops?.length) return undefined;
-  return getAdapter(ctx.dstFamily).acceptedStopSequences(ctx, stops).length < stops.length ? stops : undefined;
+  return destinationAdapter(ctx).acceptedStopSequences(ctx, stops).length < stops.length ? stops : undefined;
 }
 
 /**
@@ -193,8 +247,8 @@ export function stopSequencesToCut(ctx: TranslationContext, body: string | undef
  * than failing the request.
  */
 export function translateErrorResponse(ctx: TranslationContext, body: string, status?: number): string | null {
-  const dst = getAdapter(ctx.dstFamily);
-  const src = getAdapter(ctx.srcFamily);
+  const dst = destinationAdapter(ctx);
+  const src = sourceAdapter(ctx);
   let ir: IRResponseOrError;
   try {
     ir = dst.parseResponse(body);
@@ -219,8 +273,8 @@ export function translateErrorResponse(ctx: TranslationContext, body: string, st
 export function createStreamTranslator(
   ctx: TranslationContext,
 ): { process(chunk: string): string; flush(): string } {
-  const dst = getAdapter(ctx.dstFamily);
-  const src = getAdapter(ctx.srcFamily);
+  const dst = destinationAdapter(ctx);
+  const src = sourceAdapter(ctx);
   const parser = dst.createStreamParser();
   const serializer = src.createStreamSerializer(ctx);
   const cut = ctx.stopSequences?.length ? createStreamCutter(ctx.stopSequences) : (events: IRStreamEvent[]) => events;

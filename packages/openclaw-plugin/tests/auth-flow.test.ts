@@ -151,14 +151,11 @@ describe('login', () => {
 
     for (const providerId of ['anthropic', 'openai', 'gemini'] as const) {
       const catalog = providers[`byoky-${providerId}`].models;
-      // OpenClaw's agent turns always send tools, and Chat Completions (its
-      // OpenAI API) takes none for GPT-6 Astra and takes them for GPT-6 Luna
-      // only with reasoning_effort 'none', which OpenClaw never sends (both
-      // 400, checked live 2026-11-01). GPT-6.2 Astra and Sol take none
-      // either (2026-12-08), nor does 6.3 Astra, and 6.1 Terra is like Luna
-      // (2026-12-22). The catalog leaves them out.
-      const leftOut = ['gpt-6-astra', 'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra'];
-      const registry = modelsForProvider(providerId).filter((m) => !leftOut.includes(m.id));
+      // OpenClaw's agent turns always send tools, and every model listed
+      // takes them: OpenAI's GPT-6 on the Responses API, which the plugin
+      // configures (Chat Completions refuses them, live 2026-12-23).
+      const registry = modelsForProvider(providerId);
+      expect(registry.every((m) => m.capabilities.tools), providerId).toBe(true);
       // The registry drops shut-down models, so nothing here is one.
       expect(catalog.map((m) => m.id).sort(), providerId).toEqual(registry.map((m) => m.id).sort());
       for (const m of catalog) {

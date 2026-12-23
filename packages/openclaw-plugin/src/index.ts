@@ -37,7 +37,7 @@ import {
   cleanPageMessage, createPageNonce, isFromPage, isPageHost, sameSecret,
 } from '@byoky/bridge/loopback-page';
 
-type ProviderApi = 'anthropic-messages' | 'openai-completions';
+type ProviderApi = 'anthropic-messages' | 'openai-completions' | 'openai-responses';
 
 interface ByokyProvider {
   id: string;
@@ -136,7 +136,9 @@ const EMPTY_MODELS: ModelDef[] = [];
 // (see chatPath in @byoky/core's provider registry).
 const PROVIDERS: ByokyProvider[] = [
   { id: 'anthropic', name: 'Anthropic', api: 'anthropic-messages', basePath: '', models: catalog('anthropic') },
-  { id: 'openai', name: 'OpenAI', api: 'openai-completions', basePath: '/v1', models: catalog('openai') },
+  // The API where GPT-6 takes tools and keeps its reasoning. A group can
+  // still route it anywhere: the wallet translates it.
+  { id: 'openai', name: 'OpenAI', api: 'openai-responses', basePath: '/v1', models: catalog('openai') },
   { id: 'gemini', name: 'Google Gemini', api: 'openai-completions', basePath: '/v1beta/openai', models: catalog('gemini') },
   { id: 'mistral', name: 'Mistral', api: 'openai-completions', basePath: '/v1', models: MISTRAL_MODELS },
   { id: 'cohere', name: 'Cohere', api: 'openai-completions', basePath: '/compatibility/v1', models: EMPTY_MODELS },

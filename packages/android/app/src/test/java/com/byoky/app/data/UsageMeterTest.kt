@@ -76,6 +76,9 @@ class UsageMeterTest {
     fun responsesApiCompletedEvent() {
         val sse = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":40,\"output_tokens\":2}}}\n\n"
         assertEquals(UsageParser.TokenUsage(40, 2), meter("openai", eventStream = true).feed(sse).usage())
+        // A reply cut off at its limit ends with another event.
+        val cut = sse.replace("response.completed", "response.incomplete")
+        assertEquals(UsageParser.TokenUsage(40, 2), meter("openai", eventStream = true).feed(cut).usage())
     }
 
     @Test

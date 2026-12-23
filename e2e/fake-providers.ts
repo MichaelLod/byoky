@@ -131,6 +131,7 @@ async function openai(route: Route, req: SeenRequest, keys: FakeKeys): Promise<v
   if (req.method === 'GET' && path === '/v1/models') {
     return json(route, 200, { object: 'list', data: LISTED_OPENAI_MODELS.map((id) => ({ id, object: 'model', created: 0, owned_by: 'openai' })) });
   }
+  if (req.method === 'POST' && path === '/v1/responses') return openaiResponses(route, req);
   if (req.method !== 'POST' || path !== '/v1/chat/completions') {
     return json(route, 404, { error: { message: `fake has no ${req.method} ${path}`, type: 'invalid_request_error' } });
   }
@@ -167,6 +168,34 @@ async function openai(route: Route, req: SeenRequest, keys: FakeKeys): Promise<v
     { data: { id, object: 'chat.completion.chunk', created, model, choices: [], usage } },
     { data: '[DONE]' },
   ]);
+}
+
+/** OpenAI's Responses API: what the wallet sends there, or an app does itself. */
+async function openaiResponses(route: Route, req: SeenRequest): Promise<void> {
+  const body = req.body as { stream_options?: { include_usage?: unknown }; messages?: unknown } | undefined;
+  // What api.openai.com answers (2026-12-23).
+  const unknown = body?.stream_options?.include_usage !== undefined ? 'stream_options.include_usage' : body?.messages !== undefined ? 'messages' : null;
+  if (unknown) {
+    return json(route, 400, { error: { message: `Unknown parameter: '${unknown}'.`, type: 'invalid_request_error', param: unknown, code: 'unknown_parameter' } });
+  }
+  const item = { id: 'msg_e2e_fake', type: 'message', status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: REPLY, annotations: [], logprobs: [] }] };
+  const response = {
+    id: 'resp_e2e_fake', object: 'response', created_at: Math.floor(Date.now() / 1000), model: modelOf(req.body, 'gpt-5.5'), error: null, incomplete_details: null,
+    status: 'completed', output: [item], usage: { input_tokens: USAGE.input, output_tokens: USAGE.output, total_tokens: USAGE.input + USAGE.output },
+  };
+  if (!wantsStream(req.body)) return json(route, 200, response);
+  const where = { item_id: item.id, output_index: 0, content_index: 0 };
+  const events: Array<Record<string, unknown> & { type: string }> = [
+    { type: 'response.created', response: { ...response, status: 'in_progress', output: [], usage: null } },
+    { type: 'response.output_item.added', output_index: 0, item: { ...item, status: 'in_progress', content: [] } },
+    { type: 'response.content_part.added', ...where, part: { type: 'output_text', text: '', annotations: [] } },
+    { type: 'response.output_text.delta', ...where, delta: REPLY },
+    { type: 'response.output_text.done', ...where, text: REPLY },
+    { type: 'response.content_part.done', ...where, part: item.content[0] },
+    { type: 'response.output_item.done', output_index: 0, item },
+    { type: 'response.completed', response },
+  ];
+  return sse(route, events.map((data, sequence_number) => ({ event: data.type, data: { ...data, sequence_number } })));
 }
 
 async function gemini(route: Route, req: SeenRequest, keys: FakeKeys): Promise<void> {

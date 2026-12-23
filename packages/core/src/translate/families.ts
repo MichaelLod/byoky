@@ -1,7 +1,9 @@
 import type { ProviderId } from '../types.js';
 import type { ModelFamily } from '../models.js';
+import type { Dialect } from './types.js';
 import { PROVIDERS } from '../providers.js';
 import { getAdapter, hasAdapter } from './adapter.js';
+import { needsResponsesApi, servesResponses } from './adapters/openai-models.js';
 import { resolveProviderBaseUrl } from '../proxy-utils.js';
 
 /**
@@ -93,13 +95,73 @@ export function sameFamily(
 }
 
 /**
+ * The API a request to `url` is written for: the family's usual one, or
+ * OpenAI's Responses API by its path. Null for a provider outside every family.
+ */
+export function dialectOfRequest(providerId: ProviderId, url: string | undefined): Dialect | null {
+  const family = familyOf(providerId);
+  if (family !== 'openai' || !url || !hasAdapter('openai-responses')) return family;
+  return getAdapter('openai-responses').matchesChatEndpoint(url) ? 'openai-responses' : family;
+}
+
+/** A request as routing sees it: who it was for, where it goes, and the app's own URL and body. */
+export interface RoutedRequest {
+  srcProviderId: ProviderId;
+  dstProviderId: ProviderId;
+  dstModel: string;
+  url?: string;
+  body?: string;
+}
+
+/**
+ * The API a routed request goes out on. A Responses app stays on Responses
+ * where the destination serves it; everything else uses the family's usual
+ * API, unless OpenAI serves the request only on Responses (needsResponsesApi).
+ */
+export function dialectForDestination(request: RoutedRequest): Dialect | null {
+  const { srcProviderId, dstProviderId, dstModel, url, body } = request;
+  const family = familyOf(dstProviderId);
+  if (family !== 'openai') return family;
+  if (
+    dialectOfRequest(srcProviderId, url) === 'openai-responses' &&
+    (servesResponses(dstProviderId) || srcProviderId === dstProviderId)
+  ) {
+    return 'openai-responses';
+  }
+  return needsResponsesApi(dstModel, dstProviderId, requestTraits(body)) ? 'openai-responses' : family;
+}
+
+function requestTraits(body: string | undefined): { tools: boolean; reasoningOff: boolean } {
+  try {
+    const parsed = JSON.parse(body ?? '') as { tools?: unknown; reasoning_effort?: unknown } | null;
+    return { tools: Array.isArray(parsed?.tools) && parsed.tools.length > 0, reasoningOff: parsed?.reasoning_effort === 'none' };
+  } catch {
+    return { tools: false, reasoningOff: false };
+  }
+}
+
+/**
+ * Whether a routed chat request has to be translated: the app's API and the
+ * destination's differ. True across families, and within OpenAI's when one
+ * side speaks Responses and the other Chat Completions.
+ */
+export function needsTranslation(request: RoutedRequest): boolean {
+  const src = dialectOfRequest(request.srcProviderId, request.url);
+  const dst = dialectForDestination(request);
+  if (!src || !dst || !hasAdapter(src) || !hasAdapter(dst) || src === dst) return false;
+  // Embeddings and the like have no translation, and no other API to go to.
+  return !request.url || getAdapter(src).matchesChatEndpoint(request.url);
+}
+
+/**
  * Check whether a URL targets the canonical chat endpoint for the given
- * family. Translation only handles the chat surface — embeddings, audio,
+ * family (for OpenAI's, either of its two). Translation only handles the chat surface — embeddings, audio,
  * file uploads, etc. cannot be translated and should hard-fail rather than
  * silently route somewhere broken.
  */
 export function isChatCompletionsEndpoint(family: ModelFamily, url: string): boolean {
   if (!hasAdapter(family)) return false;
+  if (family === 'openai' && hasAdapter('openai-responses') && getAdapter('openai-responses').matchesChatEndpoint(url)) return true;
   return getAdapter(family).matchesChatEndpoint(url);
 }
 
@@ -110,6 +172,8 @@ export function isChatCompletionsEndpoint(family: ModelFamily, url: string): boo
  * destination adapter's own rules (which for gemini means putting the model
  * in the path and switching the method on `stream`).
  *
+ * `dialect` is the API it goes out on, when not the family's usual one.
+ *
  * Returns null if the destination provider isn't registered, its family has
  * no adapter, or the family can't build a URL for the given inputs.
  */
@@ -118,6 +182,7 @@ export function rewriteProxyUrl(
   model: string,
   stream: boolean,
   overrideBaseUrl?: string,
+  dialect?: Dialect,
 ): string | null {
   const provider = PROVIDERS[dstProviderId];
   if (!provider) return null;
@@ -133,8 +198,10 @@ export function rewriteProxyUrl(
   // Providers that diverge from the openai adapter's default chat path
   // (`/v1/chat/completions`) declare the real path via chatPath — e.g. groq
   // uses `/openai/v1/chat/completions`, fireworks uses `/inference/v1/...`.
+  const responses = dialect === 'openai-responses' && family === 'openai';
   if (provider.chatPath) {
-    return `${base}${provider.chatPath}`;
+    // The same prefix for both of OpenAI's APIs: /openai/v1/responses on Azure.
+    return `${base}${responses ? provider.chatPath.replace(/chat\/completions$/, 'responses') : provider.chatPath}`;
   }
-  return getAdapter(family).buildChatUrl(base, model, stream);
+  return getAdapter(responses ? dialect : family).buildChatUrl(base, model, stream);
 }

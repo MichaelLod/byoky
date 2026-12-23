@@ -19,10 +19,9 @@ export interface ModelDef {
 // the model.
 
 /**
- * The models of `providerId` OpenClaw can use. It sends tools on every turn
- * and never `reasoning_effort`, so OpenAI's models that take tools on Chat
- * Completions only with reasoning off, or not at all, are left out: GPT-6
- * and later. `max_tokens` is the model's own; Anthropic's is overwritten at
+ * The models of `providerId` OpenClaw can use: those that take tools, which
+ * it sends on every turn. (OpenAI's GPT-6 models take them on its Responses
+ * API, the one the plugin has OpenClaw speak.) `max_tokens` is the model's own; Anthropic's is overwritten at
  * auth time by `plugins.entries.byoky.config.anthropicMaxTokens` (default
  * 4096) so Tier-1 keys aren't pre-rejected by Anthropic's OTPM gate.
  *
@@ -32,7 +31,7 @@ export interface ModelDef {
  */
 export function catalog(providerId: string): ModelDef[] {
   const today = new Date();
-  return MODELS.filter((m) => m.providerId === providerId && m.capabilities.tools && !m.toolsNeedReasoningOff).map((m) => {
+  return MODELS.filter((m) => m.providerId === providerId && m.capabilities.tools).map((m) => {
     const price = priceFor(m.id, today);
     return {
       id: m.id,

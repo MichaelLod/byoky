@@ -656,6 +656,14 @@ describe('parseUsage', () => {
 // ── injectStreamUsageOptions ──────────────────────────
 
 describe('injectStreamUsageOptions', () => {
+  it('leaves a Responses API request byte for byte', () => {
+    for (const body of ['{ "stream": true, "input": "hi" }', '{ "stream": true, "input": [] }', '{ "stream": true, "prompt": {"id":"pmpt_1"} }']) {
+      expect(injectStreamUsageOptions('openai', body)).toBe(body);
+    }
+    // The older completions API takes the field.
+    expect(injectStreamUsageOptions('openai', '{"stream":true,"prompt":"hi"}')).toContain('include_usage');
+  });
+
   it('injects stream_options for OpenAI streaming request', () => {
     const body = JSON.stringify({ model: 'gpt-4o', stream: true, messages: [] });
     const result = JSON.parse(injectStreamUsageOptions('openai', body)!);

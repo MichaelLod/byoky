@@ -14,7 +14,6 @@ import {
   type Group,
   type ProviderId,
   type TranslationContext,
-  type ModelFamily,
   DEFAULT_GROUP_ID,
   encrypt,
   credentialAad,
@@ -39,7 +38,10 @@ import {
   familyOf,
   rewriteProxyUrl,
   isChatCompletionsEndpoint,
-  stopSequencesToCut,
+  createTranslationContext,
+  dialectForDestination,
+  dialectOfRequest,
+  needsTranslation,
   translateRequest,
   translateResponse,
   createStreamTranslator,
@@ -917,9 +919,10 @@ export default defineBackground(() => {
 
       const sessionProvider = session.providers.find((sp) => sp.providerId === msg.providerId);
 
-      // Cross-family translation context (set when the resolved group routes
-      // this app to a credential in a different provider family).
-      const translation = sessionProvider?.translation;
+      // Translation context: set when the resolved group routes this app to
+      // a credential in a different provider family, and within OpenAI's
+      // when one side speaks the Responses API and the other doesn't.
+      const translation = effectiveTranslation(sessionProvider, msg);
       // Same-family swap context (set when the resolved group routes this
       // app to a different provider in the same translation family — no
       // translation needed, just URL rewrite + credential swap + optional
@@ -998,8 +1001,8 @@ export default defineBackground(() => {
         }
 
         // Routing rewrites the request onto the destination's chat endpoint,
-        // so only chat requests can be swapped or translated. Model lists,
-        // embeddings or the Responses API would be mangled into chat calls.
+        // so only chat requests can be swapped or translated. Model lists or
+        // embeddings would be mangled into chat calls.
         if ((translation || swap) && !isRoutableChatRequest(msg.providerId, msg.url)) {
           send({
             type: 'BYOKY_PROXY_RESPONSE_ERROR',
@@ -1028,17 +1031,19 @@ export default defineBackground(() => {
           try {
             translatedBody = applyRequestTranslation(translation, msg.body, msg.requestId, msg.url);
           } catch (err) {
-            const code = err instanceof TranslationError ? err.code : 'TRANSLATION_FAILED';
+            // One the destination can't serve is the request's fault (as on
+            // the bridge path), and an SDK would only repeat a 5xx.
+            const known = err instanceof TranslationError;
             send({
               type: 'BYOKY_PROXY_RESPONSE_ERROR',
               requestId: msg.requestId,
-              status: 502,
-              error: { code, message: err instanceof Error ? err.message : 'Translation failed' },
+              status: known ? 400 : 502,
+              error: { code: known ? err.code : 'TRANSLATION_FAILED', message: err instanceof Error ? err.message : 'Translation failed' },
             });
             return;
           }
           const isStreaming = detectStreamingRequest(msg.body, msg.url);
-          const rewritten = rewriteProxyUrl(translation.dstProviderId, translation.dstModel, isStreaming, credential.baseUrl);
+          const rewritten = rewriteProxyUrl(translation.dstProviderId, translation.dstModel, isStreaming, credential.baseUrl, destinationDialect(translation, msg));
           if (!rewritten) {
             send({
               type: 'BYOKY_PROXY_RESPONSE_ERROR',
@@ -1054,7 +1059,7 @@ export default defineBackground(() => {
           // optional body.model override. Binary bodies pass through
           // unchanged (we only touch the JSON when swap.dstModel is set).
           const isStreaming = detectStreamingRequest(msg.body, msg.url);
-          const rewritten = rewriteProxyUrl(swap.dstProviderId, swap.dstModel ?? '', isStreaming, credential.baseUrl);
+          const rewritten = rewriteProxyUrl(swap.dstProviderId, swap.dstModel ?? '', isStreaming, credential.baseUrl, dialectOfRequest(msg.providerId, msg.url) ?? undefined);
           if (!rewritten) {
             send({
               type: 'BYOKY_PROXY_RESPONSE_ERROR',
@@ -2964,7 +2969,7 @@ export default defineBackground(() => {
 
     // Cross-family translation + same-family swap context
     // (mirrors the popup port path).
-    const translation = sessionProvider?.translation;
+    const translation = effectiveTranslation(sessionProvider, { providerId, url, body, bodyEncoding });
     const swap = sessionProvider?.swap;
     const effectiveProviderId = translation?.dstProviderId ?? swap?.dstProviderId ?? providerId;
     // The key goes out with effectiveProviderId's headers (as on the page path).
@@ -3050,7 +3055,7 @@ export default defineBackground(() => {
           return;
         }
         const isStreaming = detectStreamingRequest(body, url);
-        const rewritten = rewriteProxyUrl(translation.dstProviderId, translation.dstModel, isStreaming, credential.baseUrl);
+        const rewritten = rewriteProxyUrl(translation.dstProviderId, translation.dstModel, isStreaming, credential.baseUrl, destinationDialect(translation, { url, body }));
         if (!rewritten) {
           conn.reply({
             type: 'proxy_http_error',
@@ -3065,7 +3070,7 @@ export default defineBackground(() => {
       } else if (swap) {
         // Same-family swap: URL rewrite + optional body.model override.
         const isStreaming = detectStreamingRequest(body, url);
-        const rewritten = rewriteProxyUrl(swap.dstProviderId, swap.dstModel ?? '', isStreaming, credential.baseUrl);
+        const rewritten = rewriteProxyUrl(swap.dstProviderId, swap.dstModel ?? '', isStreaming, credential.baseUrl, dialectOfRequest(providerId, url) ?? undefined);
         if (!rewritten) {
           conn.reply({
             type: 'proxy_http_error',
@@ -3538,22 +3543,39 @@ export default defineBackground(() => {
     requestId: string,
     requestUrl?: string,
   ): TranslationContext | null {
-    const srcFamily = familyOf(translation.srcProviderId);
-    const dstFamily = familyOf(translation.dstProviderId);
-    if (!srcFamily || !dstFamily) return null;
-    // dstProviderId lets an adapter tell providers of one family apart (the
-    // OpenAI API itself wants max_completion_tokens).
-    const ctx: TranslationContext = {
-      srcFamily: srcFamily as ModelFamily,
-      dstFamily: dstFamily as ModelFamily,
+    return createTranslationContext({
+      ...translation,
+      url: requestUrl,
+      body: requestBody,
       srcModel: (requestBody ? parseModel(requestBody) : undefined) ?? modelFromUrl(requestUrl),
-      dstModel: translation.dstModel,
-      dstProviderId: translation.dstProviderId,
       isStreaming: detectStreamingRequest(requestBody, requestUrl),
       requestId,
-    };
-    ctx.stopSequences = stopSequencesToCut(ctx, requestBody);
-    return ctx;
+    });
+  }
+
+  /**
+   * The translation a request needs: the one its group's routing says, or
+   * within the OpenAI family one between its two APIs. A Responses app
+   * routed to a host that has only Chat Completions needs it, and so does a
+   * Chat Completions app whose group pins a model that OpenAI serves only on
+   * Responses (see needsTranslation). A request that nothing routes or pins
+   * goes out as the app wrote it.
+   */
+  function effectiveTranslation(
+    sp: SessionProvider | undefined,
+    req: Pick<ProxyRequest, 'providerId' | 'url' | 'body' | 'bodyEncoding'>,
+  ): SessionTranslation | undefined {
+    if (!sp || sp.translation || req.bodyEncoding) return sp?.translation;
+    const dstProviderId = sp.swap?.dstProviderId ?? req.providerId;
+    const dstModel = sp.swap ? sp.swap.dstModel ?? parseModel(req.body) : sp.modelOverride;
+    if (!dstModel) return undefined;
+    const routed = { srcProviderId: req.providerId, dstProviderId, dstModel };
+    return needsTranslation({ ...routed, url: req.url, body: req.body }) ? routed : undefined;
+  }
+
+  /** The API a translated request goes out on, for its URL. */
+  function destinationDialect(translation: SessionTranslation, req: Pick<ProxyRequest, 'url' | 'body'>) {
+    return dialectForDestination({ ...translation, ...req }) ?? undefined;
   }
 
   /**

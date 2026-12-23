@@ -299,6 +299,39 @@ class TranslationEngineInstrumentedTest {
         assertEquals("stop_sequence", message.getString("stop_reason"))
     }
 
+    /** Which routed requests change between OpenAI's two chat APIs, and where they go (shared vectors). */
+    @Test
+    fun requestsGoOutOnTheApiTheirDestinationNeeds() {
+        val vectors = JSONObject(
+            checkNotNull(javaClass.classLoader?.getResourceAsStream("dialects.json")) { "dialects.json is not on the test classpath" }
+                .bufferedReader().use { it.readText() },
+        )
+        fun JSONObject.text(key: String): String? = if (has(key)) getString(key) else null
+        val translated = vectors.getJSONArray("translated")
+        for (i in 0 until translated.length()) {
+            val v = translated.getJSONObject(i)
+            val request = v.getJSONObject("body")
+            val body = request.toString()
+            assertTrue(v.getString("name"), engine.needsTranslation(v.getString("src"), v.getString("dst"), v.getString("model"), v.getString("url"), body))
+            val ctx = engine.buildTranslationContext(
+                v.getString("src"), v.getString("dst"), request.getString("model"), v.getString("model"),
+                request.optBoolean("stream"), "r", body, v.getString("url"),
+            )
+            assertEquals(v.getString("name"), v.getString("to"), engine.rewriteTranslatedUrl(ctx, v.text("baseUrl")))
+            assertTrue(v.getString("name"), engine.tryTranslateRequest(ctx, body) is ModelRewrite.Body)
+        }
+        val untranslated = vectors.getJSONArray("untranslated")
+        for (i in 0 until untranslated.length()) {
+            val v = untranslated.getJSONObject(i)
+            val body = v.getJSONObject("body").toString()
+            assertFalse(v.getString("name"), engine.needsTranslation(v.getString("src"), v.getString("dst"), v.getString("model"), v.getString("url"), body))
+            val to = v.text("to") ?: continue
+            assertEquals(v.getString("name"), to, engine.rewriteSwappedUrl(
+                v.getString("src"), v.getString("url"), v.getString("dst"), v.getString("model"), false, v.text("baseUrl"),
+            ))
+        }
+    }
+
     @Test
     fun crossFamilyRoundTripViaBuiltContext() {
         // Build the context the way ProxyService does, translate the request,

@@ -48,6 +48,7 @@
   "homepage": "https://byoky.com",
   "keywords": ["byoky", "byok", "ai", "api-keys", "wallet", "encryption", "llm"],
   "devDependencies": {
+    "openai": "6.26.0",
     "typescript": "^5.7.0"
   }
 }

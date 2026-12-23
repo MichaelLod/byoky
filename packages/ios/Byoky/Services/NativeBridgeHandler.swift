@@ -382,8 +382,9 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             return 0
         }
 
-        // 1. Cross-family translation
-        if let routing, let translation = routing.translation {
+        // 1. Translation: across families, or between OpenAI's two APIs
+        if let routing, let translation = routing.translation
+            ?? Self.dialectTranslation(for: routing, providerId: providerId, srcModel: srcModel, url: urlString, body: body) {
             return await proxyWithTranslation(
                 requestId: requestId,
                 originalProviderId: providerId,
@@ -446,6 +447,24 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
             headers: headers, body: forwardedBody, credential: credential,
             appBody: body, pinnedModel: pinnedModel
         )
+    }
+
+    /// The translation a request needs within the OpenAI family: a Responses
+    /// app swapped to a host that has only Chat Completions, or a Chat
+    /// Completions app whose group pins a model OpenAI serves only on its
+    /// Responses API. Nil when it goes out in the API the app wrote it for,
+    /// as a request does that nothing routes or pins.
+    private static func dialectTranslation(
+        for routing: RoutingDecision, providerId: String, srcModel: String?, url: String, body: ProxyBody?
+    ) -> RoutingTranslation? {
+        guard let text = body?.asText else { return nil }
+        let destination = routing.swapToProviderId ?? providerId
+        let pinned = routing.swapToProviderId != nil ? routing.swapDstModel ?? srcModel : routing.modelOverride
+        guard let model = pinned, !model.isEmpty,
+              TranslationEngine.shared.needsTranslation(
+                  srcProviderId: providerId, dstProviderId: destination, dstModel: model, url: url, body: text
+              ) else { return nil }
+        return RoutingTranslation(srcProviderId: providerId, dstProviderId: destination, srcModel: srcModel ?? "", dstModel: model)
     }
 
     // MARK: - Direct proxy
@@ -586,7 +605,8 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 dstModel: translation.dstModel,
                 isStreaming: isStreaming,
                 requestId: requestId,
-                body: bodyString ?? ""
+                body: bodyString ?? "",
+                url: sourceUrl
             )
             let translatedBody = try engine.translateRequest(contextJson: ctxJson, body: bodyString ?? "")
 
@@ -594,13 +614,11 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 deliverProxyError(requestId: requestId, code: "PROVIDER_UNAVAILABLE", message: message)
                 return 0
             }
-            guard let urlString = engine.rewriteProxyUrl(
-                dstProviderId: translation.dstProviderId,
-                model: translation.dstModel,
-                stream: isStreaming,
+            guard let urlString = engine.rewriteTranslatedUrl(
+                contextJson: ctxJson,
                 overrideBaseUrl: Provider.baseUrlOverride(for: translation.dstProviderId, credentialBaseUrl: credential.baseUrl)
             ) else {
-                deliverProxyError(requestId: requestId, code: "TRANSLATION_FAILED", message: "rewriteProxyUrl returned null")
+                deliverProxyError(requestId: requestId, code: "TRANSLATION_FAILED", message: "No destination URL for \(translation.dstProviderId)")
                 return 0
             }
             // Check the destination before any key is attached.
@@ -729,7 +747,10 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 "type": "BYOKY_PROXY_RESPONSE_DONE", "requestId": requestId,
             ])
         } catch let error as TranslationEngine.EngineError {
-            deliverProxyError(requestId: requestId, code: error.pageCode, message: error.pageMessage)
+            // Before the provider answered it is the request that can't be
+            // translated; after that, the provider's reply.
+            deliverProxyError(requestId: requestId, code: error.pageCode, message: error.pageMessage,
+                              status: upstreamResponse == nil ? nil : 502)
         } catch {
             deliverFailure(requestId: requestId, error: error)
         }
@@ -784,12 +805,13 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
                 deliverProxyError(requestId: requestId, code: "PROVIDER_UNAVAILABLE", message: message)
                 return 0
             }
-            guard let rewrittenUrlString = engine.rewriteProxyUrl(
+            guard let rewrittenUrlString = engine.rewriteSwappedUrl(
+                srcProviderId: originalProviderId, url: sourceUrl,
                 dstProviderId: swapToProviderId, model: modelForUrl, stream: isStreaming,
                 overrideBaseUrl: Provider.baseUrlOverride(for: swapToProviderId, credentialBaseUrl: credential.baseUrl)
             ) else {
                 deliverProxyError(requestId: requestId, code: "SWAP_FAILED",
-                                  message: "rewriteProxyUrl returned null for \(swapToProviderId)")
+                                  message: "No destination URL for \(swapToProviderId)")
                 return 0
             }
             // Check the destination before any key is attached.
@@ -1122,7 +1144,8 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         switch code {
         case "SESSION_EXPIRED": 401
         case "PROVIDER_UNAVAILABLE", "INVALID_URL", ProxyPolicy.endpointNotAllowedCode: 403
-        case "INVALID_BODY", "TRANSLATION_NOT_SUPPORTED", "ROUTING_UNSUPPORTED": 400
+        // A request the destination can't serve, named by core.
+        case "INVALID_BODY", "INVALID_JSON", "TRANSLATION_NOT_SUPPORTED", "ROUTING_UNSUPPORTED", "UNSUPPORTED_FEATURE": 400
         case "QUOTA_EXCEEDED": 429
         case "PROXY_ERROR", "TRANSLATION_FAILED", "SWAP_FAILED": 502
         default: 500
@@ -1192,7 +1215,10 @@ private func injectStreamUsageOptions(providerId: String, body: String?) -> Stri
     guard streamUsageProviders.contains(providerId),
           let data = body.data(using: .utf8),
           var parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          parsed["stream"] as? Bool == true else { return body }
+          parsed["stream"] as? Bool == true,
+          // OpenAI's Responses API always reports usage, and refuses the
+          // field (a 400): told by its `input`, or a stored prompt's object.
+          parsed["input"] == nil, !(parsed["prompt"] is [String: Any]) else { return body }
     var streamOptions = parsed["stream_options"] as? [String: Any] ?? [:]
     guard streamOptions["include_usage"] as? Bool != true else { return body }
     streamOptions["include_usage"] = true

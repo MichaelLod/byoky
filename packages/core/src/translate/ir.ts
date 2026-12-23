@@ -47,8 +47,20 @@ export interface IRRequest {
 
   tools?: IRTool[];
   toolChoice?: IRToolChoice;
+  /** False: at most one tool call per turn. */
+  parallelToolCalls?: boolean;
   responseFormat?: IRResponseFormat;
   thinking?: IRThinkingConfig;
+  /** What only OpenAI's two APIs share: carried from one to the other, and
+   *  ignored by every other destination. */
+  openai?: IROpenAIOptions;
+}
+
+export interface IROpenAIOptions {
+  reasoningEffort?: string;
+  verbosity?: string;
+  serviceTier?: string;
+  promptCacheKey?: string;
 }
 
 export interface IRTextPart {
@@ -126,7 +138,9 @@ export type IRToolResultContent =
 export interface IRThinkingBlock {
   type: 'thinking';
   text: string;
-  /** Anthropic extended-thinking signature (opaque encrypted summary). */
+  /** Proof of the reasoning for the provider that wrote it: Anthropic's
+   *  signature as it is, OpenAI's encrypted reasoning behind a prefix (see
+   *  openai-responses.ts). No other provider can read it. */
   signature?: string;
   /** When true, this block represents cohere's tool_plan (pre-tool reasoning)
    *  rather than general extended thinking. */
@@ -139,6 +153,8 @@ export interface IRTool {
   /** JSON Schema describing the tool inputs. OpenAPI 3.0 subset preferred
    *  for cross-family compatibility. */
   parameters: unknown;
+  /** OpenAI: calls follow the schema exactly. */
+  strict?: boolean;
 }
 
 export type IRToolChoice =
@@ -149,7 +165,7 @@ export type IRToolChoice =
 
 export type IRResponseFormat =
   | { type: 'json' }
-  | { type: 'json_schema'; schema: unknown };
+  | { type: 'json_schema'; schema: unknown; name?: string; strict?: boolean };
 
 export interface IRThinkingConfig {
   enabled: true;
@@ -183,7 +199,10 @@ export type IRStopReason =
   | 'other';
 
 export interface IRUsage {
+  /** The whole prompt, the part read from the provider's cache included. */
   inputTokens: number;
+  /** That part, where the provider reports one. */
+  cacheReadTokens?: number;
   outputTokens: number;
 }
 
@@ -220,6 +239,7 @@ export type IRStreamEvent =
   | IRTextDeltaEvent
   | IRToolInputDeltaEvent
   | IRThinkingDeltaEvent
+  | IRThinkingSignatureEvent
   | IRContentBlockStopEvent
   | IRMessageDeltaEvent
   | IRMessageStopEvent
@@ -259,6 +279,13 @@ export interface IRThinkingDeltaEvent {
   type: 'thinking_delta';
   index: number;
   text: string;
+}
+
+/** The `signature` of the thinking block under way, whole. */
+export interface IRThinkingSignatureEvent {
+  type: 'thinking_signature';
+  index: number;
+  signature: string;
 }
 
 export interface IRContentBlockStopEvent {

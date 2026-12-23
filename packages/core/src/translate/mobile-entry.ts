@@ -29,7 +29,7 @@ import {
   translateResponse as _translateResponse,
   createStreamTranslator as _createStreamTranslator,
   translateErrorResponse as _translateErrorResponse,
-  stopSequencesToCut,
+  createTranslationContext,
   rewriteRequestModel as _rewriteRequestModel,
 } from './index.js';
 import { TranslationError } from './types.js';
@@ -38,6 +38,8 @@ import {
   shouldTranslate as _shouldTranslate,
   sameFamily as _sameFamily,
   rewriteProxyUrl as _rewriteProxyUrl,
+  dialectOfRequest,
+  needsTranslation as _needsTranslation,
   isChatCompletionsEndpoint,
 } from './families.js';
 import { installURLFallback } from './url-fallback.js';
@@ -69,6 +71,13 @@ let nextHandle = 1;
 interface MobileBridge {
   /** Translate a request body. Throws on unrepresentable features. */
   translateRequest(ctxJson: string, body: string): string;
+  /**
+   * translateRequest for native code that has to tell a refusal from a
+   * failure: JSON `{"body": "..."}`, or `{"error": {"code", "message"}}` for
+   * a request the destination can't serve (a message written for the app,
+   * as in rewriteRequestModel). Still throws on anything else.
+   */
+  tryTranslateRequest(ctxJson: string, body: string): string;
   /** Translate a non-streaming response body. */
   translateResponse(ctxJson: string, body: string): string;
   /** Open a stateful stream translator. Returns an integer handle. */
@@ -109,8 +118,9 @@ interface MobileBridge {
    * generate destination-dialect ids (e.g. anthropic message ids).
    * An empty `srcModel` means the request named none: responses then carry
    * the destination's model, as in the extension.
-   * `body` is the app's request: its stop sequences are cut from the reply
-   * when the destination doesn't take them.
+   * `body` is the app's request, `url` the URL it called: from them comes
+   * which of OpenAI's two APIs each side speaks, and what the reply has to
+   * know of the request (see createTranslationContext in index.ts).
    */
   buildTranslationContext(
     srcProviderId: string,
@@ -120,7 +130,26 @@ interface MobileBridge {
     isStreaming: boolean,
     requestId: string,
     body?: string,
+    url?: string,
   ): string;
+
+  /**
+   * Whether a routed request that stays in its family has to be translated
+   * all the same: one side speaks OpenAI's Responses API and the other Chat
+   * Completions. Native code asks for a swap, and for a model its group
+   * pins, with the app's own URL and body, and then takes the translation
+   * path. False for anything but a chat request.
+   */
+  needsTranslation(srcProviderId: string, dstProviderId: string, dstModel: string, url: string, body: string): boolean;
+
+  /**
+   * The URL a translated request goes to, on the API its context
+   * (buildTranslationContext) says. `overrideBaseUrl` as in rewriteProxyUrl.
+   */
+  rewriteTranslatedUrl(ctxJson: string, overrideBaseUrl?: string): string | null;
+
+  /** The URL for a same-family swap, on the API the app called at `url`. */
+  rewriteSwappedUrl(srcProviderId: string, url: string, dstProviderId: string, model: string, stream: boolean, overrideBaseUrl?: string): string | null;
 
   /**
    * Rewrite the upstream URL when routing cross-family. The SDK built the
@@ -275,10 +304,23 @@ interface MobileBridge {
   readonly urlImpl: 'native' | 'fallback';
 }
 
+/** `{"body"}`, or `{"error"}` when the request can't be served as asked. */
+function orRefusal(make: () => string): string {
+  try {
+    return JSON.stringify({ body: make() });
+  } catch (err) {
+    if (err instanceof TranslationError) return JSON.stringify({ error: { code: err.code, message: err.message } });
+    throw err;
+  }
+}
+
 const bridge: MobileBridge = {
   translateRequest(ctxJson, body) {
     const ctx = JSON.parse(ctxJson) as TranslationContext;
     return _translateRequest(ctx, body);
+  },
+  tryTranslateRequest(ctxJson, body) {
+    return orRefusal(() => _translateRequest(JSON.parse(ctxJson) as TranslationContext, body));
   },
   translateResponse(ctxJson, body) {
     const ctx = JSON.parse(ctxJson) as TranslationContext;
@@ -311,22 +353,21 @@ const bridge: MobileBridge = {
   sameFamily(srcProviderId, dstProviderId) {
     return _sameFamily(srcProviderId, dstProviderId);
   },
-  buildTranslationContext(srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body) {
-    const srcFamily = familyOf(srcProviderId);
-    const dstFamily = familyOf(dstProviderId);
-    if (!srcFamily) throw new Error(`byoky: unknown source family for provider "${srcProviderId}"`);
-    if (!dstFamily) throw new Error(`byoky: unknown destination family for provider "${dstProviderId}"`);
-    const ctx: TranslationContext = {
-      srcFamily,
-      dstFamily,
-      srcModel: srcModel || undefined,
-      dstModel,
-      dstProviderId,
-      isStreaming,
-      requestId,
-    };
-    ctx.stopSequences = stopSequencesToCut(ctx, body);
+  buildTranslationContext(srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body, url) {
+    const ctx = createTranslationContext({ srcProviderId, dstProviderId, srcModel, dstModel, isStreaming, requestId, body, url });
+    if (!ctx) throw new Error(`byoky: no translation from provider "${srcProviderId}" to "${dstProviderId}"`);
     return JSON.stringify(ctx);
+  },
+  needsTranslation(srcProviderId, dstProviderId, dstModel, url, body) {
+    return _needsTranslation({ srcProviderId, dstProviderId, dstModel, url, body });
+  },
+  rewriteTranslatedUrl(ctxJson, overrideBaseUrl) {
+    const ctx = JSON.parse(ctxJson) as TranslationContext;
+    if (!ctx.dstProviderId) return null;
+    return _rewriteProxyUrl(ctx.dstProviderId, ctx.dstModel, ctx.isStreaming, overrideBaseUrl || undefined, ctx.dstDialect);
+  },
+  rewriteSwappedUrl(srcProviderId, url, dstProviderId, model, stream, overrideBaseUrl) {
+    return _rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl || undefined, dialectOfRequest(srcProviderId, url) ?? undefined);
   },
   rewriteProxyUrl(dstProviderId, model, stream, overrideBaseUrl) {
     const override = overrideBaseUrl && overrideBaseUrl.length > 0 ? overrideBaseUrl : undefined;
@@ -414,12 +455,7 @@ const bridge: MobileBridge = {
     return _autoRouteModelFor(providerId) ?? null;
   },
   rewriteRequestModel(dstProviderId, url, body, model) {
-    try {
-      return JSON.stringify({ body: _rewriteRequestModel({ dstProviderId, dstModel: model, url }, body) });
-    } catch (err) {
-      if (err instanceof TranslationError) return JSON.stringify({ error: { code: err.code, message: err.message } });
-      throw err;
-    }
+    return orRefusal(() => _rewriteRequestModel({ dstProviderId, dstModel: model, url }, body));
   },
   version: '0.5.3',
   urlImpl,

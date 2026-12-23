@@ -424,8 +424,10 @@ export function detectRequestCapabilities(body?: string): CapabilitySet {
 
   const out: CapabilitySet = { ...empty };
 
-  // tools[] is the same key in both Anthropic and OpenAI dialects.
-  if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
+  // tools[] is the same key in both Anthropic and OpenAI dialects. Codex
+  // declares its own inside the conversation (OpenAI's Responses API).
+  const input = (Array.isArray(parsed.input) ? parsed.input : []) as Array<{ type?: unknown; content?: unknown } | null>;
+  if ((Array.isArray(parsed.tools) && parsed.tools.length > 0) || input.some((item) => item?.type === 'additional_tools')) {
     out.tools = true;
   }
 
@@ -436,9 +438,9 @@ export function detectRequestCapabilities(body?: string): CapabilitySet {
   }
   // The same constraint in the other dialects: Cohere's json_schema (inside
   // json_object), Gemini's responseSchema/responseJsonSchema, Claude's
-  // output_config.format.
+  // output_config.format, OpenAI's Responses API's text.format.
   const gc = (parsed.generationConfig ?? parsed.generation_config) as Record<string, unknown> | undefined;
-  const format = (parsed.output_config as { format?: { type?: unknown } } | undefined)?.format;
+  const format = ((parsed.output_config ?? parsed.text) as { format?: { type?: unknown } } | undefined)?.format;
   if (
     (rf && typeof rf === 'object' && rf.type === 'json_object' && rf.json_schema != null) ||
     (gc && typeof gc === 'object' &&
@@ -454,14 +456,15 @@ export function detectRequestCapabilities(body?: string): CapabilitySet {
   }
 
   // Vision: walk messages[] looking for image/image_url content blocks.
-  if (Array.isArray(parsed.messages)) {
-    outer: for (const msg of parsed.messages) {
+  const messages = Array.isArray(parsed.messages) ? parsed.messages : input;
+  if (messages.length > 0) {
+    outer: for (const msg of messages) {
       const content = (msg as { content?: unknown })?.content;
       if (!Array.isArray(content)) continue;
       for (const block of content) {
         if (!block || typeof block !== 'object') continue;
         const type = (block as { type?: unknown }).type;
-        if (type === 'image' || type === 'image_url') {
+        if (type === 'image' || type === 'image_url' || type === 'input_image') {
           out.vision = true;
           break outer;
         }
@@ -498,7 +501,10 @@ const STREAM_USAGE_PROVIDERS = new Set([
  * Inject `stream_options.include_usage` into the request body for providers
  * that don't report token usage in streaming responses by default.
  * Returns the (possibly modified) body string. No-ops for non-JSON or
- * non-streaming requests.
+ * non-streaming requests, and for OpenAI's Responses API (told by its `input`,
+ * or a stored prompt's object): it always reports usage, and refuses the
+ * field (400 "Unknown parameter: 'stream_options.include_usage'", live
+ * 2026-12-23).
  */
 export function injectStreamUsageOptions(
   providerId: string,
@@ -507,7 +513,8 @@ export function injectStreamUsageOptions(
   if (!body || !STREAM_USAGE_PROVIDERS.has(providerId)) return body;
   try {
     const parsed = JSON.parse(body);
-    if (parsed.stream === true && !parsed.stream_options?.include_usage) {
+    const responses = parsed.input !== undefined || (typeof parsed.prompt === 'object' && !Array.isArray(parsed.prompt));
+    if (!responses && parsed.stream === true && !parsed.stream_options?.include_usage) {
       parsed.stream_options = { ...parsed.stream_options, include_usage: true };
       return JSON.stringify(parsed);
     }
@@ -693,8 +700,10 @@ export function extractUsageFromParsed(
   }
 
   // OpenAI Responses API: { usage: { input_tokens, output_tokens } }, and in
-  // streams the final `response.completed` event carries the whole response.
-  const responsesUsage = (parsed.type === 'response.completed'
+  // streams the last event (response.completed, or response.incomplete for a
+  // reply cut off at its limit) carries the whole response.
+  const last = parsed.type === 'response.completed' || parsed.type === 'response.incomplete' || parsed.type === 'response.failed';
+  const responsesUsage = (last
     ? (parsed.response as Record<string, unknown> | undefined)?.usage
     : usage) as Record<string, number> | undefined;
   if (responsesUsage?.input_tokens != null && responsesUsage?.output_tokens != null) {

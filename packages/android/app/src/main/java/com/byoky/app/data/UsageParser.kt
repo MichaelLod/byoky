@@ -82,8 +82,9 @@ object UsageParser {
         }
 
         // Responses API: { usage: { input_tokens, output_tokens } }; in streams the
-        // final `response.completed` event carries the whole response.
-        val responses = if (parsed.optString("type") == "response.completed") {
+        // last event (response.completed, or response.incomplete for a reply
+        // cut off at its limit) carries the whole response.
+        val responses = if (parsed.optString("type") in setOf("response.completed", "response.incomplete", "response.failed")) {
             parsed.optJSONObject("response")?.optJSONObject("usage")
         } else usage
         if (responses != null && responses.has("input_tokens") && responses.has("output_tokens")) {

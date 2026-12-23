@@ -1302,6 +1302,7 @@ function Errors() {
             ['WALLET_LOCKED', 'The wallet is locked (HTTP 423).', 'Ask the user to unlock their wallet, then retry.'],
             ['INVALID_URL', <>The request URL isn&apos;t on the provider&apos;s registered host, e.g. <code>api.mistral.ai</code> for <code>mistral</code> (HTTP 403).</>, <>Fix the URL: use the provider&apos;s official API host with <code>createFetch(id)</code>.</>],
             ['ROUTING_UNSUPPORTED', 'The user routed your app to another provider, and only chat requests can be routed; a model list or token count can\'t (HTTP 400).', 'Fall back, e.g. to a hardcoded model list.'],
+            ['UNSUPPORTED_FEATURE', <>A routed request uses something the destination can&apos;t do, such as a stored OpenAI conversation or several replies per request; the message names it (HTTP 400). See <a href="#cross-provider" style={{ color: 'var(--phosphor)' }}>Cross-Provider Routing</a>.</>, 'Leave the feature out when it isn\'t needed, or tell the user which provider your app needs.'],
             ['TRANSLATION_NOT_SUPPORTED', 'A request routed to another provider family had a binary or multipart body, which translation can\'t convert (HTTP 400).', 'Send a JSON body, or ask the user to route your app to the provider you call.'],
             ['TRANSLATION_FAILED', 'The wallet couldn\'t translate a routed request or response between provider formats (HTTP 502).', 'Surface the message; the request may use a feature the destination provider lacks.'],
             ['SWAP_FAILED', 'The wallet couldn\'t point a routed request at the provider the user chose (HTTP 502).', 'Surface the message and ask the user to check the routing group in their wallet.'],
@@ -1629,6 +1630,44 @@ function CrossProviderRouting() {
       <p>
         <strong>No code changes required.</strong> Your app keeps calling its preferred SDK; the
         wallet handles the translation. Live sessions reroute automatically.
+      </p>
+
+      <h3>OpenAI&apos;s Responses API</h3>
+      <p>
+        Both of OpenAI&apos;s APIs can be routed: Chat Completions and Responses. Streaming, tools
+        (free-form ones too), images, files and structured output come along:
+      </p>
+      <Code lang="typescript">{`const client = new OpenAI({
+  apiKey: session.sessionKey,
+  fetch: session.createFetch('openai'),
+  dangerouslyAllowBrowser: true,
+});
+
+// Answered by whichever model the user's group is set to.
+const response = await client.responses.create({
+  model: 'gpt-5.5',
+  store: false,
+  input: [{ role: 'user', content: 'Hello!' }],
+});
+console.log(response.output_text);`}</Code>
+      <p>
+        What lives on OpenAI&apos;s servers can&apos;t move with your app. A routed request that uses
+        one of these gets HTTP 400 with <code>UNSUPPORTED_FEATURE</code> and a message naming it:
+      </p>
+      <ul>
+        <li>Stored state: <code>previous_response_id</code>, <code>conversation</code>, <code>item_reference</code>, stored prompts and <code>background</code>. Send the whole conversation in <code>input</code> instead, and it works everywhere.</li>
+        <li>Built-in tools: file search, code interpreter, computer use and remote MCP servers.</li>
+      </ul>
+      <p>
+        Web search and image generation are left out instead, and the model is told that it doesn&apos;t
+        have them. Only a request that forces one is refused.
+      </p>
+      <p>
+        On the user&apos;s own OpenAI key, with no group routing your app, a request goes out exactly as
+        you wrote it, those features included. The wallet also picks the API a model needs: OpenAI takes
+        tools for GPT-6 with its reasoning on only through Responses, so a routed request goes there,
+        and your app reads the answer in the format it asked in. The wallet asks OpenAI not to store
+        requests it translates.
       </p>
     </Section>
   );
