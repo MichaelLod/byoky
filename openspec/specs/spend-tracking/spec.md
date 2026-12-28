@@ -32,13 +32,6 @@ When the wallet has no price for a model, it SHALL show the usage as having no p
 - **WHEN** a key served requests on a priced and an unpriced model
 - **THEN** the total shows the priced part and says that some usage has no price
 
-### Requirement: Subscriptions and local models cost nothing extra
-The wallet SHALL count requests made with a Claude setup token or to a local model server as 0 dollars and label them as covered by the subscription or local.
-
-#### Scenario: Setup token
-- **WHEN** a request is served with a Claude setup token
-- **THEN** it is shown as covered by the Claude subscription, and adds nothing to the app's spending
-
 ### Requirement: Costs are presented as estimates
 Every place that shows a cost SHALL mark it as an estimate based on list prices.
 
@@ -104,3 +97,10 @@ The extension MUST protect monthly spending totals and dollar caps with the same
 #### Scenario: Update from an earlier version
 - **WHEN** a wallet with signed usage from version 1.1.3 is updated and unlocked
 - **THEN** its token limits work as before, and apps are not paused
+
+### Requirement: Local models cost nothing extra
+The wallet SHALL count requests to a local model server as 0 dollars and label them as local. Requests that an earlier version logged as covered by a subscription keep that label.
+
+#### Scenario: Local model
+- **WHEN** a request is served by a model server on the user's own computer
+- **THEN** it is shown as local, and adds nothing to the app's spending

@@ -106,7 +106,7 @@ const wait = process.env.ASC_BUILD_WAIT_MIN
 appendFileSync(process.env.CALLS, \`submit-appstore.mjs \${version} \${platform} wait=\${wait}\\n\`)
 process.exitCode = Number(process.env[\`STUB_ASC_\${platform}_\${wait === '0' ? 'QUICK' : 'WAIT'}\`] ?? 0)
 `)
-  for (const name of ['ios-unit-tests.sh', 'ci-status.mjs', ...real]) copyFileSync(join(SCRIPTS, name), join(work, 'scripts', name))
+  for (const name of ['ios-unit-tests.sh', 'ci-status.mjs', 'store-listing.mjs', ...real]) copyFileSync(join(SCRIPTS, name), join(work, 'scripts', name))
   write(join(work, 'scripts/ios-signing.sh'), logArgs('ios-signing.sh') + 'exit "${STUB_SIGNING_EXIT:-0}"\n')
   write(join(work, 'scripts/sync-mobile-bundle.sh'), logArgs('sync-mobile-bundle.sh'))
   write(join(work, 'scripts/template-smoke.sh'), logArgs('template-smoke.sh'))

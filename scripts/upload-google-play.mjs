@@ -23,6 +23,10 @@
 // 1 when the track couldn't be read. release.sh retry asks it before
 // uploading again.
 //
+// An upload to production also sets the en-US name and descriptions from
+// docs/store-listing.md in the same edit, when they differ, so Google reviews
+// them together with the version.
+//
 // With STORE_IMAGES_DIR set (e.g. marketing/composites/1.1.1), a second edit
 // replaces the en-US listing images from its play/ folder: phone-*.png
 // screenshots, feature-graphic-*.png and icon-*.png.
@@ -30,6 +34,7 @@
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createSign } from 'node:crypto'
+import { listingText } from './store-listing.mjs'
 
 const PACKAGE_NAME = 'com.byoky.app'
 
@@ -186,10 +191,39 @@ async function uploadBundle(headers, editId) {
   if (!trackRes.ok) throw new Error(`Track assign failed: ${trackRes.status} ${await trackRes.text()}`)
   console.log(`  Assigned to ${track} track`)
 
+  if (track === 'production') {
+    try {
+      await setListingTexts(headers, editId)
+    } catch (err) {
+      console.error(`  WARN: listing texts not updated: ${err.message}`)
+    }
+  }
+
   // 4. Commit edit
   const commitRes = await fetch(`${API}/edits/${editId}:commit`, { method: 'POST', headers })
   if (!commitRes.ok) throw new Error(`Commit failed: ${commitRes.status} ${await commitRes.text()}`)
   console.log(`  Edit committed — upload complete`)
+}
+
+async function setListingTexts(headers, editId) {
+  const texts = {
+    title: listingText('Google Play', 'App name', 30),
+    shortDescription: listingText('Google Play', 'Short description', 80),
+    fullDescription: listingText('Google Play', 'Full description:', 4000),
+  }
+  const url = `${API}/edits/${editId}/listings/en-US`
+  const res = await fetch(url, { headers })
+  if (!res.ok) throw new Error(`reading them failed: ${res.status} ${await res.text()}`)
+  const now = await res.json()
+  const changed = Object.entries(texts).filter(([name, text]) => text && text !== now[name]?.trim())
+  if (changed.length === 0) return
+  const patch = await fetch(url, {
+    method: 'PATCH',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify(Object.fromEntries(changed)),
+  })
+  if (!patch.ok) throw new Error(`${patch.status} ${await patch.text()}`)
+  console.log(`  Listing texts set: ${changed.map(([name]) => name).join(', ')}`)
 }
 
 async function uploadListingImages(headers, imagesDir) {

@@ -57,3 +57,49 @@ The page that asks for the wallet's approval MUST NOT load anything from another
 #### Scenario: Opening it
 - **WHEN** the browser shows the page
 - **THEN** every request it makes goes to the page's own address
+
+### Requirement: A tool can be started on a model of the user's choice
+`byoky-bridge run --use <model> <tool>` SHALL start the tool with its requests answered by that model, once the user has approved it in the wallet. It MUST NOT start the tool on another model without saying so.
+
+#### Scenario: Claude Code on another provider's model
+- **WHEN** the user runs `byoky-bridge run --use gpt-6-luna claude` and approves
+- **THEN** Claude Code starts, and its requests are answered by GPT-6 Luna
+
+#### Scenario: Started again with the same model
+- **WHEN** the tool is still connected and was approved with that model
+- **THEN** it starts at once, without asking
+
+#### Scenario: Started with another model
+- **WHEN** the tool is connected and is started with a different `--use`
+- **THEN** the wallet asks again
+
+#### Scenario: The user picks something else
+- **WHEN** the user approves the tool with another choice than the proposed model
+- **THEN** the command says that the wallet's choice answers, and starts the tool
+
+#### Scenario: The wallet is too old
+- **WHEN** the wallet doesn't know proposals
+- **THEN** the command says so and doesn't start the tool
+
+#### Scenario: Locked during a session
+- **WHEN** the wallet locks while the tool runs, and the user has given it another model in the wallet since
+- **THEN** the new approval doesn't propose the first model again
+
+### Requirement: The bridge works on macOS, Linux and Windows
+The bridge SHALL register itself with the supported browsers and start tools on all three systems, without administrator rights.
+
+#### Scenario: Windows
+- **WHEN** a user on Windows runs `byoky-bridge run codex` for the first time and approves it
+- **THEN** Codex starts with the wallet behind it
+
+#### Scenario: Arguments with special characters
+- **WHEN** the user passes quotes, percent signs or ampersands to a tool on Windows
+- **THEN** the tool gets them as written, and none is run as a command
+
+#### Scenario: A name with umlauts
+- **WHEN** the user's folder has letters outside of ASCII in its path
+- **THEN** the browser can start the bridge
+
+#### Scenario: A program in the current folder
+- **WHEN** the current folder holds a program named like the tool
+- **THEN** it isn't started in the tool's place

@@ -27,7 +27,7 @@
 ## 5. Telling people
 
 - [x] 5.1 Docs, READMEs, SECURITY.md, privacy page; delete `docs/ANTHROPIC_OAUTH_SETUP_TOKENS.md`; the web tests pass
-- [ ] 5.2 Store listings and release notes
+- [x] 5.2 Store listings and release notes (App Store texts went out with 1.3.0; Google Play's go with its upload, Chrome's have to be entered in the dashboard: `docs/store-listing.md`)
 
 ## 6. Whole
 

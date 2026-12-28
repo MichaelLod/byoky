@@ -78,7 +78,7 @@ export function writePlayServiceAccount(path) {
 // `track` is the reply to reading the production track, `bundles` the reply
 // to the bundle upload.
 const PLAY_API = 'androidpublisher/v3/applications/com\\.byoky\\.app'
-export function playRoutes({ track = { body: { track: 'production', releases: [] } }, bundles = { body: { versionCode: 31 } } } = {}) {
+export function playRoutes({ track = { body: { track: 'production', releases: [] } }, bundles = { body: { versionCode: 31 } }, listing = { body: {} } } = {}) {
   return [
     { method: 'POST', url: '^https://oauth2\\.googleapis\\.com/token$', body: { access_token: 'play-token' } },
     { method: 'POST', url: `${PLAY_API}/edits$`, body: { id: 'E1' } },
@@ -86,6 +86,8 @@ export function playRoutes({ track = { body: { track: 'production', releases: []
     { method: 'DELETE', url: `${PLAY_API}/edits/E1$`, status: 204 },
     { method: 'POST', url: `upload/${PLAY_API}/edits/E1/bundles`, ...bundles },
     { method: 'PUT', url: `${PLAY_API}/edits/E1/tracks/production$`, body: {} },
+    { url: `${PLAY_API}/edits/E1/listings/en-US$`, ...listing },
+    { method: 'PATCH', url: `${PLAY_API}/edits/E1/listings/en-US$`, body: {} },
     { method: 'POST', url: `${PLAY_API}/edits/E1:commit$`, body: { id: 'E1' } },
   ]
 }

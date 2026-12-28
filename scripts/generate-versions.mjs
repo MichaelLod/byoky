@@ -4,16 +4,18 @@
 // Called by the release pipeline and `pnpm release:retry`.
 //
 // Output: { platforms: [...], generatedAt: ISO string }
+// With --print it only prints that and leaves the file alone.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHmac, createSign } from 'node:crypto'
+import { playUploadedVersion } from './store-status.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 // Load .env / .env.local
-for (const f of ['.env', '.env.local']) {
+for (const f of process.env.BYOKY_ENV_FILES === '0' ? [] : ['.env', '.env.local']) {
   const p = resolve(root, f)
   if (!existsSync(p)) continue
   for (const line of readFileSync(p, 'utf8').split('\n')) {
@@ -180,10 +182,11 @@ if (chrome.version && chrome.version !== localVersion) chrome.pending = localVer
 // and 1.1.4, until its new agreement is accepted), and nothing is on its way.
 if (firefox.status === 'live' && firefox.inReview) firefox.pending = firefox.inReview
 delete firefox.inReview
-for (const p of [ios, android]) {
-  if (p.version && p.version !== nativeVersion) {
-    p.pending = nativeVersion
-  }
+if (ios.version && ios.version !== nativeVersion) ios.pending = nativeVersion
+// Android only when Google has the version: an upload can be held
+// (--hold-play), and the site would say a review is in progress.
+if (android.version && android.version !== nativeVersion && (await playUploadedVersion()) === nativeVersion) {
+  android.pending = nativeVersion
 }
 
 const output = {
@@ -193,6 +196,8 @@ const output = {
   generatedAt: new Date().toISOString(),
 }
 
-writeFileSync(outPath, JSON.stringify(output, null, 2) + '\n')
-console.log(`Generated ${outPath}`)
+if (!process.argv.includes('--print')) {
+  writeFileSync(outPath, JSON.stringify(output, null, 2) + '\n')
+  console.log(`Generated ${outPath}`)
+}
 console.log(JSON.stringify(output, null, 2))

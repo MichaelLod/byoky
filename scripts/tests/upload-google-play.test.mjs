@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { listingText } from '../store-listing.mjs'
 import { runWithFetchStub, writes, writePlayServiceAccount, playRoutes, onTrack, PLAY_VERSION_CODE_USED, editDeleted } from './helpers.mjs'
 
 function setup(t) {
@@ -24,6 +25,32 @@ test('an upload assigns the bundle to the track and commits its edit', (t) => {
   assert.ok(committed(r.calls), r.out)
   assert.ok(r.calls.some((c) => c.method === 'PUT' && /"versionCodes":\[31\],"status":"completed"/.test(c.body)))
   assert.ok(!editDeleted(r.calls))
+})
+
+test('a production upload sets the listing texts that differ from the doc, in the same edit', (t) => {
+  const { aab, run } = setup(t)
+  const doc = {
+    title: listingText('Google Play', 'App name', 30),
+    shortDescription: listingText('Google Play', 'Short description', 80),
+    fullDescription: listingText('Google Play', 'Full description:', 4000),
+  }
+  assert.ok(Object.values(doc).every(Boolean), 'docs/store-listing.md has all three texts')
+  const patched = (r) => r.calls.filter((c) => c.method === 'PATCH')
+
+  const old = run([aab, 'production'], { listing: { body: { ...doc, fullDescription: 'an old text' } } })
+  assert.equal(old.code, 0, old.out)
+  assert.deepEqual(patched(old).map((c) => JSON.parse(c.body)), [{ fullDescription: doc.fullDescription }])
+  const urls = old.calls.map((c) => `${c.method} ${c.url}`)
+  assert.ok(urls.findIndex((u) => u.startsWith('PATCH')) < urls.findIndex((u) => u.endsWith(':commit')), old.out)
+
+  assert.deepEqual(patched(run([aab, 'production'], { listing: { body: doc } })), [], 'nothing differs')
+  assert.deepEqual(patched(run([aab, 'internal'], { listing: { body: {} } })), [], 'a test track')
+
+  // The version goes up even when the texts can't be read.
+  const unread = run([aab, 'production'], { listing: { status: 500, body: {} } })
+  assert.equal(unread.code, 0, unread.out)
+  assert.match(unread.out, /WARN: listing texts not updated/)
+  assert.ok(committed(unread.calls))
 })
 
 test('a failed upload deletes its edit, and a version code Play has seen exits 4', (t) => {

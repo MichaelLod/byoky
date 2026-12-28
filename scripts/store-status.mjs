@@ -196,7 +196,7 @@ async function amoStatus() {
 // reviews it and after a rejection, and the API doesn't tell the two apart.
 // Reading it takes an edit, which is deleted again. Undefined without
 // credentials, or when it can't be read: the store page still counts.
-async function playUploadedVersion() {
+export async function playUploadedVersion() {
   const { GOOGLE_PLAY_SERVICE_ACCOUNT_JSON } = process.env
   if (!GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) return undefined
   try {

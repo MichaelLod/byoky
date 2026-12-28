@@ -27,6 +27,7 @@ import { createSign, createHash } from 'node:crypto'
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { listingText } from './store-listing.mjs'
 
 const EXIT = { SUBMITTED: 0, FAILED: 1, PROCESSING: 2, NO_BUILD: 3, BLOCKED: 4 }
 
@@ -56,19 +57,12 @@ const [version, platform, notesFile] = process.argv.slice(2)
 // section, keywords in the iOS one, for both. Set on every submission so the
 // listing follows the doc.
 function storeTexts() {
-  const doc = new URL('../docs/store-listing.md', import.meta.url)
-  if (!existsSync(doc)) return {}
-  const all = readFileSync(doc, 'utf8')
-  const section = all.split(/^## /m).find((part) => part.startsWith(`Apple App Store (${platform === 'IOS' ? 'iOS' : 'macOS'})`)) ?? ''
-  const block = (text, name) => text.match(new RegExp(`\\*\\*${name}\\*\\*[^\\n]*\\n+\`\`\`\\n([\\s\\S]+?)\\n\`\`\``))?.[1].trim()
+  const section = `Apple App Store (${platform === 'IOS' ? 'iOS' : 'macOS'})`
   const texts = {
-    keywords: block(all, 'Keywords')?.slice(0, 100),
-    description: block(section, 'Description:'),
-    promotionalText: block(section, 'Promotional text'),
+    keywords: listingText('', 'Keywords', 100),
+    description: listingText(section, 'Description:', 4000),
+    promotionalText: listingText(section, 'Promotional text', 170),
   }
-  // App Store Connect's limits.
-  if (texts.description?.length > 4000) throw new Error(`${doc.pathname}: the description has ${texts.description.length} characters; the App Store takes 4000`)
-  if (texts.promotionalText?.length > 170) throw new Error(`${doc.pathname}: the promotional text has ${texts.promotionalText.length} characters; the App Store takes 170`)
   return Object.fromEntries(Object.entries(texts).filter(([, text]) => text))
 }
 // What App Review should know about this platform's app: how to try it, and
