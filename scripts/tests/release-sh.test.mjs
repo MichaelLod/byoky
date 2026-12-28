@@ -915,8 +915,43 @@ test('retry leaves a Play update on the production track alone while Google revi
   assert.equal(r.code, 0, r.out)
   assert.deepEqual(bundleUploads(r), [])
   assert.ok(editDeleted(r.fetches))
-  assert.match(r.out, /Google Play: v1\.1\.2 \(versionCode 31\) is on the production track already, in review or live; nothing to upload/)
+  assert.match(r.out, /Google Play: v1\.1\.2 \(versionCode 31\) is on the production track already: in review, rejected or live, the Play Console says which; nothing to upload/)
   assert.match(r.out, /Nothing retried/)
+})
+
+test('--hold-play leaves Google Play out of a retry', (t) => {
+  const s = playReleased(t)
+  const r = s.play(['retry', '--hold-play'], { track: onTrack('30') })
+  assert.equal(r.code, 0, r.out)
+  assert.ok(!r.fetches.some((c) => /androidpublisher|play\.google\.com/.test(c.url)), JSON.stringify(r.fetches))
+  assert.match(r.out, /Google Play: held \(--hold-play\)/)
+})
+
+test('--hold-play builds the Android app but doesn\'t upload it', MAC_ONLY, (t) => {
+  const release = (...args) => {
+    const s = sandbox({ android: true, real: ['upload-google-play.mjs'] })
+    t.after(s.cleanup)
+    // Gradle leaves the AAB a real bundleRelease does; it needs the keystore.
+    write(join(s.work, 'packages/android/gradlew'), readFileSync(join(s.work, 'packages/android/gradlew'), 'utf8') +
+      'case "$*" in *bundleRelease*) mkdir -p app/build/outputs/bundle/release && echo aab > app/build/outputs/bundle/release/app-release.aab ;; esac\n', 0o755)
+    write(join(s.work, 'packages/android/keystore.properties'), 'x\n')
+    s.git('add', '-A')
+    s.git('commit', '-q', '-m', 'keystore')
+    s.git('push', '-q', 'origin', 'main')
+    const env = { ...FAKE_ASC_ENV, GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: writePlayServiceAccount(join(s.base, 'play.json')), STUB_GH_RELEASE_MISSING: '1' }
+    const r = s.run(['1.1.2', '--yes', '--skip-native-tests', ...args], env, playRoutes())
+    assert.equal(r.code, 0, r.out)
+    assert.ok(existsSync(join(s.work, 'dist/byoky-android-v1.1.2.aab')), r.out)
+    return r
+  }
+  const held = release('--hold-play')
+  assert.ok(!held.fetches.some((c) => c.url.includes('androidpublisher')), JSON.stringify(held.fetches))
+  assert.match(held.calls, /- \*\*Google Play\*\*: not submitted yet\n/)
+  assert.match(held.out, /Google Play: HELD \(--hold-play\): dist\/byoky-android-v1\.1\.2\.aab not uploaded/)
+
+  const sent = release()
+  assert.equal(bundleUploads(sent).length, 1)
+  assert.match(sent.calls, /- \*\*Google Play\*\*: submitted for review\n/)
 })
 
 test('retry uploads to Google Play when the production track lacks the version code', (t) => {

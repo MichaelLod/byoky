@@ -192,6 +192,44 @@ async function amoStatus() {
   }
 }
 
+// The version on the production track. A release stays there while Google
+// reviews it and after a rejection, and the API doesn't tell the two apart.
+// Reading it takes an edit, which is deleted again. Undefined without
+// credentials, or when it can't be read: the store page still counts.
+async function playUploadedVersion() {
+  const { GOOGLE_PLAY_SERVICE_ACCOUNT_JSON } = process.env
+  if (!GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) return undefined
+  try {
+    const key = JSON.parse(readFileSync(GOOGLE_PLAY_SERVICE_ACCOUNT_JSON, 'utf8'))
+    const now = Math.floor(Date.now() / 1000)
+    const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+    const unsigned = `${part({ alg: 'RS256', typ: 'JWT' })}.${part({
+      iss: key.client_email, scope: 'https://www.googleapis.com/auth/androidpublisher', aud: key.token_uri, iat: now, exp: now + 600,
+    })}`
+    const jwt = `${unsigned}.${createSign('RSA-SHA256').update(unsigned).sign(key.private_key, 'base64url')}`
+    const json = async (res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      return res.json()
+    }
+    const token = (await json(await fetch(key.token_uri, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+    }))).access_token
+    const edits = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${ANDROID_PACKAGE}/edits`
+    const headers = { Authorization: `Bearer ${token}` }
+    const edit = `${edits}/${(await json(await fetch(edits, { method: 'POST', headers }))).id}`
+    try {
+      const { releases = [] } = await json(await fetch(`${edit}/tracks/production`, { headers }))
+      return releases.map((r) => r.name).filter((name) => /^\d+\.\d+\.\d+$/.test(name ?? '')).sort(compareVersionsDesc)[0]
+    } finally {
+      await fetch(edit, { method: 'DELETE', headers }).catch(() => {})
+    }
+  } catch {
+    return undefined
+  }
+}
+
 async function googlePlayStatus() {
   try {
     const res = await fetch(
@@ -205,7 +243,13 @@ async function googlePlayStatus() {
     const versionMatch = html.match(/\[\[\["(\d+\.\d+\.\d+)"\]\]/)
       || html.match(/Current Version.*?>([\d.]+)</)
     const version = versionMatch?.[1] || 'unknown'
-    return { id: 'play', platform: 'Google Play', pending: false, version, status: 'published' }
+    const uploaded = await playUploadedVersion()
+    return {
+      id: 'play', platform: 'Google Play', pending: false, version, status: 'published',
+      statusDetail: uploaded && uploaded !== version
+        ? `v${uploaded} is uploaded but not live: in review or rejected, the Play Console says which`
+        : undefined,
+    }
   } catch (e) {
     return { id: 'play', platform: 'Google Play', pending: false, status: 'error', error: e.message }
   }

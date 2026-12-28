@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { runWithFetchStub, writes, FAKE_ASC_ENV } from './helpers.mjs'
+import { join } from 'node:path'
+import { runWithFetchStub, writes, FAKE_ASC_ENV, playRoutes, writePlayServiceAccount, editDeleted } from './helpers.mjs'
 import { isPending, compareVersionsDesc } from '../store-status.mjs'
 
 const ENV = {
@@ -166,6 +167,30 @@ test('--ignore leaves a store out of the exit code but still reports it', () => 
     cws: { submittedItemRevisionStatus: { state: 'PENDING_REVIEW', distributionChannels: [{ crxVersion: '1.1.2' }] } },
   }), { args: ['--ignore=appstore-macos'] })
   assert.equal(chrome.code, 3, chrome.out)
+})
+
+test('a version on Google Play\'s production track that the store page lacks is told, but holds nothing up', () => {
+  const play = (track) => runWithFetchStub('store-status.mjs', ['--json'], {
+    routes: [...stores(), ...playRoutes({ track })],
+    env: ENV,
+    envFor: (home) => ({ GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: writePlayServiceAccount(join(home, 'play.json')) }),
+  })
+  const at = (r) => JSON.parse(r.out).results.find((x) => x.id === 'play')
+  const named = (...names) => ({ body: { track: 'production', releases: names.map((name) => ({ name, status: 'completed' })) } })
+
+  const stuck = play(named('1.1.1', '1.1.2'))
+  assert.equal(stuck.code, 0, stuck.out)
+  assert.equal(at(stuck).version, '1.1.1')
+  assert.match(at(stuck).statusDetail, /^v1\.1\.2 is uploaded but not live: in review or rejected/)
+  assert.ok(editDeleted(stuck.calls))
+
+  assert.equal(at(play(named('1.1.1'))).statusDetail, undefined)
+  // Not readable: the store page still counts.
+  const unreadable = play({ status: 500, body: {} })
+  assert.equal(unreadable.code, 0, unreadable.out)
+  assert.equal(at(unreadable).version, '1.1.1')
+  assert.equal(at(unreadable).statusDetail, undefined)
+  assert.ok(editDeleted(unreadable.calls))
 })
 
 test('isPending knows each store\'s review states', () => {

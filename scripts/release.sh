@@ -276,13 +276,15 @@ fi
 if [ "${1:-}" = "retry" ]; then
   ALLOW_PENDING=false
   HOLD_MACOS=false
+  HOLD_PLAY=false
   ALLOW_RED_CI=false
   for arg in "${@:2}"; do
     case "$arg" in
       --allow-pending) ALLOW_PENDING=true ;;
       --hold-macos) HOLD_MACOS=true ;;
+      --hold-play) HOLD_PLAY=true ;;
       --allow-red-ci) ALLOW_RED_CI=true ;;
-      *) echo "Usage: ./scripts/release.sh retry [--allow-pending] [--hold-macos] [--allow-red-ci]"; exit 1 ;;
+      *) echo "Usage: ./scripts/release.sh retry [--allow-pending] [--hold-macos] [--hold-play] [--allow-red-ci]"; exit 1 ;;
     esac
   done
 
@@ -479,9 +481,13 @@ if [ "${1:-}" = "retry" ]; then
 
   # Google Play: the store page shows a version only once Google's review is
   # through, so whether this build went up is read from the production track,
-  # where a release sits while it's reviewed. Play refuses a second upload of
+  # where a release sits while it's reviewed, and after a rejection too: the
+  # API doesn't tell the two apart. Play refuses a second upload of
   # the same version code.
-  if [ -n "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:-}" ] && [ -f "dist/byoky-android-v${CURRENT}.aab" ]; then
+  if [ "$HOLD_PLAY" = true ]; then
+    echo "Google Play: held (--hold-play); nothing asked or uploaded"
+    store_result "Google Play" "held (--hold-play)"
+  elif [ -n "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:-}" ] && [ -f "dist/byoky-android-v${CURRENT}.aab" ]; then
     GP_LIVE=$(node -e "
       fetch('https://play.google.com/store/apps/details?id=com.byoky.app&hl=en',{headers:{'User-Agent':'Mozilla/5.0'}})
         .then(r=>r.text()).then(h=>{const m=h.match(/\[\[\[\"(\d+\.\d+\.\d+)\"\]\]/)||h.match(/Current Version.*?>([\d.]+)</);console.log(m?.[1]||'unknown')})
@@ -494,8 +500,8 @@ if [ "${1:-}" = "retry" ]; then
       GP_TRACK=0
       node scripts/upload-google-play.mjs --track-has "$VERSION_CODE" production 2>&1 || GP_TRACK=$?
       if [ "$GP_TRACK" -eq 0 ]; then
-        echo "Google Play: v${NATIVE_VERSION} is on the production track already (in review or live)"
-        store_result "Google Play" "v${NATIVE_VERSION} (versionCode ${VERSION_CODE}) is on the production track already, in review or live; nothing to upload"
+        echo "Google Play: v${NATIVE_VERSION} is on the production track already (in review, rejected or live; the Play Console says which)"
+        store_result "Google Play" "v${NATIVE_VERSION} (versionCode ${VERSION_CODE}) is on the production track already: in review, rejected or live, the Play Console says which; nothing to upload"
       elif [ "$GP_TRACK" -ne 5 ] && [ "$ALLOW_PENDING" = false ]; then
         echo "Google Play: the production track couldn't be read"
         store_result "Google Play" "NOT UPLOADED: its review state is unknown (the production track couldn't be read), and v${NATIVE_VERSION} may be in review already; run retry again, or pass --allow-pending"
@@ -542,6 +548,7 @@ SKIP_STORE_UPLOADS=false
 ASSUME_YES=false
 ALLOW_PENDING=false
 HOLD_MACOS=false
+HOLD_PLAY=false
 ALLOW_BRANCH=false
 ALLOW_DIRTY=false
 SKIP_NATIVE_TESTS=false
@@ -557,6 +564,7 @@ for arg in "$@"; do
     --yes)     ASSUME_YES=true ;;
     --allow-pending) ALLOW_PENDING=true ;;
     --hold-macos) HOLD_MACOS=true ;;
+    --hold-play) HOLD_PLAY=true ;;
     --allow-branch) ALLOW_BRANCH=true ;;
     --allow-dirty) ALLOW_DIRTY=true ;;
     --skip-native-tests) SKIP_NATIVE_TESTS=true ;;
@@ -569,11 +577,11 @@ done
 if [ -z "$NEW_VERSION" ]; then
   CURRENT=$(node -p "require('./package.json').version")
   echo "Usage: ./scripts/release.sh <new-version> [--dry] [--skip-mobile] [--skip-store-uploads] [--yes]"
-  echo "                                           [--allow-pending] [--hold-macos] [--allow-branch]"
-  echo "                                           [--allow-dirty] [--skip-native-tests] [--allow-red-ci]"
-  echo "                                           [--allow-generated-notes]"
+  echo "                                           [--allow-pending] [--hold-macos] [--hold-play]"
+  echo "                                           [--allow-branch] [--allow-dirty] [--skip-native-tests]"
+  echo "                                           [--allow-red-ci] [--allow-generated-notes]"
   echo "       ./scripts/release.sh status"
-  echo "       ./scripts/release.sh retry [--allow-pending] [--hold-macos] [--allow-red-ci]"
+  echo "       ./scripts/release.sh retry [--allow-pending] [--hold-macos] [--hold-play] [--allow-red-ci]"
   echo ""
   echo "  --dry                  Run the checks and the tests and print the plan; nothing"
   echo "                         is bumped or published, and signing is only checked"
@@ -590,6 +598,10 @@ if [ -z "$NEW_VERSION" ]; then
   echo "                         retry uploads and submits it later; App Store Connect"
   echo "                         takes it once the macOS version in review is through."
   echo "                         With retry: leave macOS out of that run"
+  echo "  --hold-play            Build the Android app, but don't upload it to Google Play:"
+  echo "                         for when Google would only reject it, until something in"
+  echo "                         the Play Console is put right. retry uploads it later."
+  echo "                         With retry: leave Google Play out of that run"
   echo "  --allow-branch         Release from a branch other than main (e.g. a worktree);"
   echo "                         HEAD must contain origin/main, and the release commit is"
   echo "                         pushed to main all the same"
@@ -779,6 +791,9 @@ if [ "$SKIP_STORE_UPLOADS" = false ] && \
   fi
 fi
 
+if [ "$HOLD_PLAY" = true ] && [ "$SKIP_ANDROID" = false ] && [ "$SKIP_STORE_UPLOADS" = false ]; then
+  WARNINGS+=("--hold-play: the Android app is built but not uploaded to Google Play; ./scripts/release.sh retry does that")
+fi
 if [ "$HOLD_MACOS" = true ] && [ "$SKIP_IOS" = false ] && [ "$SKIP_STORE_UPLOADS" = false ]; then
   WARNINGS+=("--hold-macos: the Mac app is built but not uploaded or submitted; ./scripts/release.sh retry does that once the macOS version in review is through")
 fi
@@ -946,7 +961,11 @@ if [ "$SKIP_IOS" = false ] && [ "$HOLD_MACOS" = true ]; then
 elif [ "$SKIP_IOS" = false ]; then
   echo "│    7. Archive + upload iOS & macOS to App Store"
 fi
-[ "$SKIP_ANDROID" = false ] && echo "│    8. Upload Android AAB to Google Play"
+if [ "$SKIP_ANDROID" = false ] && [ "$HOLD_PLAY" = true ]; then
+  echo "│    8. Build the Android AAB (Google Play held for retry)"
+elif [ "$SKIP_ANDROID" = false ]; then
+  echo "│    8. Upload Android AAB to Google Play"
+fi
 echo "│    9. Create GitHub release with release notes"
 echo "└──────────────────────────────────────────────────────┘"
 echo ""
@@ -1380,6 +1399,9 @@ step "Upload to Google Play"
 if [ "$SKIP_STORE_UPLOADS" = true ]; then
   echo "  Skipping Google Play (--skip-store-uploads)"
   store_result "Google Play" "skipped (--skip-store-uploads)"
+elif [ "$SKIP_ANDROID" = false ] && [ "$HOLD_PLAY" = true ]; then
+  echo "  Holding Google Play (--hold-play): dist/byoky-android-v${NEW_VERSION}.aab is built, not uploaded"
+  store_result "Google Play" "HELD (--hold-play): dist/byoky-android-v${NEW_VERSION}.aab not uploaded; ./scripts/release.sh retry uploads it"
 elif [ "$SKIP_ANDROID" = false ] && [ -n "${GOOGLE_PLAY_SERVICE_ACCOUNT_JSON:-}" ]; then
   if node scripts/upload-google-play.mjs "dist/byoky-android-v${NEW_VERSION}.aab" production "$STORE_NOTES_FILE"; then
     store_result "Google Play" "uploaded to the production track"
