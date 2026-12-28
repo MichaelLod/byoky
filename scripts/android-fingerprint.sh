@@ -34,6 +34,26 @@ screen() {
   "$ADB" shell cat /data/local/tmp/window.xml 2>/dev/null | tr '>' '\n' || true
 }
 
+# A phone says it has started before its user is unlocked. A PIN set in that
+# moment locks it: from then on only the PIN opens it.
+wait_for_user() {
+  for _ in $(seq 1 60); do
+    if "$ADB" shell am get-started-user-state 0 2>/dev/null | grep -q '^RUNNING_UNLOCKED'; then return 0; fi
+    sleep 1
+  done
+}
+
+locked() { "$ADB" shell dumpsys window policy 2>/dev/null | grep -A3 'KeyguardServiceDelegate' | grep -q 'showing=true'; }
+
+unlock() {
+  "$ADB" shell input keyevent KEYCODE_WAKEUP || true
+  "$ADB" shell wm dismiss-keyguard || true
+  sleep 1
+  "$ADB" shell input text "$PIN" || true
+  "$ADB" shell input keyevent KEYCODE_ENTER || true
+  sleep 1
+}
+
 open_enrollment() { "$ADB" shell am start -W -a android.settings.FINGERPRINT_ENROLL >/dev/null || true; }
 
 enroll() {
@@ -42,8 +62,11 @@ enroll() {
   want=$((${before:-0} + 1))
   # Says so when there is no PIN; any other PIN fails here.
   if ! "$ADB" shell locksettings verify --old "$PIN" | grep -q 'verified successfully'; then
+    wait_for_user
     "$ADB" shell locksettings set-pin "$PIN"
   fi
+  # A screen that goes off on the way would lock the phone too.
+  "$ADB" shell svc power stayon true || true
   # Or it goes on where an earlier walk stopped.
   "$ADB" shell am force-stop com.android.settings
   open_enrollment
@@ -52,6 +75,11 @@ enroll() {
       "$ADB" shell input keyevent KEYCODE_HOME
       echo "Fingerprint $finger enrolled ($want in all)"
       return 0
+    fi
+    # Behind the lock screen the settings can't be seen or used.
+    if locked; then
+      unlock
+      continue
     fi
     page="$(screen)"
     if [ -z "$page" ]; then
