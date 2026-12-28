@@ -48,7 +48,7 @@ class AllowanceDialogTest {
         clear()
         wallet = WalletStore(context)
         runBlocking { wallet.createPassword("AllowanceDialogTest!long-pass") }
-        wallet.upsertSession("https://app.example", listOf("anthropic"))
+        wallet.upsertSession("https://app.example", listOf("anthropic"), requested = listOf("anthropic"))
     }
 
     @After

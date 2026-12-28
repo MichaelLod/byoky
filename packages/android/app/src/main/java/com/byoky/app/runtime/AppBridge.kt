@@ -178,7 +178,7 @@ class AppBridge(
                 if (disposed || !wallet.isUnlocked) return@post
                 val key = "app_" + UUID.randomUUID().toString().replace("-", "")
                 sessionKey = key
-                wallet.upsertSession(appOrigin, result.sessionProviders)
+                wallet.upsertSession(appOrigin, result.sessionProviders, requested.ifEmpty { result.sessionProviders })
                 deliver(reply, JSONObject()
                     .put("type", "BYOKY_CONNECT_RESPONSE")
                     .put("requestId", requestId)

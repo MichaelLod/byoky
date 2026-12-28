@@ -45,11 +45,17 @@ data class Session(
     val id: String = UUID.randomUUID().toString(),
     val appOrigin: String,
     val sessionKey: String,
+    /** Those it asked for that a key served when it connected. */
     val providers: List<String>,
     val createdAt: Long = System.currentTimeMillis(),
     val expiresAt: Long,
+    /** All it asked for ([asked]); null in a session stored before 1.3.0. */
+    val requestedProviders: List<String>? = null,
 ) {
     val isExpired: Boolean get() = System.currentTimeMillis() > expiresAt
+
+    /** Every provider the app asked for, also those no key serves. */
+    val asked: List<String> get() = requestedProviders ?: providers
 }
 
 data class Provider(
