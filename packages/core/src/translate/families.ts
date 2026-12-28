@@ -141,14 +141,38 @@ function requestTraits(body: string | undefined): { tools: boolean; reasoningOff
 }
 
 /**
+ * Whether a Chat Completions request, moved to another model of that API,
+ * names stop sequences the model doesn't take. The reply then has to be read
+ * to be ended there. Not for a model the app chose itself, nor for what
+ * reading the reply would lose (several answers, custom tools): the provider
+ * answers those.
+ */
+function hasStopsToCut({ dstModel, dstProviderId, body }: RoutedRequest): boolean {
+  if (!body?.includes('"stop"')) return false;
+  const adapter = getAdapter('openai');
+  try {
+    const { model, tools } = JSON.parse(body) as { model?: unknown; tools?: unknown };
+    if (model === dstModel) return false;
+    if (Array.isArray(tools) && tools.some((t: { type?: unknown } | null) => t?.type !== 'function')) return false;
+    const { stopSequences: stops = [], n = 1 } = adapter.parseRequest(body);
+    return n <= 1 && adapter.acceptedStopSequences({ dstModel, dstProviderId }, stops).length < stops.length;
+  } catch {
+    // Not a request; the provider says what is wrong with it.
+    return false;
+  }
+}
+
+/**
  * Whether a routed chat request has to be translated: the app's API and the
  * destination's differ. True across families, and within OpenAI's when one
- * side speaks Responses and the other Chat Completions.
+ * side speaks Responses and the other Chat Completions, or when the model
+ * refuses the app's stop sequences (see hasStopsToCut).
  */
 export function needsTranslation(request: RoutedRequest): boolean {
   const src = dialectOfRequest(request.srcProviderId, request.url);
   const dst = dialectForDestination(request);
-  if (!src || !dst || !hasAdapter(src) || !hasAdapter(dst) || src === dst) return false;
+  if (!src || !dst || !hasAdapter(src) || !hasAdapter(dst)) return false;
+  if (src === dst && !(src === 'openai' && hasStopsToCut(request))) return false;
   // Embeddings and the like have no translation, and no other API to go to.
   return !request.url || getAdapter(src).matchesChatEndpoint(request.url);
 }

@@ -90,6 +90,29 @@ describe('background: a group\'s pinned model gets that model\'s request rules',
     expect(sent).toEqual({ model: 'gpt-5.5', max_completion_tokens: 64, messages: [{ role: 'user', content: 'hi' }] });
   });
 
+  // OpenAI's reasoning models refuse `stop`; without it an agent would read
+  // the tool results the model makes up after it.
+  it('ends the reply at the app\'s stop sequence when the pinned model refuses it', async () => {
+    const { h, sessionKey } = await appInGroup('openai', 'gpt-5.5');
+    const chunk = (content: string, finish_reason: string | null = null) => ({ id: 'x', object: 'chat.completion.chunk', model: 'gpt-5.5', choices: [{ index: 0, delta: { content }, finish_reason }] });
+    const frames = [chunk('Action: search\nObs'), chunk('ervation: made up'), chunk('', 'stop'), { id: 'x', choices: [], usage: { prompt_tokens: 5, completion_tokens: 20 } }];
+    h.fetch.mockImplementation(async () => new Response(
+      frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join('') + 'data: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } },
+    ));
+    const r = await h.proxy(APP, {
+      sessionKey, providerId: 'openai', url: OPENAI_URL,
+      body: JSON.stringify({ model: 'gpt-4.1', stream: true, stop: ['\nObservation:'], seed: 7, messages: [{ role: 'user', content: 'hi' }] }),
+    }).result;
+    expect(upstream(h).url).toBe(OPENAI_URL);
+    expect(JSON.parse(upstream(h).body)).toEqual({ model: 'gpt-5.5', stream: true, stream_options: { include_usage: true }, seed: 7, messages: [{ role: 'user', content: 'hi' }] });
+    const chunks = r.text.split('\n').filter((l) => l.startsWith('data: {')).map((l) => JSON.parse(l.slice(6)));
+    expect(chunks.map((c) => c.choices[0]?.delta.content ?? '').join('')).toBe('Action: search');
+    expect(chunks.map((c) => c.choices[0]?.finish_reason).filter(Boolean)).toEqual(['stop']);
+    expect(r.text.trimEnd().endsWith('data: [DONE]')).toBe(true);
+    expect(requestLog(h)[0]).toMatchObject({ status: 200, actualModel: 'gpt-5.5', outputTokens: 20 });
+  });
+
   it('fits a same-family swap\'s request to the pinned model', async () => {
     const { h, sessionKey } = await appInGroup('openai', 'gpt-5.5', 'groq');
     const r = await h.proxy(APP, {

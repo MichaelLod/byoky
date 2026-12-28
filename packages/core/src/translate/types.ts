@@ -66,6 +66,12 @@ export interface ModelShapingContext {
   dstModel: string;
   /** The provider the request goes to, when known (as in TranslationContext). */
   dstProviderId?: string;
+  /**
+   * The app's stop sequences, when Byoky ends the reply at them (as in
+   * TranslationContext): the request then names only those the model takes.
+   * Absent, the reply is passed on as it comes and they stay in the request.
+   */
+  stopSequences?: string[];
 }
 
 /**

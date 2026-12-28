@@ -335,8 +335,9 @@ class ProxyService(
      * The translation a request needs within the OpenAI family: a Responses
      * app swapped to a host that has only Chat Completions, or a Chat
      * Completions app whose group pins a model OpenAI serves only on its
-     * Responses API. Null when it goes out in the API the app wrote it for,
-     * as a request does that nothing routes or pins.
+     * Responses API or that refuses the app's stop sequences. Null when it
+     * goes out as the app wrote it, as a request does that nothing routes or
+     * pins.
      */
     private fun dialectTranslation(decision: RoutingDecision, app: AppRequest): RoutingTranslation? {
         val body = app.body ?: return null

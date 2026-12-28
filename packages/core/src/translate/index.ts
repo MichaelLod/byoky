@@ -93,6 +93,14 @@ export function translateRequest(ctx: TranslationContext, body: string): string 
   const src = sourceAdapter(ctx);
   const dst = destinationAdapter(ctx);
   const ir = src.parseRequest(body);
+  // The same API on both sides: only the reply has to be read (see
+  // needsTranslation), and the app's request keeps every field it has.
+  if (src === dst && ctx.stopSequences && dst.shapeRequestForModel) {
+    const request = JSON.parse(body) as Record<string, unknown>;
+    request.model = ctx.dstModel;
+    dst.shapeRequestForModel(request, ctx);
+    return JSON.stringify(request);
+  }
   // Gemini asks for a stream in the URL (:streamGenerateContent), so its
   // body carries no flag; the caller's context does.
   if (ctx.isStreaming) ir.stream = true;

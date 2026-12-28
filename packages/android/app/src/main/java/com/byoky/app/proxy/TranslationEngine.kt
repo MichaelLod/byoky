@@ -370,8 +370,9 @@ class TranslationEngine private constructor(private val appContext: Context) {
     /**
      * Whether a request that stays in its provider family has to be
      * translated all the same, because one side speaks OpenAI's Responses API
-     * and the other Chat Completions (core `needsTranslation`). `url` and
-     * `body` are the app's. False on errors.
+     * and the other Chat Completions, or the model refuses the app's stop
+     * sequences (core `needsTranslation`). `url` and `body` are the app's.
+     * False on errors.
      */
     fun needsTranslation(srcProviderId: String, dstProviderId: String, dstModel: String, url: String, body: String): Boolean {
         return try {

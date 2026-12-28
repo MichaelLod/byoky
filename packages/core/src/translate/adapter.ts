@@ -56,7 +56,7 @@ export interface FamilyAdapter {
    * Those of `stops` that `ctx.dstModel` takes; serializeRequest sends just
    * these. Byoky ends the reply at the others itself.
    */
-  acceptedStopSequences(ctx: TranslationContext, stops: string[]): string[];
+  acceptedStopSequences(ctx: ModelShapingContext, stops: string[]): string[];
 
   /**
    * What the reply needs to know of the app's request, for the context

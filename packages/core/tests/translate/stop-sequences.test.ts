@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createStreamTranslator, stopSequencesToCut, translateRequest, translateResponse } from '../../src/translate/index.js';
+import { createStreamTranslator, createTranslationContext, stopSequencesToCut, translateRequest, translateResponse } from '../../src/translate/index.js';
 import type { ModelFamily, TranslationContext } from '../../src/translate/types.js';
 
 // OpenAI's reasoning models refuse `stop` (400 "Unsupported parameter: 'stop'
@@ -127,5 +127,38 @@ describe('the reply is cut where the provider would have stopped', () => {
       expect(all, src).toContain('One ');
       expect(all, src).not.toContain('two');
     }
+  });
+});
+
+// Which of these requests are translated at all: tests/vectors/dialects.json.
+describe('an OpenAI app whose group pins a model that refuses its stop sequences', () => {
+  const app = {
+    model: 'gpt-4.1', max_tokens: 9, temperature: 0.2, stop: ['END'], seed: 7, metadata: { run: 'a' },
+    messages: [{ role: 'developer', content: 'Be brief' }, { role: 'user', content: 'Go', name: 'ann' }],
+    response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: { type: 'object' } } },
+  };
+  const context = (dstModel: string, body: object) => createTranslationContext({
+    srcProviderId: 'openai', dstProviderId: 'openai', srcModel: 'gpt-4.1', dstModel, isStreaming: false, requestId: 'r',
+    url: 'https://api.openai.com/v1/chat/completions', body: JSON.stringify(body),
+  })!;
+
+  it('has its request sent with every other field it has', () => {
+    const { stop: _stop, max_tokens: _max, temperature: _temperature, ...kept } = app;
+    expect(sent(context('gpt-5.5', app), JSON.stringify(app))).toEqual({ ...kept, model: 'gpt-5.5', max_completion_tokens: 9 });
+  });
+
+  it('and with as many as the model takes', () => {
+    const five = { ...app, stop: ['a', 'b', 'c', 'd', 'e'] };
+    const c = context('gpt-4.1-mini', five);
+    expect(sent(c, JSON.stringify(five))).toMatchObject({ model: 'gpt-4.1-mini', stop: ['a', 'b', 'c', 'd'], temperature: 0.2 });
+    expect(c.stopSequences).toEqual(five.stop);
+  });
+
+  it('gets its reply cut there', () => {
+    const reply = { id: 'x', model: 'gpt-5.5', choices: [{ index: 0, message: { role: 'assistant', content: 'One END two' }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 20 } };
+    expect(JSON.parse(translateResponse(context('gpt-5.5', app), JSON.stringify(reply)))).toMatchObject({
+      object: 'chat.completion', model: 'gpt-4.1', usage: { completion_tokens: 20 },
+      choices: [{ message: { content: 'One ' }, finish_reason: 'stop' }],
+    });
   });
 });

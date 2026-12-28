@@ -561,6 +561,11 @@ function shapeRequestForModel(body: Record<string, unknown>, ctx: ModelShapingCo
     const limit = body[key];
     if (typeof limit === 'number') body[key] = capMaxTokens(limit, ctx.dstModel, ctx.dstProviderId);
   }
+  if (ctx.stopSequences) {
+    const stops = acceptedStopSequences(ctx, ctx.stopSequences);
+    if (stops.length > 0) body.stop = stops;
+    else delete body.stop;
+  }
   if (!isOpenAIReasoningModel(ctx.dstModel)) return;
   if (Array.isArray(body.tools) && body.tools.length > 0 && reasoningOffForTools(ctx.dstModel, ctx.dstProviderId)) {
     body.reasoning_effort = 'none';
@@ -599,7 +604,7 @@ function usesMaxCompletionTokens(isReasoning: boolean, providerId: string | unde
  * 6.3-astra, live 2026-12-22), its others four sequences ("array too long",
  * gpt-4.1-mini). Other hosts of the dialect have their own rules.
  */
-function acceptedStopSequences(ctx: TranslationContext, stops: string[]): string[] {
+function acceptedStopSequences(ctx: ModelShapingContext, stops: string[]): string[] {
   const { dstModel, dstProviderId } = ctx;
   if (dstProviderId != null && dstProviderId !== 'openai' && dstProviderId !== 'azure_openai') return stops.slice();
   return isOpenAIReasoningModel(dstModel) ? [] : stops.slice(0, 4);

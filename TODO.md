@@ -47,18 +47,6 @@ provider can't actually participate in cross-family routing.
 
 ---
 
-## Stop sequences when only the model is pinned
-
-OpenAI's reasoning models refuse `stop`. For an app of another family Byoky
-leaves it out and ends the reply itself
-(`packages/core/src/translate/stop-sequences.ts`). An OpenAI app whose group
-pins such a model still gets OpenAI's 400: its replies are passed on as they
-come, so nothing could cut them, and dropping `stop` silently would let an
-agent read made-up tool results. To fix it, send that case through the cutter
-too.
-
----
-
 ## Checks that need a person
 
 - **Face ID and fingerprint on real phones** (1.2.0): unlock, cancel, add a

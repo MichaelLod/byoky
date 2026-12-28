@@ -293,10 +293,10 @@ function buildTranslationContext(
 
 /**
  * The translation a request needs: the one its group's routing says, or
- * within the OpenAI family one between its two APIs. A Responses app
- * routed to a host that has only Chat Completions needs it, and so does a
- * Chat Completions app whose group pins a model that OpenAI serves only on
- * Responses (see needsTranslation). A request that nothing routes or pins
+ * within the OpenAI family what needsTranslation finds: a Responses app
+ * routed to a host that has only Chat Completions, or a Chat Completions app
+ * whose group pins a model that OpenAI serves only on Responses, or one that
+ * refuses the app's stop sequences. A request that nothing routes or pins
  * goes out as the app wrote it.
  */
 export function effectiveTranslation(

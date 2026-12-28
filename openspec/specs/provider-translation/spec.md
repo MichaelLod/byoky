@@ -89,6 +89,18 @@ When a routed request to Anthropic offers tools and doesn't force one, the walle
 - **WHEN** an agent sends its conversation again with a tool's result
 - **THEN** the part sent before is read from the cache
 
+### Requirement: Replies end at the app's stop sequences
+When a routed or pinned model doesn't take all of an app's stop sequences, the wallet SHALL send only those it takes and end the reply itself at the first sequence it contains, streamed or not. The app MUST NOT receive any text from that sequence on.
+
+#### Scenario: Agent pinned to a model without stop sequences
+- **WHEN** an OpenAI app sends a stop sequence, its group pins an OpenAI model that refuses them, and the model writes past the sequence
+- **THEN** the app's reply ends before the sequence, with the finish reason for a stop
+- **AND** the usage counts every token the model wrote
+
+#### Scenario: Model the app chose itself
+- **WHEN** an app sends a stop sequence to a model that refuses them, and nothing routes or pins the request
+- **THEN** the app receives the provider's own error
+
 ### Requirement: Unrouted requests stay untouched
 The wallet MUST send a Responses request that no group routes or pins to OpenAI with the body the app wrote.
 

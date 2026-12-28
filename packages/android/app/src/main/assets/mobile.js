@@ -872,10 +872,24 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
       return { tools: false, reasoningOff: false };
     }
   }
+  function hasStopsToCut({ dstModel, dstProviderId, body }) {
+    if (!body?.includes('"stop"')) return false;
+    const adapter = getAdapter("openai");
+    try {
+      const { model, tools } = JSON.parse(body);
+      if (model === dstModel) return false;
+      if (Array.isArray(tools) && tools.some((t) => t?.type !== "function")) return false;
+      const { stopSequences: stops = [], n = 1 } = adapter.parseRequest(body);
+      return n <= 1 && adapter.acceptedStopSequences({ dstModel, dstProviderId }, stops).length < stops.length;
+    } catch {
+      return false;
+    }
+  }
   function needsTranslation(request) {
     const src = dialectOfRequest(request.srcProviderId, request.url);
     const dst = dialectForDestination(request);
-    if (!src || !dst || !hasAdapter(src) || !hasAdapter(dst) || src === dst) return false;
+    if (!src || !dst || !hasAdapter(src) || !hasAdapter(dst)) return false;
+    if (src === dst && !(src === "openai" && hasStopsToCut(request))) return false;
     return !request.url || getAdapter(src).matchesChatEndpoint(request.url);
   }
   function isChatCompletionsEndpoint(family, url) {
@@ -1365,6 +1379,11 @@ var BYOKY_TRANSLATE_BUNDLE = (() => {
     for (const key of ["max_tokens", "max_completion_tokens"]) {
       const limit = body[key];
       if (typeof limit === "number") body[key] = capMaxTokens(limit, ctx.dstModel, ctx.dstProviderId);
+    }
+    if (ctx.stopSequences) {
+      const stops = acceptedStopSequences(ctx, ctx.stopSequences);
+      if (stops.length > 0) body.stop = stops;
+      else delete body.stop;
     }
     if (!isOpenAIReasoningModel(ctx.dstModel)) return;
     if (Array.isArray(body.tools) && body.tools.length > 0 && reasoningOffForTools(ctx.dstModel, ctx.dstProviderId)) {
@@ -6071,6 +6090,12 @@ data: ${JSON.stringify(data)}
     const src = sourceAdapter(ctx);
     const dst = destinationAdapter(ctx);
     const ir = src.parseRequest(body);
+    if (src === dst && ctx.stopSequences && dst.shapeRequestForModel) {
+      const request = JSON.parse(body);
+      request.model = ctx.dstModel;
+      dst.shapeRequestForModel(request, ctx);
+      return JSON.stringify(request);
+    }
     if (ctx.isStreaming) ir.stream = true;
     return dst.serializeRequest(ctx, ir);
   }

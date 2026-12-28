@@ -69,7 +69,7 @@ struct UpstreamCall {
             throw UpstreamRefusal(code: "ROUTING_UNSUPPORTED",
                                   message: "This app is routed to \(destination), and only chat requests can be routed to another provider")
         }
-        // Translation: across families, or between OpenAI's two APIs.
+        // Translation: across families, or within OpenAI's (dialectTranslation).
         if let translation = routing.translation ?? dialectTranslation(for: routing, app: app) {
             return try translated(app, translation, credential: routing.credential, timeout: timeout, apiKey: apiKey)
         }
@@ -82,8 +82,9 @@ struct UpstreamCall {
     /// The translation a request needs within the OpenAI family: a Responses
     /// app swapped to a host that has only Chat Completions, or a Chat
     /// Completions app whose group pins a model OpenAI serves only on its
-    /// Responses API. Nil when it goes out in the API the app wrote it for,
-    /// as a request does that nothing routes or pins.
+    /// Responses API or that refuses the app's stop sequences. Nil when it
+    /// goes out as the app wrote it, as a request does that nothing routes or
+    /// pins.
     private static func dialectTranslation(for routing: RoutingDecision, app: AppRequest) -> RoutingTranslation? {
         guard let text = app.body?.asText else { return nil }
         let destination = routing.swapToProviderId ?? app.providerId
