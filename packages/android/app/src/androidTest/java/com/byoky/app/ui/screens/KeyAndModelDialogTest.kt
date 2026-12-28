@@ -24,6 +24,7 @@ import com.byoky.app.testing.clearWalletState
 import com.byoky.app.testing.openWithSetupToken
 import com.byoky.app.ui.theme.ByokyTheme
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -40,8 +41,18 @@ import java.io.File
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class KeyAndModelDialogTest {
+    /**
+     * With this dispatcher the form goes on on the main thread once the
+     * translation engine has answered, as in the app. By itself the rule goes on
+     * on the thread that answered. An answer that came while the form was being
+     * composed then got lost, and Save stayed disabled (8 of 38 runs on a slow
+     * emulator).
+     *
+     * Only here: with it the group editor's tests never see the provider's
+     * models or run out of memory, although the editor works in the app.
+     */
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createComposeRule(StandardTestDispatcher())
 
     private lateinit var context: Context
     private lateinit var wallet: WalletStore
