@@ -30,6 +30,9 @@ final class BiometricUnlockUITests: XCTestCase {
     /// Shows the prompt.
     private let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     private let password = "CorrectHorse12!"
+    /// A simulator that has just started, on a busy machine, can need most
+    /// of a minute for its first prompt.
+    private let promptTimeout: TimeInterval = 90
 
     private var settings: XCUIElement { app.buttons["wallet.settings"] }
     private var toggle: XCUIElement { app.switches["settings.biometrics"] }
@@ -56,21 +59,17 @@ final class BiometricUnlockUITests: XCTestCase {
     /// Present a face until the app has moved on: the prompt takes a moment
     /// to come up, and what comes earlier is lost.
     private func showFace(enrolled: Bool, until next: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<15 {
+        let deadline = Date().addingTimeInterval(promptTimeout)
+        repeat {
             SimulatedBiometrics.show(enrolled: enrolled)
             if next.waitForExistence(timeout: 1.5) { return }
-        }
+        } while Date() < deadline
         XCTFail("\(next) didn't show after the prompt", file: file, line: line)
     }
 
     private func waitForValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval) -> Bool {
         let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
         return XCTWaiter().wait(for: [matches], timeout: timeout) == .completed
-    }
-
-    private func value(_ element: XCUIElement, becomes value: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(waitForValue(element, value, timeout: 10),
-                      "\(element) is \(String(describing: element.value))", file: file, line: line)
     }
 
     /// The row's own switch; a tap on the middle of the row does nothing.
@@ -85,11 +84,16 @@ final class BiometricUnlockUITests: XCTestCase {
         app.buttons["confirmPassword.submit"].tap()
         // Until the switch is on, not until the sheet is gone: XCTest can
         // lose sight of the sheet while the system's prompt is over it.
-        for _ in 0..<15 {
+        let deadline = Date().addingTimeInterval(promptTimeout)
+        repeat {
             SimulatedBiometrics.show(enrolled: true)
             if waitForValue(toggle, "1", timeout: 1.5) { break }
-        }
-        value(toggle, becomes: "1")
+        } while Date() < deadline
+        XCTAssertTrue(waitForValue(toggle, "1", timeout: 10), """
+            the switch is \(String(describing: toggle.value)); \
+            password sheet up: \(passwordField.exists), \
+            Face ID prompt up: \(system.staticTexts["Face ID"].exists)
+            """)
         app.buttons["settings.lock"].tap(toShow: unlockButton)
     }
 
