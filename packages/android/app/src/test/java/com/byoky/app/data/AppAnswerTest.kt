@@ -25,7 +25,7 @@ class AppAnswerTest {
 
     /** The app's own group, on O1 and gpt-5.5. */
     private fun own(backup: GroupBackup? = null, on: Credential = o1) =
-        Group(id = "g", name = "app.example", providerId = on.providerId, credentialId = on.id, model = "gpt-5.5", backup = backup)
+        Group(id = "g", name = "app.example", providerId = on.providerId, credentialId = on.id, model = "gpt-5.5", backup = backup, createdAt = 1)
 
     private fun note(group: Group?, key: Credential, credentials: List<Credential> = keys) = AppAnswer.backupNote(group, key, credentials)
 
