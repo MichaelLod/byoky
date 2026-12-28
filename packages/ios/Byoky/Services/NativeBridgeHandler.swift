@@ -194,7 +194,10 @@ final class NativeBridgeHandler: NSObject, WKScriptMessageHandler {
         let key = "byk_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         sessionKey = key
 
-        _ = try? wallet.upsertSession(appOrigin: appOrigin, providers: sessionProviders)
+        _ = try? wallet.upsertSession(
+            appOrigin: appOrigin, providers: sessionProviders,
+            requested: requested.isEmpty ? sessionProviders : requested
+        )
 
         deliver(requestId: requestId, message: [
             "type": "BYOKY_CONNECT_RESPONSE",

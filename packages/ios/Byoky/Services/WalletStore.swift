@@ -1153,11 +1153,17 @@ final class WalletStore: ObservableObject {
     /// Upsert a session for `appOrigin`. Called by `NativeBridgeHandler` when
     /// an app in the in-wallet browser connects, so it shows up in Connected
     /// Apps across launches. Reconnecting the same origin updates the
-    /// providers list and resets the expiry, but keeps the existing session id.
+    /// providers list and resets the expiry, but keeps the existing session id
+    /// and what the app has `requested` so far: other pages of it may still
+    /// use that.
     @discardableResult
-    func upsertSession(appOrigin: String, providers: [String]) throws -> Session {
+    func upsertSession(appOrigin: String, providers: [String], requested: [String]) throws -> Session {
         let now = Date()
         let expiresAt = now.addingTimeInterval(Self.sessionTTL)
+        let before = sessions.first { $0.appOrigin == appOrigin && !$0.isExpired }?.asked ?? []
+        let asked = (before + requested).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        // No real app names more, by far; the extension's limit.
+        let requestedProviders = Array(asked.prefix(32))
 
         if let idx = sessions.firstIndex(where: { $0.appOrigin == appOrigin }) {
             let existing = sessions[idx]
@@ -1166,6 +1172,7 @@ final class WalletStore: ObservableObject {
                 appOrigin: appOrigin,
                 sessionKey: existing.sessionKey,
                 providers: providers,
+                requestedProviders: requestedProviders,
                 createdAt: existing.createdAt,
                 expiresAt: expiresAt
             )
@@ -1179,6 +1186,7 @@ final class WalletStore: ObservableObject {
             appOrigin: appOrigin,
             sessionKey: UUID().uuidString,
             providers: providers,
+            requestedProviders: requestedProviders,
             createdAt: now,
             expiresAt: expiresAt
         )
@@ -1557,6 +1565,46 @@ final class WalletStore: ObservableObject {
         try saveAppGroups()
     }
 
+    /// Answer an app with a key and a model of its own: the group it has to
+    /// itself is changed, or one with its name is made (`AppAnswer`). Saved as
+    /// a whole or not at all. The next request goes there, as after
+    /// `setAppGroup`. The extension's `answerWithKey`.
+    func answerWithKey(origin: String, credentialId: String, model: String?) throws {
+        guard let key = credentials.first(where: { $0.id == credentialId }) else { throw GroupError.credentialNotFound }
+        guard !key.isRetired else { throw GroupError.credentialRetired }
+        let model = model.trimmedNilIfEmpty
+        guard (model ?? "").count <= 200 else { throw GroupError.modelTooLong }
+
+        let before = (groups: groups, appGroups: appGroups)
+        if let own = AppAnswer.ownGroup(of: origin, groups: groups, appGroups: appGroups),
+           let idx = groups.firstIndex(where: { $0.id == own.id }) {
+            groups[idx].providerId = key.providerId
+            groups[idx].credentialId = key.id
+            groups[idx].model = model
+            groups[idx].backup = AppAnswer.keptBackup(of: own, for: key)
+        } else {
+            let group = Group(
+                id: UUID().uuidString,
+                name: AppAnswer.freeName(AppAnswer.name(of: origin), among: groups),
+                providerId: key.providerId,
+                credentialId: key.id,
+                model: model,
+                createdAt: Date()
+            )
+            groups.append(group)
+            appGroups[origin] = group.id
+        }
+        do {
+            try saveGroups()
+            if appGroups != before.appGroups { try saveAppGroups() }
+        } catch {
+            (groups, appGroups) = before
+            // Its group may have been stored before the app's place in it failed.
+            try? saveGroups()
+            throw GroupError.answerNotSaved
+        }
+    }
+
     enum GroupError: LocalizedError {
         case nameInvalid
         case nameDuplicate
@@ -1569,6 +1617,8 @@ final class WalletStore: ObservableObject {
         case backupKeyMismatch
         case backupNotAnAPIKey
         case defaultGroupBackup
+        case modelTooLong
+        case answerNotSaved
         case notFound
         case cannotDeleteDefault
 
@@ -1585,6 +1635,8 @@ final class WalletStore: ObservableObject {
             case .backupKeyMismatch: return "Backup key does not match its provider"
             case .backupNotAnAPIKey: return "A backup has to be an API key"
             case .defaultGroupBackup: return "The default group has no key of its own, so it can't have a backup"
+            case .modelTooLong: return "Model names have at most 200 characters"
+            case .answerNotSaved: return "Your choice couldn't be saved. Try again."
             case .notFound: return "Group not found"
             case .cannotDeleteDefault: return "Cannot delete the default group"
             }

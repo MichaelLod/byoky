@@ -344,7 +344,7 @@ struct AppsView: View {
 
 // MARK: - Session row
 
-private extension Session {
+extension Session {
     var displayHost: String {
         if let url = URL(string: appOrigin), let host = url.host { return host }
         return appOrigin
@@ -546,25 +546,14 @@ private struct MoveToGroupSheet: View {
         wallet.appGroups[session.appOrigin] ?? defaultGroupId
     }
 
-    private var displayHost: String {
-        if let url = URL(string: session.appOrigin), let host = url.host { return host }
-        return session.appOrigin
-    }
-
     /// Diff the app's used-capability union against the group's destination
     /// model. Returns nil when there's no gap (the move is safe to commit
     /// directly), or a PendingMove describing the gap when we need to ask
     /// the user to confirm. Skipped entirely when the group has no pinned
     /// model — pass-through groups can't introduce a capability mismatch.
     private func gapsFor(group: Group) -> PendingMove? {
-        guard let model = group.model, !model.isEmpty else { return nil }
-        let described = TranslationEngine.shared.describeModel(model)
-            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-        let appEntries = wallet.requestLogs.filter { $0.appOrigin == session.appOrigin }
-        return CapabilityWarning(
-            host: displayHost, groupName: group.name, model: model,
-            used: detectAppCapabilities(appEntries), capabilities: described?["capabilities"] as? [String: Bool]
-        ).map { PendingMove(groupId: group.id, warning: $0) }
+        wallet.capabilityWarning(for: session, on: group.model, in: group.name)
+            .map { PendingMove(groupId: group.id, warning: $0) }
     }
 
     private func commitMove(to groupId: String) {
@@ -576,7 +565,7 @@ private struct MoveToGroupSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text(displayHost)
+                    Text(session.displayHost)
                         .font(.mono(14, weight: .medium, relativeTo: .callout))
                         .foregroundStyle(Theme.bone)
                 } header: {
@@ -633,6 +622,22 @@ private struct MoveToGroupSheet: View {
                     ListFooter("The next request from this app will use the group's credential. Cross-family requests are translated on the fly.")
                 }
                 .retroRow()
+
+                if !wallet.credentials.keys.isEmpty {
+                    Section {
+                        NavigationLink {
+                            KeyAndModelForm(session: session, onSaved: { dismiss() })
+                        } label: {
+                            Text("A key and model…")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(Theme.bone)
+                        }
+                        .accessibilityIdentifier("moveApp.keyAndModel")
+                    } footer: {
+                        ListFooter("For this app only, in a group with its name.")
+                    }
+                    .retroRow()
+                }
             }
             .retroList()
             .retroNavigationTitle("Move app")
@@ -652,6 +657,22 @@ private struct MoveToGroupSheet: View {
                 )
             }
         }
+    }
+}
+
+extension WalletStore {
+    /// What the app may lose on `model`, going by the features its past
+    /// requests used; nil without a model, or when there is nothing to ask.
+    /// `target`: the group or key the model is in.
+    func capabilityWarning(for session: Session, on model: String?, in target: String) -> CapabilityWarning? {
+        guard let model, !model.isEmpty else { return nil }
+        let described = TranslationEngine.shared.describeModel(model)
+            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        return CapabilityWarning(
+            host: session.displayHost, groupName: target, model: model,
+            used: detectAppCapabilities(requestLogs.filter { $0.appOrigin == session.appOrigin }),
+            capabilities: described?["capabilities"] as? [String: Bool]
+        )
     }
 }
 
@@ -688,11 +709,7 @@ struct GroupEditorSheet: View {
     @State private var model: String = ""
     @State private var backup = BackupDraft()
     @State private var error: String?
-    /// Byoky's own list for the provider, and the provider's for the key
-    /// this group would use, once it is there.
-    @State private var suggestedModels: [OfferedModel] = []
-    @State private var keyModels: [OfferedModel]?
-    @State private var selectedModelInfo: String?
+    @State private var offeredModels: [OfferedModel] = []
 
     private var matchingCredentials: [Credential] {
         wallet.credentials.keys.filter { $0.providerId == providerId }
@@ -702,13 +719,6 @@ struct GroupEditorSheet: View {
     /// its apps without a key, but that isn't offered to any other group.
     private var retiredPin: Credential? {
         wallet.credentials.first { $0.id == pinValue && $0.isRetired }
-    }
-
-    /// A provider can list hundreds; typing finds the rest.
-    private static let shownModels = 50
-
-    private var offeredModels: [OfferedModel] {
-        OfferedModel.matching(model, in: keyModels ?? suggestedModels)
     }
 
     private var navTitle: String {
@@ -749,7 +759,6 @@ struct GroupEditorSheet: View {
                         if !wallet.credentials.contains(where: { $0.id == pinValue && $0.providerId == newValue }) {
                             pinValue = ""
                         }
-                        loadSuggestedModels(for: newValue)
                     }
 
                     if !matchingCredentials.isEmpty || retiredPin != nil {
@@ -791,54 +800,14 @@ struct GroupEditorSheet: View {
                 }
                 .retroRow()
 
-                Section {
-                    TextField("e.g. claude-sonnet-5-5", text: $model)
-                        .font(.mono(15))
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                        .onChange(of: model) { _, new in
-                            updateModelInfo(for: new)
-                        }
-                        .accessibilityIdentifier("groupEditor.model")
-
-                    if !offeredModels.isEmpty {
-                        ForEach(offeredModels.prefix(Self.shownModels), id: \.id) { entry in
-                            Button {
-                                model = entry.id
-                                updateModelInfo(for: entry.id)
-                            } label: {
-                                HStack {
-                                    Text(entry.displayName)
-                                        .font(.callout)
-                                        .foregroundStyle(Theme.bone)
-                                    Spacer()
-                                    Text(entry.id)
-                                        .font(.mono(11, relativeTo: .caption))
-                                        .foregroundStyle(Theme.dim)
-                                }
-                            }
-                            .accessibilityIdentifier("groupEditor.offered.\(entry.id)")
-                        }
-                        if offeredModels.count > Self.shownModels {
-                            Text("\(offeredModels.count - Self.shownModels) more. Type part of a name to find them.")
-                                .font(.caption)
-                                .foregroundStyle(Theme.fog)
-                        }
-                    }
-                } header: {
-                    ListHeader("Model (optional)")
-                } footer: {
-                    ListFooter {
-                        if let info = selectedModelInfo {
-                            Text(info).font(.mono(11, relativeTo: .caption))
-                        } else if !model.trimmingCharacters(in: .whitespaces).isEmpty {
-                            Text("Byoky doesn’t know this model yet, so it can’t tell whether it supports tools or images. You can use it anyway.")
-                        } else {
-                            Text("Leave empty to pass through whatever model the app requested. Apps routed here from another provider family then get the provider's default model (Anthropic, OpenAI, Gemini, Cohere and OpenRouter have one); other providers need a model set here.")
-                        }
-                    }
-                }
-                .retroRow()
+                ModelFields(
+                    title: "Model (optional)",
+                    placeholder: "e.g. claude-sonnet-5-5",
+                    offered: offeredModels,
+                    emptyHint: "Leave empty to pass through whatever model the app requested. Apps routed here from another provider family then get the provider's default model (Anthropic, OpenAI, Gemini, Cohere and OpenRouter have one); other providers need a model set here.",
+                    identifier: "groupEditor",
+                    model: $model
+                )
 
                 if !mode.isDefault {
                     BackupFields(providerId: providerId, ownKey: pinValue, groupModel: model, draft: $backup)
@@ -874,46 +843,9 @@ struct GroupEditorSheet: View {
                     model = existing.model ?? ""
                     backup = BackupDraft(group: existing, credentials: wallet.credentials)
                 }
-                loadSuggestedModels(for: providerId)
-                if !model.isEmpty { updateModelInfo(for: model) }
             }
-            .task(id: "\(providerId) \(pinValue)") {
-                keyModels = nil
-                let listed = await KeyModels.shared.list(providerId: providerId, pin: pinValue.nilIfEmpty, wallet: wallet)
-                if !Task.isCancelled { keyModels = listed }
-            }
+            .offeringModels(of: providerId, keyId: pinValue.nilIfEmpty, in: $offeredModels)
         }
-    }
-
-    /// Pull the @byoky/core registry's known models for this provider, via
-    /// the JS bridge. Empty list means the registry has no entries — the
-    /// user can still type a custom model name.
-    private func loadSuggestedModels(for provider: String) {
-        suggestedModels = OfferedModel.decode(TranslationEngine.shared.getModelsForProvider(provider))
-    }
-
-    /// Look up the chosen model in the registry and produce a one-line
-    /// capability summary for the footer. Empty when the model isn't in
-    /// the registry — that's fine, the user can still type custom names.
-    private func updateModelInfo(for typed: String) {
-        // Saving trims it too.
-        let modelId = typed.trimmingCharacters(in: .whitespaces)
-        guard let json = TranslationEngine.shared.describeModel(modelId),
-              let data = json.data(using: .utf8),
-              let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let caps = parsed["capabilities"] as? [String: Any] else {
-            selectedModelInfo = nil
-            return
-        }
-        var bits: [String] = []
-        if caps["tools"] as? Bool == true { bits.append("tools") }
-        if caps["vision"] as? Bool == true { bits.append("vision") }
-        if caps["structuredOutput"] as? Bool == true { bits.append("JSON schema") }
-        if caps["reasoning"] as? Bool == true { bits.append("reasoning") }
-        let context = parsed["contextWindow"] as? Int ?? 0
-        let display = parsed["displayName"] as? String ?? modelId
-        let contextK = context >= 1000 ? "\(context / 1000)K" : "\(context)"
-        selectedModelInfo = "\(display): \(contextK) ctx · " + bits.joined(separator: " · ")
     }
 
     /// The provider as the user picks it: what they agreed to for a local

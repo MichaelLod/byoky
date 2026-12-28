@@ -81,9 +81,13 @@ struct ByokyApp: App {
                 try? w.unlock(password: password)
             }
             // Apps already connected, as if each had connected in the
-            // in-wallet browser: `connectedApps: ["https://…"]`.
-            for origin in config["connectedApps"] as? [String] ?? [] {
-                try? w.upsertSession(appOrigin: origin, providers: w.credentials.map(\.providerId))
+            // in-wallet browser: `connectedApps: ["https://…"]`, or with the
+            // providers it asked for: `{ "origin", "providers" }`.
+            for app in config["connectedApps"] as? [Any] ?? [] {
+                let named = app as? [String: Any]
+                guard let origin = app as? String ?? named?["origin"] as? String else { continue }
+                let providers = named?["providers"] as? [String] ?? w.credentials.map(\.providerId)
+                try? w.upsertSession(appOrigin: origin, providers: providers, requested: providers)
             }
         }
     }

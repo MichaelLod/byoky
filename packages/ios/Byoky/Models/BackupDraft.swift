@@ -59,9 +59,13 @@ struct BackupDraft: Equatable {
 
     /// A group's backup in one line, also when its key is gone.
     static func line(_ backup: GroupBackup, credentials: [Credential]) -> String {
+        "Backup: \(name(of: backup, credentials: credentials) ?? "its key is no longer in your wallet")"
+    }
+
+    /// Its key, with the model or provider; nil when the key is gone.
+    static func name(of backup: GroupBackup, credentials: [Credential]) -> String? {
         let key = backup.credentialId.map { id in credentials.first { $0.id == id } }
             ?? credentials.first { $0.providerId == backup.providerId }
-        guard let key else { return "Backup: its key is no longer in your wallet" }
-        return "Backup: \(key.label) (\(backup.model ?? Provider.find(key.providerId)?.name ?? key.providerId))"
+        return key.map { "\($0.label) (\(backup.model ?? Provider.find($0.providerId)?.name ?? $0.providerId))" }
     }
 }
