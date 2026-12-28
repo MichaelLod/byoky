@@ -136,6 +136,10 @@ async function sendInternal(action: string, payload?: unknown): Promise<Record<s
   }) as Promise<Record<string, unknown>>;
 }
 
+// refreshData's calls overlap, and one that began earlier can finish last.
+let refreshes = 0;
+let shownRefresh = 0;
+
 export const useWalletStore = create<WalletState>((set, get) => ({
   isInitialized: false,
   isUnlocked: false,
@@ -528,6 +532,7 @@ export const useWalletStore = create<WalletState>((set, get) => ({
   },
 
   refreshData: async () => {
+    const turn = ++refreshes;
     const [credResult, sessionResult, logResult, approvalResult, trustedResult, allowanceResult, groupsResult] = await Promise.all([
       sendInternal('getCredentials'),
       sendInternal('getSessions'),
@@ -537,6 +542,9 @@ export const useWalletStore = create<WalletState>((set, get) => ({
       sendInternal('getAllowances'),
       sendInternal('getGroups'),
     ]);
+    // One that began later has already shown what is newer.
+    if (turn < shownRefresh) return;
+    shownRefresh = turn;
 
     const metas: CredentialMeta[] = ((credResult.credentials ?? []) as Array<Record<string, unknown>>).map(
       (c: Record<string, unknown>) => ({

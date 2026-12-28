@@ -131,3 +131,19 @@ describe('background: a plain-http site is never trusted (F035)', () => {
     expect(await asksFirst(h, EVIL)).toBe(false);
   });
 });
+
+describe('background: a trusted site', () => {
+  it('is never listed as waiting for the user while it connects', async () => {
+    const h = await startBackground({ local: await walletStorage([{ id: 'o1', providerId: 'openai', key: 'sk-o' }]) });
+    await h.unlock();
+    await h.internal('addTrustedSite', { origin: EVIL, allowedProviders: ['openai'] });
+    let connected = false;
+    const response = h.connect(EVIL, OPENAI).response.then((r) => { connected = true; return r; });
+    // An open popup asks whenever the queue changes, so at any moment.
+    const listed: number[] = [];
+    while (!connected && listed.length < 5_000) listed.push(await pendingCount(h));
+    expect((await response).payload.providers.openai.available).toBe(true);
+    expect(listed.length).toBeGreaterThan(1);
+    expect(Math.max(...listed)).toBe(0);
+  });
+});

@@ -450,3 +450,21 @@ describe('choosing what answers the app', () => {
     expect(field(view.container, 'Answered by')).toBeNull();
   });
 });
+
+describe('two refreshes at once', () => {
+  it('show what the later one found, also when it is done first', async () => {
+    bg.state.approvals = [];
+    view = await mount(App);
+    let finishFirst!: () => void;
+    bg.handlers.getPendingApprovals = () => new Promise((resolve) => {
+      finishFirst = () => resolve({ approvals: [approval('a1', 'https://app.example')] });
+    });
+    const first = useWalletStore.getState().refreshData();
+    delete bg.handlers.getPendingApprovals;
+    await run(() => useWalletStore.getState().refreshData());
+    expect(useWalletStore.getState().pendingApprovals).toEqual([]);
+    finishFirst();
+    await run(() => first);
+    expect(useWalletStore.getState().pendingApprovals).toEqual([]);
+  });
+});

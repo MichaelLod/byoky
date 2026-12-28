@@ -1922,8 +1922,10 @@ export default defineBackground(() => {
       }
 
       case 'getPendingApprovals':
+        // Not one a trusted site may get without a prompt: until that is
+        // decided, there is nothing for the user to answer.
         return {
-          approvals: [...pendingApprovals.values()].map((p) => p.approval),
+          approvals: [...pendingApprovals.values()].filter((p) => p.askedUser).map((p) => p.approval),
         };
 
       case 'approveConnect': {
