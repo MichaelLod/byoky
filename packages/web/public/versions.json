@@ -14,9 +14,8 @@
     },
     {
       "platform": "iOS",
-      "version": "1.1.4",
-      "status": "live",
-      "pending": "1.2.0"
+      "version": "1.2.0",
+      "status": "live"
     },
     {
       "platform": "Android",
@@ -30,5 +29,5 @@
       "status": "live"
     }
   ],
-  "generatedAt": "2026-12-23T07:51:14.126Z"
+  "generatedAt": "2026-12-28T09:10:36.673Z"
 }
