@@ -397,8 +397,8 @@ describe('choosing what answers the app', () => {
   describe('names what steps in when the key can\'t answer', () => {
     const LOCAL = { id: 'l1', providerId: 'ollama', label: 'Mac', authMethod: 'api_key', createdAt: 4 };
     const OWN = { id: 'g2', name: 'Claude Code', providerId: 'openai', credentialId: 'o1', model: 'gpt-5.5', backup: { providerId: 'anthropic', credentialId: 'c1', model: 'claude-opus-5-5' }, createdAt: 3 };
-    async function openOwn(extra: Record<string, unknown> = {}) {
-      bg.state.credentials = [...KEYS, LOCAL];
+    async function openOwn(extra: Record<string, unknown> = {}, keys = KEYS) {
+      bg.state.credentials = [...keys, LOCAL];
       bg.state.groups = [...GROUPS, OWN];
       bg.state.appGroups = { 'http://127.0.0.1:19281': 'g2' };
       bg.state.approvals = [{ ...approval('a1', 'http://127.0.0.1:19281'), ...extra }];
@@ -420,6 +420,11 @@ describe('choosing what answers the app', () => {
       const c = await openOwn({ suggestedModel: 'ollama/qwen3:8b' });
       expect(field(c, 'Key')!.value).toBe('l1');
       expect(c.textContent).toContain('Its backup, Personal (claude-opus-5-5), is removed, so that prompts stay on this device.');
+    });
+
+    it('also when the backup\'s key is gone', async () => {
+      const c = await openOwn({ suggestedModel: 'ollama/qwen3:8b' }, KEYS.filter((k) => k.id !== 'c1'));
+      expect(c.textContent).toContain('Its backup is removed, so that prompts stay on this device.');
     });
   });
 

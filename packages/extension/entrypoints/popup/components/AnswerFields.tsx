@@ -43,12 +43,16 @@ export function answerGroup(draft: AnswerDraft, own: Group | undefined, groups: 
   return { id: 'draft', name: '', ...pick, model: draft.model.trim() || undefined, backup: own && keptBackup(own, pick), createdAt: 0 };
 }
 
-export function backupLine(backup: GroupBackup, credentials: CredentialMeta[]): string {
+/** A backup's key, with the model or provider; null when the key is gone. */
+function backupName(backup: GroupBackup, credentials: CredentialMeta[]): string | null {
   const key = backup.credentialId
     ? credentials.find((c) => c.id === backup.credentialId)
     : credentials.find((c) => c.providerId === backup.providerId);
-  if (!key) return 'Backup: its key is no longer in your wallet';
-  return `Backup: ${key.label} (${backup.model ?? nameOf(key.providerId)})`;
+  return key ? `${key.label} (${backup.model ?? nameOf(key.providerId)})` : null;
+}
+
+export function backupLine(backup: GroupBackup, credentials: CredentialMeta[]): string {
+  return `Backup: ${backupName(backup, credentials) ?? 'its key is no longer in your wallet'}`;
 }
 
 /** What steps in when the draft's key can't answer, which may cost money or send prompts elsewhere; null if nothing does. */
@@ -56,7 +60,8 @@ export function backupNote(draft: AnswerDraft, own: Group | undefined, groups: G
   const group = answerGroup(draft, own, groups, credentials);
   if (group?.backup) return backupLine(group.backup, credentials);
   if (draft.groupId || !group || !own?.backup || !backupLeavesDevice(own, group)) return null;
-  return `Its backup, ${backupLine(own.backup, credentials).replace(/^Backup: /, '')}, is removed, so that prompts stay on this device.`;
+  const name = backupName(own.backup, credentials);
+  return `Its backup${name ? `, ${name},` : ''} is removed, so that prompts stay on this device.`;
 }
 
 /** What to send the background, or what is still missing. null: as it is now. */
