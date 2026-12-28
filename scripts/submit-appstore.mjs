@@ -51,14 +51,25 @@ const DONE = [...IN_REVIEW, 'READY_FOR_DISTRIBUTION', 'READY_FOR_SALE', 'PREORDE
 
 const [version, platform, notesFile] = process.argv.slice(2)
 
-// The App Store keywords live in docs/store-listing.md, in the code block
-// after "**Keywords**" (shared by iOS and macOS). Set on every submission so
-// the listing follows the doc.
-function storeKeywords() {
+// The App Store texts live in docs/store-listing.md, each in the code block
+// after its bold name: description and promotional text in the platform's own
+// section, keywords in the iOS one, for both. Set on every submission so the
+// listing follows the doc.
+function storeTexts() {
   const doc = new URL('../docs/store-listing.md', import.meta.url)
-  if (!existsSync(doc)) return undefined
-  const match = readFileSync(doc, 'utf8').match(/\*\*Keywords\*\*[^\n]*\n+```\n([^\n]+)\n```/)
-  return match?.[1].trim().slice(0, 100)
+  if (!existsSync(doc)) return {}
+  const all = readFileSync(doc, 'utf8')
+  const section = all.split(/^## /m).find((part) => part.startsWith(`Apple App Store (${platform === 'IOS' ? 'iOS' : 'macOS'})`)) ?? ''
+  const block = (text, name) => text.match(new RegExp(`\\*\\*${name}\\*\\*[^\\n]*\\n+\`\`\`\\n([\\s\\S]+?)\\n\`\`\``))?.[1].trim()
+  const texts = {
+    keywords: block(all, 'Keywords')?.slice(0, 100),
+    description: block(section, 'Description:'),
+    promotionalText: block(section, 'Promotional text'),
+  }
+  // App Store Connect's limits.
+  if (texts.description?.length > 4000) throw new Error(`${doc.pathname}: the description has ${texts.description.length} characters; the App Store takes 4000`)
+  if (texts.promotionalText?.length > 170) throw new Error(`${doc.pathname}: the promotional text has ${texts.promotionalText.length} characters; the App Store takes 170`)
+  return Object.fromEntries(Object.entries(texts).filter(([, text]) => text))
 }
 // What App Review should know about this platform's app: how to try it, and
 // after a rejection what changed. docs/app-review/ios.txt or macos.txt
@@ -351,8 +362,9 @@ async function main() {
   const label = platform === 'IOS' ? 'iOS' : 'macOS'
   console.log(`Submitting ${label} v${version} for App Store review...`)
 
-  // Read before anything is changed: notes that are too long stop here.
+  // Read before anything is changed: texts that are too long stop here.
   const notesForReview = reviewNotes()
+  const texts = storeTexts()
 
   // 1. Find app
   const appData = await api(`/apps?filter[bundleId]=${BUNDLE_ID}&fields[apps]=bundleId,name`)
@@ -414,19 +426,19 @@ async function main() {
   }
   console.log(`  Version: ${ver.id} (${stateOf(ver)})`)
 
-  // 5. Keywords from docs/store-listing.md
-  const keywords = storeKeywords()
-  if (keywords) {
+  // 5. Keywords, description and promotional text from docs/store-listing.md
+  if (Object.keys(texts).length > 0) {
     const locs = await api(`/appStoreVersions/${ver.id}/appStoreVersionLocalizations`)
     const loc = locs.data?.find(l => l.attributes.locale.startsWith('en'))
-    if (loc && loc.attributes.keywords !== keywords) {
+    const changed = Object.entries(texts).filter(([name, text]) => loc && loc.attributes[name]?.trim() !== text)
+    if (changed.length > 0) {
       await api(`/appStoreVersionLocalizations/${loc.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
-          data: { type: 'appStoreVersionLocalizations', id: loc.id, attributes: { keywords } },
+          data: { type: 'appStoreVersionLocalizations', id: loc.id, attributes: Object.fromEntries(changed) },
         }),
       })
-      console.log(`  Keywords set: ${keywords}`)
+      console.log(`  Store texts set: ${changed.map(([name]) => name).join(', ')}`)
     }
   }
 

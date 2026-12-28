@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { runWithFetchStub, writes, FAKE_ASC_ENV } from './helpers.mjs'
+import { SCRIPTS, runWithFetchStub, writes, FAKE_ASC_ENV } from './helpers.mjs'
 
 const V = '1.1.2'
 const ASC = 'https://api\\.appstoreconnect\\.apple\\.com/v1'
@@ -325,4 +325,29 @@ test('notes longer than App Store Connect takes stop the submission before anyth
   assert.equal(r.code, 1, r.out)
   assert.match(r.out, /macos\.txt is 4001 characters; App Review's notes take 4000/)
   assert.deepEqual(r.calls, [])
+})
+
+test('the store texts follow docs/store-listing.md, each platform its own', () => {
+  const doc = readFileSync(join(SCRIPTS, '../docs/store-listing.md'), 'utf8')
+  const texts = (platform, current = {}) => {
+    const r = submit([
+      { url: `${ASC}/appStoreVersions/[^/]+/appStoreVersionLocalizations`, body: { data: [{ id: 'LOC1', attributes: { locale: 'en-US', ...current } }] } },
+      ...asc({ builds: [[build('VALID')]] }),
+    ], {}, platform)
+    assert.equal(r.code, 0, r.out)
+    return writes(r.calls).filter((c) => c.url.endsWith('/appStoreVersionLocalizations/LOC1')).map((c) => JSON.parse(c.body).data.attributes)
+  }
+  const [ios] = texts('IOS')
+  assert.match(ios.description, /^Byoky is a wallet for your AI API keys\.\n[\s\S]*on your iPhone or iPad[\s\S]*github\.com\/MichaelLod\/byoky$/)
+  assert.match(ios.promotionalText, /never leave your iPhone/)
+  assert.doesNotMatch(ios.keywords, /\n/)
+  const [mac] = texts('MAC_OS')
+  assert.match(mac.description, /^Byoky is a wallet for your AI API keys, in Safari on your Mac\./)
+  assert.match(mac.promotionalText, /never leave your Mac/)
+  assert.equal(mac.keywords, ios.keywords)
+  for (const { description } of [ios, mac]) assert.ok(doc.includes(`\n${description}\n`))
+
+  // Only what differs is written.
+  assert.deepEqual(texts('IOS', { ...ios, description: 'old' }), [{ description: ios.description }])
+  assert.deepEqual(texts('IOS', ios), [])
 })
