@@ -868,7 +868,7 @@ final class BridgeHarness: NSObject, WKNavigationDelegate {
         test.addTeardownBlock { @MainActor in
             harness.handler.close()
             harness.webView.removeFromSuperview()
-            WalletStore.shared.resetWallet()
+            await WalletStore.shared.resetWallet().value
             StubUpstream.reset()
         }
         try wallet.addCredential(providerId: provider, label: "Test", apiKey: apiKey, baseUrl: baseUrl)

@@ -25,7 +25,7 @@ final class AppAnswerTests: XCTestCase {
 
     override func tearDown() async throws {
         keychain.fault = nil
-        wallet.resetWallet()
+        await wallet.resetWallet().value
     }
 
     private func key(_ label: String) -> Credential { wallet.credentials.first { $0.label == label }! }

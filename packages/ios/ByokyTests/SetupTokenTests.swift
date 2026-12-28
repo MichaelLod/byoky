@@ -20,7 +20,7 @@ final class SetupTokenTests: XCTestCase {
 
     override func tearDown() async throws {
         keychain.fault = nil
-        wallet.resetWallet()
+        await wallet.resetWallet().value
     }
 
     /// Lock, put what 1.2.0 stored in the keychain, byte for byte its JSON,
@@ -286,7 +286,7 @@ final class SetupTokenTests: XCTestCase {
     /// It gets no answer and the reason, whatever other keys there are and
     /// whatever its group's backup, until the user adds an API key.
     func testItsAppIsRefusedUntilAnAPIKeyIsAdded() async throws {
-        wallet.resetWallet()
+        await wallet.resetWallet().value
         let h = try await BridgeHarness.make(self, password: password)
         try wallet.addCredential(providerId: "anthropic", label: "TOKEN", apiKey: "stands in for the token")
         try wallet.addCredential(providerId: "anthropic", label: "OLD", apiKey: "sk-ant-api03-OLD")

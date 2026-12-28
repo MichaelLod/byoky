@@ -60,7 +60,9 @@ final class WalletLockTests: XCTestCase {
             addTeardownBlock { @MainActor in WalletStore.shared.autoLockClock = .system }
         }
         try wallet.createPassword(password)
-        addTeardownBlock { @MainActor in WalletStore.shared.resetWallet() }
+        // Until the browser data is gone too: a deletion still running takes
+        // the cookies the next test sets.
+        addTeardownBlock { @MainActor in await WalletStore.shared.resetWallet().value }
         return wallet
     }
 
@@ -118,13 +120,13 @@ final class WalletLockTests: XCTestCase {
     }
 
     @MainActor
-    func testResetClearsTheWalletAndTheLockout() throws {
+    func testResetClearsTheWalletAndTheLockout() async throws {
         let wallet = try freshWallet()
         try wallet.addCredential(providerId: "openai", label: "Work", apiKey: "sk-reset-test")
         wallet.lock()
         XCTAssertThrowsError(try wallet.unlock(password: "nope"))
 
-        wallet.resetWallet()
+        await wallet.resetWallet().value
 
         XCTAssertEqual(wallet.status, .uninitialized)
         XCTAssertNil(wallet.lockoutEndTime)
@@ -483,7 +485,7 @@ final class WalletLockTests: XCTestCase {
     func testResetForgetsTheTime() async throws {
         let wallet = try freshWallet()
         try await wallet.setAutoLockTime(.fourHours, masterPassword: password)
-        wallet.resetWallet()
+        await wallet.resetWallet().value
         XCTAssertFalse(try KeychainService.shared.exists(key: autoLockKey))
         try wallet.createPassword(password)
         XCTAssertEqual(wallet.autoLockTime, .fifteenMinutes)

@@ -14,7 +14,7 @@ final class KeyModelsTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        wallet.resetWallet()
+        await wallet.resetWallet().value
         StubUpstream.reset()
     }
 

@@ -63,7 +63,7 @@ final class BiometricUnlockTests: XCTestCase {
         wallet.biometrics = biometrics
         wallet.passwordClock = { clock.now }
         addTeardownBlock { @MainActor in
-            WalletStore.shared.resetWallet()
+            await WalletStore.shared.resetWallet().value
             WalletStore.shared.biometrics = SystemBiometricKeychain()
             WalletStore.shared.passwordClock = { Date() }
         }
@@ -483,7 +483,7 @@ final class BiometricUnlockTests: XCTestCase {
     @MainActor
     func testResetDeletesTheItem() async throws {
         let wallet = try await lockedWallet(PromptlessKeychain())
-        wallet.resetWallet()
+        await wallet.resetWallet().value
         XCTAssertFalse(wallet.biometricUnlock)
         try assertNothingStored()
 
