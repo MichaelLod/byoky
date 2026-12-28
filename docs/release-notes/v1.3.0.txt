@@ -2,4 +2,5 @@ Choose what answers each app.
 • Pick the key and the model for an app: when you approve it, or in your app list.
 • Byoky says which backup key steps in, and keeps prompts for a local model on your device.
 • Coding tools start on any model you have a key for, now on Windows too.
-• Subscription sign-ins are gone, because the provider's terms don't allow them. Stored ones are deleted, and their apps wait until you add an API key.
+• Subscription sign-ins are gone: the provider's terms forbid them. Their apps wait until you add an API key.
+• Fixed: on some phones, a wallet that locked during a save could lose other keys.

@@ -22,4 +22,4 @@
 
 ## 5. Telling people
 
-- [ ] 5.1 `/docs`, `/claude-code`, READMEs, release notes, screenshots of the approval
+- [x] 5.1 `/docs`, `/claude-code`, READMEs, release notes (the store pictures stay: what they show is still true)
