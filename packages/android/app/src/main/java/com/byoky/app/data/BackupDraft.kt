@@ -70,10 +70,14 @@ data class BackupDraft(
         }
 
         /** A group's backup in one line, also when its key is gone. */
-        fun line(backup: GroupBackup, credentials: List<Credential>): String {
+        fun line(backup: GroupBackup, credentials: List<Credential>): String =
+            "Backup: ${name(backup, credentials) ?: "its key is no longer in your wallet"}"
+
+        /** Its key, with the model or provider; null when the key is gone. */
+        fun name(backup: GroupBackup, credentials: List<Credential>): String? {
             val key = credentials.firstOrNull { if (backup.credentialId != null) it.id == backup.credentialId else it.providerId == backup.providerId }
-                ?: return "Backup: its key is no longer in your wallet"
-            return "Backup: ${key.label} (${backup.model ?: Provider.find(key.providerId)?.name ?: key.providerId})"
+                ?: return null
+            return "${key.label} (${backup.model ?: Provider.find(key.providerId)?.name ?: key.providerId})"
         }
     }
 }

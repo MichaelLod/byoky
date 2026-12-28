@@ -4,9 +4,15 @@ struct Session: Identifiable, Codable {
     let id: String
     let appOrigin: String
     let sessionKey: String
+    /// Those it asked for that a key served when it connected.
     let providers: [String]
+    /// All it asked for (`asked`); nil in a session stored before 1.3.0.
+    var requestedProviders: [String]?
     let createdAt: Date
     let expiresAt: Date
+
+    /// Every provider the app asked for, also those no key serves.
+    var asked: [String] { requestedProviders ?? providers }
 
     var isExpired: Bool {
         Date() > expiresAt

@@ -6,6 +6,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -13,8 +14,21 @@ import java.util.concurrent.atomic.AtomicReference
 /** Pages of an origin in a WebView like the in-wallet browser's, loaded without the network. */
 internal class BrowserPages(private val instrumentation: Instrumentation) {
 
-    /** A login cookie and localStorage for [origin], as an app would leave them. */
+    /**
+     * A login cookie and localStorage for [origin], as an app would leave
+     * them. Stored until they stay: a wallet reset deletes in the background,
+     * and one at the end of the test before may only get to it now.
+     */
     fun store(origin: String, data: String) {
+        repeat(5) {
+            storeOnce(origin, data)
+            Thread.sleep(1_000)
+            if (read(origin) == "\"$data | sid=owner\"") return
+        }
+        fail("what $origin stored doesn't stay")
+    }
+
+    private fun storeOnce(origin: String, data: String) {
         val cookieSet = CountDownLatch(1)
         instrumentation.runOnMainSync {
             CookieManager.getInstance().setCookie(origin, "sid=owner; Max-Age=86400; Path=/; Secure") { cookieSet.countDown() }

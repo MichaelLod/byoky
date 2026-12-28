@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -88,6 +89,20 @@ class BiometricUnlockEmulatorTest {
         compose.waitUntil(10_000) { compose.onAllNodes(useFingerprint).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    /**
+     * Presses the button until the prompt is up, which takes the focus from
+     * the app's window. The lock screen comes up while the keyboard slides
+     * away, still over the button: a tap then is lost, and the Back meant for
+     * the prompt closes the app.
+     */
+    private fun openPrompt() = waitFor("the prompt", 30_000) {
+        val button = compose.onNode(useFingerprint and isEnabled())
+        if (button.isDisplayed()) button.performClick()
+        val end = System.currentTimeMillis() + 2_000
+        while (compose.activity.hasWindowFocus() && System.currentTimeMillis() < end) Thread.sleep(50)
+        !compose.activity.hasWindowFocus()
+    }
+
     /** Touches until [condition]: one before the prompt is up is lost. */
     private fun touchUntil(finger: Int, what: String, condition: () -> Boolean) {
         val end = System.currentTimeMillis() + 30_000
@@ -107,7 +122,7 @@ class BiometricUnlockEmulatorTest {
         Thread.sleep(2_000)
         assertEquals(WalletStatus.LOCKED, wallet.status.value)
 
-        compose.onNode(useFingerprint).performClick()
+        openPrompt()
         touchUntil(Fingerprints.ENROLLED, "the unlock") { wallet.isUnlocked }
         // The recovered password is the real one: it encrypts and decrypts.
         runBlocking { wallet.addCredential("openai", "Work", "sk-biometric-emulator-test") }
@@ -117,8 +132,7 @@ class BiometricUnlockEmulatorTest {
     @Test
     fun anotherFingerOpensNothingAndThePasswordStillWorks() {
         turnOnAndLock()
-        compose.onNode(useFingerprint).performClick()
-        Thread.sleep(1_500)
+        openPrompt()
         Fingerprints.touch(Fingerprints.NOT_ENROLLED)
         Thread.sleep(1_500)
         Fingerprints.leavePrompt()
@@ -132,6 +146,12 @@ class BiometricUnlockEmulatorTest {
         compose.onNode(field("Master password")).performScrollTo().performTextInput(password)
         compose.onNode(field("Master password")).performImeAction()
         waitFor("the unlock") { wallet.isUnlocked }
+
+        // The right finger still works. It also clears the phone's own count
+        // of wrong ones: at the fifth in a row Android 16 locks the phone.
+        instrumentation.runOnMainSync { wallet.lock() }
+        openPrompt()
+        touchUntil(Fingerprints.ENROLLED, "the unlock") { wallet.isUnlocked }
     }
 
     @Test

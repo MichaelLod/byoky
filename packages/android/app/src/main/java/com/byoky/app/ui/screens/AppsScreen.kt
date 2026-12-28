@@ -7,8 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -45,7 +47,6 @@ import com.byoky.app.data.detectAppCapabilities
 import com.byoky.app.data.formatTokens
 import com.byoky.app.data.keys
 import com.byoky.app.proxy.KeyModels
-import com.byoky.app.proxy.OfferedModel
 import com.byoky.app.proxy.TranslationEngine
 import com.byoky.app.ui.components.CapsText
 import com.byoky.app.ui.components.DialogButton
@@ -93,11 +94,13 @@ fun AppsScreen(wallet: WalletStore) {
     val appGroups by wallet.appGroups.collectAsState()
     val allowances by wallet.tokenAllowances.collectAsState()
     val requestLogs by wallet.requestLogs.collectAsState()
+    val credentials by wallet.credentials.collectAsState()
     val context = LocalContext.current
     val engine = remember { TranslationEngine.get(context) }
     val scope = rememberCoroutineScope()
 
     var movingApp by remember { mutableStateOf<Session?>(null) }
+    var choosingKeyFor by remember { mutableStateOf<Session?>(null) }
     var editingAllowanceFor by remember { mutableStateOf<Session?>(null) }
     var editingGroup by remember { mutableStateOf<Group?>(null) }
     var creatingGroup by remember { mutableStateOf(false) }
@@ -226,8 +229,8 @@ fun AppsScreen(wallet: WalletStore) {
                 scope.launch {
                     // describeModel blocks on the JS sandbox: off the main thread.
                     val pending = targetGroup?.let {
-                        withContext(Dispatchers.IO) { capabilityPendingMove(session, it, logs, engine) }
-                    }
+                        withContext(Dispatchers.IO) { capabilityWarningFor(session, it.name, it.model, logs, engine) }
+                    }?.let { PendingCapabilityMove(session.appOrigin, groupId, it) }
                     if (pending != null) {
                         // Defer the move: the warning dialog takes over.
                         pendingMove = pending
@@ -236,29 +239,26 @@ fun AppsScreen(wallet: WalletStore) {
                     }
                 }
             },
+            onChooseKey = if (credentials.keys.isEmpty()) null else {
+                { movingApp = null; choosingKeyFor = session }
+            },
             onDismiss = { movingApp = null },
         )
     }
 
     pendingMove?.let { pending ->
-        RetroDialog(
-            onDismissRequest = { pendingMove = null },
-            title = pending.warning.title,
-            text = { Text(pending.warning.message) },
-            confirmButton = {
-                DialogButton(
-                    "Move anyway",
-                    onClick = {
-                        try { wallet.setAppGroup(pending.origin, pending.groupId) } catch (_: Throwable) {}
-                        pendingMove = null
-                    },
-                    color = if (pending.warning.isUnknownModel) Violet else Alarm,
-                )
+        CapabilityWarningDialog(
+            pending.warning,
+            onMove = {
+                try { wallet.setAppGroup(pending.origin, pending.groupId) } catch (_: Throwable) {}
+                pendingMove = null
             },
-            dismissButton = {
-                DialogButton("Cancel", onClick = { pendingMove = null }, color = Fog)
-            },
+            onDismiss = { pendingMove = null },
         )
+    }
+
+    choosingKeyFor?.let { session ->
+        KeyAndModelDialog(wallet, session, onDismiss = { choosingKeyFor = null })
     }
 
     confirmDisconnect?.let { session ->
@@ -335,7 +335,7 @@ fun AppsScreen(wallet: WalletStore) {
     }
 }
 
-private fun displayHostOf(origin: String): String =
+internal fun displayHostOf(origin: String): String =
     try { java.net.URL(origin).host ?: origin } catch (_: Exception) { origin }
 
 /**
@@ -716,19 +716,17 @@ internal fun AppSessionCard(
 }
 
 /**
- * Diff the app's used-capability union against a candidate group's destination
- * model. Returns null when there is no gap (the move is safe to commit
- * directly), or a [PendingCapabilityMove] describing the gap when we need to
- * ask the user to confirm. Skipped entirely when the group has no pinned
- * model — pass-through groups can't introduce a capability mismatch.
+ * What the app may lose on [model], going by the features its past requests
+ * used; null without a model, or when there is nothing to ask. [target]: the
+ * group or key the model is in. Asks the JS sandbox: not on the main thread.
  */
-private fun capabilityPendingMove(
+internal fun capabilityWarningFor(
     session: Session,
-    target: Group,
+    target: String,
+    model: String?,
     requestLogs: List<RequestLog>,
     engine: TranslationEngine,
-): PendingCapabilityMove? {
-    val model = target.model
+): CapabilityWarning? {
     if (model.isNullOrEmpty()) return null
     if (!engine.isSupported) return null
     // Null: a model Byoky doesn't know.
@@ -738,10 +736,7 @@ private fun capabilityPendingMove(
         }
     } catch (_: Throwable) { null }
     val appEntries = requestLogs.filter { it.appOrigin == session.appOrigin }
-    val displayHost = try { java.net.URL(session.appOrigin).host ?: session.appOrigin }
-        catch (_: Exception) { session.appOrigin }
-    val warning = capabilityWarning(displayHost, target.name, model, detectAppCapabilities(appEntries), caps) ?: return null
-    return PendingCapabilityMove(session.appOrigin, target.id, warning)
+    return capabilityWarning(displayHostOf(session.appOrigin), target, model, detectAppCapabilities(appEntries), caps)
 }
 
 /**
@@ -757,19 +752,17 @@ private fun MoveToGroupSheet(
     currentGroupId: String,
     routingSupported: Boolean,
     onSelect: (String) -> Unit,
+    /** Gives the app a key and model of its own; null without a key. */
+    onChooseKey: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState()
-    val displayHost = remember(session.appOrigin) {
-        try { java.net.URL(session.appOrigin).host ?: session.appOrigin }
-        catch (_: Exception) { session.appOrigin }
-    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     RetroBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
             CapsText(
                 "Move app",
                 style = HeadingStyle.copy(fontSize = 20.sp, lineHeight = 26.sp),
@@ -777,7 +770,7 @@ private fun MoveToGroupSheet(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                displayHost,
+                displayHostOf(session.appOrigin),
                 color = Fog,
                 style = MonoStyle.copy(fontSize = 13.sp),
             )
@@ -845,9 +838,36 @@ private fun MoveToGroupSheet(
             } else {
                 RoutingUnsupportedNotice()
             }
+            if (onChooseKey != null) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    onClick = onChooseKey,
+                    color = Color.Transparent,
+                    shape = RectangleShape,
+                    border = BorderStroke(1.dp, Seam),
+                    modifier = Modifier.fillMaxWidth().semantics { role = Role.Button },
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text("A key and model…", fontWeight = FontWeight.Medium, color = Bone, fontSize = 14.sp)
+                        Text("For this app only, in a group with its name.", color = Fog, fontSize = 12.sp)
+                    }
+                }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }
+}
+
+/** Asks before an app gets a model that lacks, or may lack, what it has used. */
+@Composable
+internal fun CapabilityWarningDialog(warning: CapabilityWarning, onMove: () -> Unit, onDismiss: () -> Unit) {
+    RetroDialog(
+        onDismissRequest = onDismiss,
+        title = warning.title,
+        text = { Text(warning.message) },
+        confirmButton = { DialogButton("Move anyway", onClick = onMove, color = if (warning.isUnknownModel) Violet else Alarm) },
+        dismissButton = { DialogButton("Cancel", onClick = onDismiss, color = Fog) },
+    )
 }
 
 /**
@@ -856,7 +876,7 @@ private fun MoveToGroupSheet(
  * call its own provider there, since translation and swaps run in it.
  */
 @Composable
-private fun RoutingUnsupportedNotice() {
+internal fun RoutingUnsupportedNotice() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -926,15 +946,6 @@ internal fun GroupEditorDialog(
     // Engine calls block on the JS sandbox, whose first connect is delivered
     // on the main thread: they run on IO, and the results show up when ready.
     val engine = remember { TranslationEngine.get(context) }
-    // Byoky's own list, until the provider has sent its list for the key this
-    // group would use.
-    var suggestedModels by remember { mutableStateOf(emptyList<OfferedModel>()) }
-    LaunchedEffect(providerId, pinnedCredentialId, engine.isSupported) {
-        suggestedModels = emptyList()
-        if (!engine.isSupported) return@LaunchedEffect
-        suggestedModels = withContext(Dispatchers.IO) { OfferedModel.decode(engine.getModelsForProvider(providerId)) }
-        keyModels.list(providerId, pinnedCredentialId, wallet, engine)?.let { suggestedModels = it }
-    }
     // The model routing names for each key's provider, once the engine has
     // said so; null until then, when nothing with a backup elsewhere is saved.
     var autoRouteModels by remember { mutableStateOf<Map<String, String?>?>(null) }
@@ -945,36 +956,6 @@ internal fun GroupEditorDialog(
         }
     }
     val pickedBackup = backup.read(providerId, existing, credentials) { autoRouteModels?.get(it) }
-    var modelInfo by remember { mutableStateOf<String?>(null) }
-    // Set once the engine has said so, not while it is still being asked.
-    var modelUnknown by remember { mutableStateOf(false) }
-    LaunchedEffect(model, engine.isSupported) {
-        modelInfo = null
-        modelUnknown = false
-        // Saving trims it too.
-        val typed = model.trim()
-        if (!engine.isSupported || typed.isEmpty()) return@LaunchedEffect
-        val described = withContext(Dispatchers.IO) { engine.describeModel(typed) }
-        modelUnknown = described == null
-        modelInfo = withContext(Dispatchers.IO) {
-            try {
-                val raw = described ?: return@withContext null
-                val parsed = org.json.JSONObject(raw)
-                val caps = parsed.getJSONObject("capabilities")
-                val bits = buildList {
-                    if (caps.optBoolean("tools")) add("tools")
-                    if (caps.optBoolean("vision")) add("vision")
-                    if (caps.optBoolean("structuredOutput")) add("JSON schema")
-                    if (caps.optBoolean("reasoning")) add("reasoning")
-                }
-                val display = parsed.optString("displayName", typed)
-                val ctx = parsed.optInt("contextWindow", 0)
-                val ctxK = if (ctx >= 1000) "${ctx / 1000}K" else "$ctx"
-                "$display: $ctxK ctx · ${bits.joinToString(" · ")}"
-            } catch (_: Throwable) { null }
-        }
-    }
-
     RetroDialog(
         onDismissRequest = onDismiss,
         title = when {
@@ -1102,67 +1083,18 @@ internal fun GroupEditorDialog(
                     }
                 }
 
-                RetroTextField(
-                    value = model,
-                    onValueChange = { model = it },
+                ModelFields(
                     label = "Model (optional)",
                     placeholder = "e.g. claude-sonnet-5-5",
-                    mono = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    providerId = providerId,
+                    keyId = pinnedCredentialId,
+                    model = model,
+                    onChange = { model = it },
+                    emptyHint = "Leave empty to pass through. Cross-family routing then uses the provider's default model (Anthropic, OpenAI, Gemini, Cohere, OpenRouter); other providers need one set here.",
+                    wallet = wallet,
+                    engine = engine,
+                    keyModels = keyModels,
                 )
-
-                val info = modelInfo
-                if (!engine.isSupported) {
-                    RoutingUnsupportedNotice()
-                } else if (info != null) {
-                    Text(info, color = Dim, style = MonoStyle.copy(fontSize = 11.sp))
-                } else if (modelUnknown) {
-                    Text(
-                        "Byoky doesn’t know this model yet, so it can’t tell whether it supports tools or images. You can use it anyway.",
-                        color = Dim,
-                        fontSize = 11.sp,
-                    )
-                } else if (model.isBlank()) {
-                    Text(
-                        "Leave empty to pass through. Cross-family routing then uses the provider's default model (Anthropic, OpenAI, Gemini, Cohere, OpenRouter); other providers need one set here.",
-                        color = Dim,
-                        fontSize = 11.sp,
-                    )
-                }
-
-                if (suggestedModels.isNotEmpty()) {
-                    val offered = OfferedModel.matching(model, suggestedModels)
-                    SectionLabel("Suggested models")
-                    offered.take(SHOWN_MODELS).forEach { (id, displayName) ->
-                        Surface(
-                            onClick = { model = id },
-                            color = Void,
-                            shape = RectangleShape,
-                            border = BorderStroke(1.dp, if (model == id) Violet else Seam),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(displayName, color = Bone, fontSize = 12.sp)
-                                Text(
-                                    id,
-                                    color = Dim,
-                                    style = MonoStyle.copy(fontSize = 11.sp),
-                                )
-                            }
-                        }
-                    }
-                    if (offered.size > SHOWN_MODELS) {
-                        Text(
-                            "${offered.size - SHOWN_MODELS} more. Type part of a name to find them.",
-                            color = Fog,
-                            fontSize = 11.sp,
-                        )
-                    }
-                }
 
                 if (!isDefault) {
                     BackupFields(
@@ -1224,9 +1156,6 @@ internal fun GroupEditorDialog(
         },
     )
 }
-
-/** A provider can list hundreds of models; typing finds the rest. */
-private const val SHOWN_MODELS = 50
 
 /**
  * Per-app token allowance editor (ported from old SessionsScreen). Total cap

@@ -138,6 +138,9 @@ class WalletStore(
 
     @Volatile private var masterPassword: String? = null
 
+    /** Held while the wallet locks, and while a change that took its time is stored ([whileOpen]). */
+    private val openLock = Any()
+
     /** Decrypted keys while unlocked (see [SecretCache]); cleared on lock and reset. */
     private val secretCache = SecretCache()
 
@@ -345,7 +348,7 @@ class WalletStore(
     fun lock() {
         idleWatch?.cancel()
         idleWatch = null
-        masterPassword = null
+        synchronized(openLock) { masterPassword = null }
         // Before the status, which brings the lock screen up.
         biometric.locked()
         biometricPromptDue = inBackground
@@ -519,6 +522,16 @@ class WalletStore(
     // MARK: - Credentials
 
     /**
+     * Store a [change] that was worked out since [password] was read, if the
+     * wallet has been open all along. Locking empties the lists in memory:
+     * saved after that, they would hold the change and nothing else.
+     */
+    private inline fun <T> whileOpen(password: String, change: () -> T): T = synchronized(openLock) {
+        check(masterPassword === password) { "Wallet locked" }
+        change()
+    }
+
+    /**
      * Add a credential. Encrypting the key is a 600k-iteration PBKDF2, so the
      * whole thing runs on [Dispatchers.Default]; safe to call from the UI.
      *
@@ -539,38 +552,48 @@ class WalletStore(
         // Local providers may legitimately ship with an empty key
         // (unauthenticated server). Only persist ciphertext when a key was
         // actually supplied — decryptKey handles the missing-entry case.
-        if (key.isNotEmpty()) {
-            val encrypted = CryptoService.encrypt(key, password)
-            prefs.edit().putString("key_${credential.id}", encrypted).apply()
-        }
+        val encrypted = if (key.isNotEmpty()) CryptoService.encrypt(key, password) else null
         fun isReplaced(it: Credential) = it.isRetired && it.providerId == providerId
-        _credentials.update { list ->
-            val at = list.indexOfFirst(::isReplaced).takeIf { it >= 0 } ?: list.size
-            list.take(at) + credential + list.drop(at)
+        val retired = whileOpen(password) {
+            if (encrypted != null) prefs.edit().putString("key_${credential.id}", encrypted).apply()
+            _credentials.update { list ->
+                val at = list.indexOfFirst(::isReplaced).takeIf { it >= 0 } ?: list.size
+                list.take(at) + credential + list.drop(at)
+            }
+            saveCredentials()
+            _credentials.value.filter(::isReplaced).mapTo(HashSet()) { it.id }
         }
-        saveCredentials()
-        val retired = _credentials.value.filter(::isReplaced).mapTo(HashSet()) { it.id }
-        if (retired.isNotEmpty()) replaceRetired(retired, credential.id)
+        if (retired.isNotEmpty()) replaceRetired(retired, credential.id, password)
     }
 
     /**
      * Move the groups from the entries of [retired] setup tokens to the new
-     * key [id], then remove those. When the groups can't be saved, both stay
-     * as they were: the key has been added all the same.
+     * key [id], then remove those. When the groups can't be saved, or the
+     * wallet locks, both stay as they were: the key has been added all the
+     * same.
      */
-    private suspend fun replaceRetired(retired: Set<String>, id: String) {
-        val before = _groups.value
+    private fun replaceRetired(retired: Set<String>, id: String, password: String) {
         try {
-            _groups.value = movedToKey(before, retired, id)
-            if (_groups.value != before) saveGroups()
+            whileOpen(password) {
+                val before = _groups.value
+                _groups.value = movedToKey(before, retired, id)
+                try {
+                    if (_groups.value != before) saveGroups()
+                } catch (e: Exception) {
+                    _groups.value = before
+                    throw e
+                }
+                // With their tokens, in case one couldn't be deleted at the
+                // unlock: with its entry gone nothing would try again.
+                val editor = prefs.edit()
+                retired.forEach { editor.remove("key_$it") }
+                editor.apply()
+                _credentials.update { list -> list.filterNot { it.id in retired } }
+                saveCredentials()
+            }
         } catch (_: Exception) {
-            _groups.value = before
-            return
+            // The entries say what to do, as before.
         }
-        // In case one couldn't be at the unlock: with its entry gone nothing would try again.
-        deleteSetupTokens()
-        _credentials.update { list -> list.filterNot { it.id in retired } }
-        saveCredentials()
     }
 
     fun removeCredential(credential: Credential) {
@@ -621,11 +644,14 @@ class WalletStore(
      */
     suspend fun updateCredentialEndpoint(credentialId: String, newBaseUrl: String, password: String): UnlockResult =
         withContext(Dispatchers.Default) {
+            val open = masterPassword ?: throw IllegalStateException("Wallet locked")
             withCredentialEndpoint(_credentials.value, credentialId, newBaseUrl)
             val result = checkTypedPassword(password)
             if (result == UnlockResult.Success) {
-                _credentials.update { withCredentialEndpoint(it, credentialId, newBaseUrl) }
-                saveCredentials()
+                whileOpen(open) {
+                    _credentials.update { withCredentialEndpoint(it, credentialId, newBaseUrl) }
+                    saveCredentials()
+                }
             }
             result
         }
@@ -725,18 +751,20 @@ class WalletStore(
             }.awaitAll()
         }
         return withContext(NonCancellable + Dispatchers.IO) {
-            // Keys first, then the list that references them.
-            val editor = prefs.edit()
-            prepared.forEach { (cred, encrypted) -> if (encrypted != null) editor.putString("key_${cred.id}", encrypted) }
-            if (!editor.commit()) throw IllegalStateException("Could not save the imported keys")
-            val retired = _credentials.value.filter { it.isRetired }
-            val added = prepared.map { (cred, _) ->
-                val before = retired.filter { it.providerId == cred.providerId }.minOfOrNull { it.createdAt - 1 }
-                cred.copy(createdAt = minOf(cred.createdAt, before ?: Long.MAX_VALUE))
+            whileOpen(password) {
+                // Keys first, then the list that references them.
+                val editor = prefs.edit()
+                prepared.forEach { (cred, encrypted) -> if (encrypted != null) editor.putString("key_${cred.id}", encrypted) }
+                if (!editor.commit()) throw IllegalStateException("Could not save the imported keys")
+                val retired = _credentials.value.filter { it.isRetired }
+                val added = prepared.map { (cred, _) ->
+                    val before = retired.filter { it.providerId == cred.providerId }.minOfOrNull { it.createdAt - 1 }
+                    cred.copy(createdAt = minOf(cred.createdAt, before ?: Long.MAX_VALUE))
+                }
+                _credentials.update { it + added }
+                saveCredentials()
+                added
             }
-            _credentials.update { it + added }
-            saveCredentials()
-            added
         }
     }
 
@@ -753,15 +781,19 @@ class WalletStore(
      * Upsert a session for `appOrigin`. Called by the in-wallet app bridge
      * when an app connects, so it shows up in the Connected tab. Connecting
      * the same origin again refreshes the providers list and the expiry but
-     * keeps the existing session id.
+     * keeps the existing session id and what the app has [requested] so far:
+     * other pages of it may still use that.
      */
-    fun upsertSession(appOrigin: String, providers: List<String>): Session {
+    fun upsertSession(appOrigin: String, providers: List<String>, requested: List<String>): Session {
         val now = System.currentTimeMillis()
         val expiresAt = now + sessionTtlMs
 
         val existing = _sessions.value.firstOrNull { it.appOrigin == appOrigin }
+        val before = existing?.takeUnless { it.isExpired }?.asked.orEmpty()
+        // No real app names more, by far; the extension's limit.
+        val asked = (before + requested).distinct().take(32)
         if (existing != null) {
-            val updated = existing.copy(providers = providers, expiresAt = expiresAt)
+            val updated = existing.copy(providers = providers, requestedProviders = asked, expiresAt = expiresAt)
             _sessions.value = _sessions.value.map { if (it.id == existing.id) updated else it }
             saveSessions()
             return updated
@@ -774,6 +806,7 @@ class WalletStore(
             providers = providers,
             createdAt = now,
             expiresAt = expiresAt,
+            requestedProviders = asked,
         )
         _sessions.value = _sessions.value + session
         saveSessions()
@@ -817,7 +850,7 @@ class WalletStore(
     fun resetWallet() {
         idleWatch?.cancel()
         idleWatch = null
-        masterPassword = null
+        synchronized(openLock) { masterPassword = null }
         secretCache.clear()
 
         // Load credential IDs from prefs even when locked,
@@ -1284,8 +1317,12 @@ class WalletStore(
 
     private fun saveGroups() {
         limitedKeys.clear()
+        prefs.edit().putString("groups", groupsJson(_groups.value)).apply()
+    }
+
+    private fun groupsJson(groups: List<Group>): String {
         val arr = JSONArray()
-        _groups.value.forEach { g ->
+        groups.forEach { g ->
             arr.put(JSONObject().apply {
                 put("id", g.id)
                 put("name", g.name)
@@ -1302,7 +1339,7 @@ class WalletStore(
                 put("createdAt", g.createdAt)
             })
         }
-        prefs.edit().putString("groups", arr.toString()).apply()
+        return arr.toString()
     }
 
     private fun loadAppGroups() {
@@ -1322,9 +1359,7 @@ class WalletStore(
 
     private fun saveAppGroups() {
         limitedKeys.clear()
-        val obj = JSONObject()
-        _appGroups.value.forEach { (k, v) -> obj.put(k, v) }
-        prefs.edit().putString("appGroups", obj.toString()).apply()
+        prefs.edit().putString("appGroups", JSONObject(_appGroups.value).toString()).apply()
     }
 
     /**
@@ -1374,7 +1409,62 @@ class WalletStore(
         saveAppGroups()
     }
 
+    /**
+     * Answer an app with a key and a model of its own: the group it has to
+     * itself is changed, or one with its name is made ([AppAnswer]). Saved as
+     * a whole or not at all. The next request goes there, as after
+     * [setAppGroup]. The extension's `answerWithKey`.
+     */
+    suspend fun answerWithKey(origin: String, credentialId: String, model: String?) = withContext(Dispatchers.IO) {
+        val named = model?.trim()?.ifEmpty { null }
+        if (named != null && named.length > 200) throw GroupError.ModelTooLong()
+        val password = masterPassword ?: throw IllegalStateException("Wallet locked")
+        whileOpen(password) {
+            val key = _credentials.value.firstOrNull { it.id == credentialId } ?: throw GroupError.CredentialNotFound()
+            if (key.isRetired) throw GroupError.CredentialRetired()
+
+            var groups = _groups.value
+            var appGroups = _appGroups.value
+            val own = AppAnswer.ownGroup(origin, groups, appGroups)
+            if (own != null) {
+                val next = own.copy(
+                    providerId = key.providerId,
+                    credentialId = key.id,
+                    model = named,
+                    backup = AppAnswer.keptBackup(own, key),
+                )
+                groups = groups.map { if (it.id == own.id) next else it }
+            } else {
+                val group = Group(
+                    id = java.util.UUID.randomUUID().toString(),
+                    name = AppAnswer.freeName(AppAnswer.name(origin), groups),
+                    providerId = key.providerId,
+                    credentialId = key.id,
+                    model = named,
+                )
+                groups = groups + group
+                appGroups = appGroups + (origin to group.id)
+            }
+            val saved = try {
+                prefs.edit().putString("groups", groupsJson(groups)).putString("appGroups", JSONObject(appGroups).toString()).commit()
+            } catch (_: Exception) {
+                false
+            }
+            if (!saved) {
+                // The preferences keep in memory what they couldn't write,
+                // and would write it with the next change of anything.
+                try { saveGroups(); saveAppGroups() } catch (_: Exception) {}
+                throw GroupError.AnswerNotSaved()
+            }
+            limitedKeys.clear()
+            _groups.value = groups
+            _appGroups.value = appGroups
+        }
+    }
+
     sealed class GroupError(message: String) : RuntimeException(message) {
+        class ModelTooLong : GroupError("Model names have at most 200 characters")
+        class AnswerNotSaved : GroupError("Your choice couldn't be saved. Try again.")
         class NameInvalid : GroupError("Group name must be 1–200 characters")
         class NameDuplicate : GroupError("A group with this name already exists")
         class ProviderInvalid : GroupError("Invalid provider")
@@ -1552,6 +1642,7 @@ class WalletStore(
                     },
                     createdAt = obj.getLong("createdAt"),
                     expiresAt = obj.getLong("expiresAt"),
+                    requestedProviders = obj.optJSONArray("requestedProviders")?.let { asked -> List(asked.length()) { asked.getString(it) } },
                 )
             )
         }
@@ -1566,6 +1657,7 @@ class WalletStore(
                 put("appOrigin", s.appOrigin)
                 put("sessionKey", s.sessionKey)
                 put("providers", JSONArray(s.providers))
+                s.requestedProviders?.let { put("requestedProviders", JSONArray(it)) }
                 put("createdAt", s.createdAt)
                 put("expiresAt", s.expiresAt)
             })
