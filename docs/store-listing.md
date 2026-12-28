@@ -251,6 +251,21 @@ Permissions: re-check the declarations against the final manifest. If the camera
 
 ---
 
+### Sign in details (App content > Sign in details)
+
+Google rejected 1.2.0 on 2026-12-23 because this was empty: the reviewers took
+the screen that sets the password for a sign-in. There is no API for it, so it
+is entered in the Play Console. "Is any part of your app restricted?": Yes.
+
+- Name: `Wallet password (no account needed)`
+- User name: `none`
+- Password: `ByokyReview-2026` (chosen on the first screen; it opens nothing else)
+- Instructions (max 500 characters):
+
+```
+No account or sign-in. The first screen asks you to CHOOSE a new password for a wallet that exists only on this phone: enter the one above twice. Then tap Add API Key, pick any provider and type any text, e.g. sk-test-123. Keys are not checked when saved, so every screen opens. Apps tab > + > byoky.com/demo opens a web app that uses the wallet. Only a real AI answer needs a paid key from the provider; with a test key it shows the provider's error. Fingerprint unlock is optional and off at first.
+```
+
 ## Release notes (first local-only version)
 
 Keep these short. The App Store and Play limits are generous, but users skim.

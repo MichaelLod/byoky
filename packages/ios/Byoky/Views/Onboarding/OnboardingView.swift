@@ -112,7 +112,7 @@ struct OnboardingView: View {
                 .padding(.top, 8)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("This password encrypts all your API keys. It's never stored — only a hash is kept to verify unlock.")
+            Text("There's no account. Choose a new password of at least 12 characters: it encrypts your API keys on this device, and nobody can reset it.")
                 .font(.callout)
                 .foregroundStyle(Theme.fog)
                 .multilineTextAlignment(.center)

@@ -123,7 +123,7 @@ fun OnboardingScreen(wallet: WalletStore) {
             Spacer(Modifier.height(8.dp))
 
             Text(
-                "This password encrypts all your API keys. It's never stored — only a hash is kept to verify unlock.",
+                "There's no account. Choose a new password of at least 12 characters: it encrypts your API keys on this device, and nobody can reset it.",
                 color = Fog,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
