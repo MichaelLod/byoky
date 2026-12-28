@@ -2,6 +2,31 @@
 
 const command = process.argv[2];
 
+const USAGE = `Usage: byoky-bridge <command>
+
+Commands:
+  install        Register native messaging host with browsers (--dev: also allow the unpacked build)
+  uninstall      Remove native messaging registration
+  status         Check registration status
+  run <tool>     Start codex, claude or opencode with your wallet behind it
+  run -- <cmd>   The same for any program that uses an OpenAI, Anthropic or Google SDK
+  run --use <model> <tool>   Have that model answer it: run --use gpt-6-luna claude
+  connect        Open browser, approve a session, start the HTTP proxy on :19280
+  token          Print the bridge token clients send as their API key
+  hermes-setup   Patch ~/.hermes/config.yaml so Hermes Agent routes through the bridge
+
+The bridge runs automatically when called by the Byoky extension.
+Use \`connect\` for tools you set up yourself, with \`token\` as their API key.`;
+
+const isHelp = (arg) => arg === '--help' || arg === '-h';
+
+// Asking a command for help must not run it: `install` and `hermes-setup`
+// write files. `run` has its own, since a tool's --help is the tool's.
+if (['install', 'uninstall', 'status', 'token', 'connect', 'hermes-setup'].includes(command) && process.argv.slice(3).some(isHelp)) {
+  console.log(USAGE);
+  process.exit(0);
+}
+
 if (command === 'install' || command === 'uninstall' || command === 'status') {
   // CLI mode: manage native messaging registration
   const { install, uninstall, status } = await import('../dist/installer.js');
@@ -82,8 +107,9 @@ if (command === 'install' || command === 'uninstall' || command === 'status') {
   const { TOOLS, anyProgram, runTool } = await import('../dist/run-mode.js');
   const tool = name === '--' ? (rest.length > 0 ? anyProgram(rest.shift()) : undefined) : TOOLS.find((t) => t.id === name);
   if (!tool) {
-    if (name && name !== '--') console.error(`Byoky doesn't know the tool "${name}". For any other program: byoky-bridge run -- ${name}\n`);
-    console.error(`Usage: byoky-bridge run [--use <model>] <tool> [arguments]
+    const help = isHelp(name);
+    if (name && name !== '--' && !help) console.error(`Byoky doesn't know the tool "${name}". For any other program: byoky-bridge run -- ${name}\n`);
+    (help ? console.log : console.error)(`Usage: byoky-bridge run [--use <model>] <tool> [arguments]
        byoky-bridge run [--use <model>] -- <command> [arguments]
 
 --use has another model answer the tool, once you have approved it in the
@@ -91,7 +117,7 @@ wallet: gpt-6-luna, or with the provider, openrouter/qwen/qwen3-coder.
 
 Tools:
 ${TOOLS.map((t) => `  ${t.id.padEnd(10)} ${t.name}`).join('\n')}`);
-    process.exit(1);
+    process.exit(help ? 0 : 1);
   }
   try {
     const { ensureRegistered } = await import('../dist/installer.js');
@@ -143,19 +169,5 @@ ${TOOLS.map((t) => `  ${t.id.padEnd(10)} ${t.name}`).join('\n')}`);
   // Native messaging host mode (called by browser)
   await import('../dist/host.js');
 } else {
-  console.log(`Usage: byoky-bridge <command>
-
-Commands:
-  install        Register native messaging host with browsers (--dev: also allow the unpacked build)
-  uninstall      Remove native messaging registration
-  status         Check registration status
-  run <tool>     Start codex, claude or opencode with your wallet behind it
-  run -- <cmd>   The same for any program that uses an OpenAI, Anthropic or Google SDK
-  run --use <model> <tool>   Have that model answer it: run --use gpt-6-luna claude
-  connect        Open browser, approve a session, start the HTTP proxy on :19280
-  token          Print the bridge token clients send as their API key
-  hermes-setup   Patch ~/.hermes/config.yaml so Hermes Agent routes through the bridge
-
-The bridge runs automatically when called by the Byoky extension.
-Use \`connect\` for tools you set up yourself, with \`token\` as their API key.`);
+  console.log(USAGE);
 }
